@@ -7802,24 +7802,28 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   await pw.crossValidate(pw.pipeline(pw.intervalPLSSelector({ width: 50 }), pw.pls({ components: 4 })), complete, { folds: 5 });
   ```
 
-  Where the units differ the response with the largest numbers decides, and the
-  result says so; `scoring: "r2"` weighs them alike, which `screenPLS()` has not:
-  divide the responses by their SDs, or use `gridSearch()`. In a screen R², slope and
-  Syx without weights are means over the responses that vary, as in PATworks,
-  and `outOfFoldPredictions` are row by row. Every row needs all its references,
-  as in PATworks, also for the selector before a `pls()` with `missingY: "omit"`:
-  `whereReferences()` leaves the others out. `summarizeWorkflow()` gives the
-  means too, with `referenceSD` and `rpdPerOutput` of each; its outlier triage is
-  of the first response, which `outlierTriage.response` names. Checked against NumPy
-  written from the definitions (every window, preprocessing and number of
-  components by RMSE and R², the combinations forward and backward, the statistics
-  of four screened pipelines, weighted too: 1e-8 to 1e-10), against `gridSearch()`
-  and `crossValidate()` of the same candidates (folds by name, leave-one-out,
-  whole groups, repeats, hold-outs, time windows and own lists, with weights and
+  Where the units differ the response with the largest numbers decides. The
+  result says so where no `scoring` is given (one that is named, `"rmse"` or
+  `"mae"`, is taken as meant); `scoring: "r2"` weighs them alike, which
+  `screenPLS()` has not: divide the responses by their SDs, or use
+  `gridSearch()`. In a screen R², slope and Syx without weights are means over
+  the responses that vary, as in PATworks, and `outOfFoldPredictions` are row
+  by row. Every row needs all its references, as in PATworks, also for the
+  selector before a `pls()` with `missingY: "omit"`: `whereReferences()` leaves
+  the others out. `summarizeWorkflow()` gives the means too, with `referenceSD`
+  and `rpdPerOutput` of each and a warning (`MixedResponseUnits`, not in
+  PATworks) where the units differ; its outlier triage is of the first
+  response, which `outlierTriage.response` names. Checked against NumPy written
+  from the definitions (every window, preprocessing and number of components by
+  RMSE and R², the combinations forward and backward, the statistics of four
+  screened pipelines, weighted too: 1e-8 to 1e-10), against `gridSearch()` and
+  `crossValidate()` of the same candidates (folds by name, leave-one-out, whole
+  groups, repeats, hold-outs, time windows and own lists, with weights and
   behind steps that learn all responses: 1e-9), and by a response given twice
   (`tests/searches.rs`). PATworks' tests with several are of `screenPLS`
   (`AuditModelFixesTest`, 1e-9) and of the RPD of `summarizeWorkflow`
-  (`AuditPlotFixesTest`, 1e-9); it has none of the interval searches with several.
+  (`AuditPlotFixesTest`, 1e-9); it has none of the interval searches with
+  several.
 - **Rows without a reference.** A calibration row that lacks a value is refused
   (`NON_FINITE`, with its id), unless `pls()` is told to leave it out, with one
   response too (PATworks' `MissingY`):
@@ -12343,15 +12347,17 @@ identifiers. Indices and fold numbers are 0-based.
   `resamples` are used as given). `screeningPlan` and `screenPLS` with `mode:
   "random"` draw on that stream too, not PATworks' `mrg32k3a`, and refuse
   more than 10⁶ combinations; `screeningPlan`'s random mode needs the
-  extras module loaded (`await pw.loadExtras()`). A stage option is one step:
-  a pipeline of several steps as one option is not ported. The screens
-  take one response and folds that hold every row out once (no repeated
-  designs, `Groups` check, `Metadata`, `NJobs`); with groups use `{ method:
-  "groups" }`. Models and pipelines are numbered from 0. `RMSECV`
-  ties and every rule are PATworks'; `elitePool.supportMasks` are the
-  variables of the all-rows fit. `selectionStability` has no `Metadata`,
-  `SampleMetadata` or batched PLS route (a `plsSelectionWorkflow` selector is
-  fitted per subsample; the selections are the same). nextReferenceSample's
+  extras module loaded (`await pw.loadExtras()`). A stage option is one step
+  or a `pw.stepChain()` of several. The screens have no
+  `Metadata` (a step that reads the groups gets those of the dataset) and no
+  `NJobs`. With several responses a stage option that learns from one alone
+  (`oplec()`, `carsSelector()`, `recursivePLSSelector()`) is refused before the
+  first fit, where PATworks lets its candidates fail. Models and pipelines are
+  numbered from 0. `RMSECV` ties and every rule are PATworks';
+  `elitePool.supportMasks` are the variables of the all-rows fit.
+  `selectionStability` has no `Metadata`, `SampleMetadata` or batched PLS route
+  (a `plsSelectionWorkflow` selector is fitted per subsample; the selections
+  are the same). nextReferenceSample's
   specimen ids are 0-based rows when no groups are given (PATworks':
   1-based); selectAssayBatch's clusters are 0-based. A selector that keeps
   nothing is an error when fitted, as for the other selectors. A

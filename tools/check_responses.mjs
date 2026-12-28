@@ -2863,6 +2863,34 @@ console.log("\nThe searches over windows and preprocessings\n");
     }
   }
 
+  // A response that is constant where rows are held out and varies in the calibration (none in the last batch) has the R² of the calibration (evaluateScreeningUnit: quickR2(momentsCal))
+  {
+    const d = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k % 3 === 1 && k >= 3 * 18 ? 0 : v)) });
+    const splits = [{ trainIndices: [...Array(18).keys()], testIndices: [18, 19, 20, 21, 22, 23, 24, 25] }];
+    const last = async (data) => (await pw.screenPLS({ scatter: [null, pw.snv()] }, [2, 3], data, { splits, refit: false })).models;
+    const [all, alone] = [await last(d), await last(d.response(1))];
+    const wrong = [];
+    for (const [k, { scatter, numComponents, r2Cal, r2CV }] of all.entries()) {
+      const template = P(...(scatter === "None" ? [] : [pw.snv()]), pw.pls({ components: numComponents }));
+      const each = async (data) => (await pw.evaluate(data, await (await template.fit(data)).predict(data))).r2;
+      if (!alike([r2Cal, alone[k].r2Cal], [await each(d), await each(d.response(1))], 1e-9) || !Number.isFinite(r2CV) || !Number.isNaN(alone[k].r2CV)) wrong.push(`${scatter} ${numComponents}: ${r2Cal} ${await each(d)}, alone ${alone[k].r2Cal} ${await each(d.response(1))}`);
+    }
+    check("screenPLS(): a response that is constant only in the held-out rows counts in the R² of the calibration, and by itself has one", all.length === 4 && !wrong.length, wrong.join("; "));
+  }
+
+  // A step that learns from one response is refused before the first fit, with the way out, also as one option among others
+  for (const [step, name] of [[pw.oplec(), "oplec"], [pw.carsSelector({ numComponents: 2, numIterations: 10 }), "carsSelector"], [pw.recursivePLSSelector({ numComponents: 2, maxIterations: 10 }), "recursivePLSSelector"]]) {
+    const says = `${name}() takes one response, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose").`;
+    await refused(`screenPLS() with ${name}() among the options of a stage`, () => pw.screenPLS({ a: [null, step] }, [1, 2], cal3), "SEVERAL_RESPONSES", says);
+    await refused("... in a plan, within a chain", () => pw.screenPLS({ a: [pw.stepChain(pw.snv(), step)] }, [1, 2], cal3), "SEVERAL_RESPONSES", says);
+    const models = (await pw.screenPLS({ a: [null, step] }, [1, 2], cal3.response(0), { refit: false })).models;
+    check("... which one response gets to", models.every((m) => m.status === "passed" || (name === "oplec" && m.errorMessage.includes("path-length factor"))), JSON.stringify(models.map((m) => m.errorMessage))); // (OPLEC finds no path lengths in these spectra)
+    if (name === "oplec") for (const search of ["intervalPLSSearch", "multiIntervalPLSSearch"]) {
+      await refused(`${search}() with ${name}()`, () => pw[search](cal3, { width: 12, components: [1], steps: [step] }), "SEVERAL_RESPONSES", says);
+      await refused("... in one of its preprocessings", () => pw[search](cal3, { width: 12, components: [1], preprocessingCandidates: [[], [step]] }), "SEVERAL_RESPONSES", says);
+    }
+  }
+
   // Every kind of design, whole groups too, with and without weights: the searches against gridSearch() or crossValidate() of what they tried
   {
     const rows = [...Array(26).keys()];
@@ -2971,6 +2999,10 @@ console.log("\nsummarizeWorkflow() of a model of several responses\n");
   const suspects = own.rows.filter((r) => r.training && r.archetype === "influential-assay-suspect").map((r) => r.id);
   check("the outlier triage is of the first response, and says so", summary.outlierTriage.available && summary.outlierTriage.response === names[0] && same(summary.outlierTriage.influentialAssaySuspects.ids, suspects) && (!suspects.length || summary.warnings.some(({ message }) => message.includes(`of ${names[0]} (`))));
   check("the names and units of the responses, in the JSON too", same([summary.data.responseNames, summary.data.responseUnits], [names, numbers.responseUnits]) && same(JSON.parse(json).data.responseNames, names));
+  const mixed = async (d) => (await pw.summarizeWorkflow(await template.fit(d), d)).summary.warnings.filter(({ code }) => code === "patworks:diagnostics:MixedResponseUnits");
+  const [said] = await mixed(new pw.Dataset({ ...cal3, responseUnits: ["%", "mg", ""] }));
+  check("means over different units are warned of, with the way to each", said?.message.includes("(Glucose: %, Lactate: mg, Cells: no unit)") && said.remediation.includes("referenceSD / rpdPerOutput"), JSON.stringify(said));
+  check("... not over one unit, and not with one response", !(await mixed(new pw.Dataset({ ...cal3, responseUnits: ["%", "", "%"] }))).length && !(await mixed(cal3.response(0))).length);
   const turned = cal3.response([2, 0, 1]);
   check("the references are found by their names", same((await pw.summarizeWorkflow(model, turned)).summary.performance.calibration, summary.performance.calibration));
   await refused("a dataset that lacks one", () => pw.summarizeWorkflow(model, cal3.response([0, 1])), "UNKNOWN_RESPONSE", 'summarizeWorkflow() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and calibration has "Glucose", "Lactate". Give calibration with all of them.');

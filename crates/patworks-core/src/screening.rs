@@ -36,7 +36,7 @@
 //! The pooled statistics are over every held-out appearance of a row, one
 //! split after the other, as `PooledIndices` of runScreen.
 
-use crate::agreement::{moments, Parts};
+use crate::agreement::{moments, Moments, Parts};
 use crate::class_metrics::Labels;
 use crate::error::{Error, Result};
 use crate::layout::State;
@@ -932,18 +932,19 @@ fn unweighted(cal: (&[f64], &[f64]), cv: (&[f64], &[f64])) -> ScreenMetrics {
     let c = moments(cal.0, cal.1, None, Parts::REFERENCE);
     let v = moments(cv.0, cv.1, None, Parts::ALL);
     // quickR2 and quickSlopeSyx: a constant reference (compared exactly) has
-    // no R², slope or Syx.
-    let defined = |value: f64| if v.constant { f64::NAN } else { value };
+    // no R², slope or Syx. One that is constant only where it is held out has
+    // the R² of the calibration.
+    let defined = |of: &Moments, value: f64| if of.constant { f64::NAN } else { value };
     ScreenMetrics {
         rmsec: c.rms,
         rmsecv: v.rms,
         ratio: ratio_of(c.rms, v.rms),
-        r2_cal: defined(c.r2),
-        r2_cv: defined(v.r2),
+        r2_cal: defined(&c, c.r2),
+        r2_cv: defined(&v, v.r2),
         bias_cv: v.bias,
         sep_cv: v.error_sd,
-        syx_cv: defined(v.line_sd),
-        slope_cv: defined(v.slope),
+        syx_cv: defined(&v, v.line_sd),
+        slope_cv: defined(&v, v.slope),
     }
 }
 

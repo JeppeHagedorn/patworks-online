@@ -338,7 +338,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * when it fails) and warnings ({ code, severity, message, remediation }).
    * Of a model of several responses every metric is the mean over them, but
    * for referenceSD and rpdPerOutput, which have a value of each; data has
-   * their names and units; the studentized residuals and Cook's distances of
+   * their names and units, a warning says where these differ; the studentized residuals and Cook's distances of
    * outlierTriage are those of the first, which its `response` names
    * (PATworks' ResponseIndex).
    */
@@ -493,6 +493,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           outlierTriage.error = error?.message ?? String(error);
           warn("TriageFailed", "warning", `Outlier triage failed: ${outlierTriage.error}`, "Check the model, responses and metadata passed to summarizeWorkflow.");
         }
+      }
+      // (PATworks has no such warning.)
+      if (several && Array.isArray(data.responseUnits) && new Set(data.responseUnits.filter(Boolean)).size > 1) {
+        warn("MixedResponseUnits", "info", `The errors are means over responses in different units (${data.responseUnits.map((unit, j) => `${several[j]}: ${unit || "no unit"}`).join(", ")}), so the one with the largest numbers decides them.`, "Read rpdPerOutput, which has no unit; referenceSD / rpdPerOutput is the RMSE of each response, and pw.evaluate(data, predictions) gives all its errors.");
       }
       if (Number.isFinite(numComponents) && nCal < 4 * numComponents) {
         warn("HighComplexityRatio", "warning", `Calibration sample-to-component ratio (${nCal} / ${numComponents} = ${(nCal / numComponents).toFixed(1)}) is below 4:1.`, "Verify retained components with grouped/chronological cross-validation and ScoreTolerance parsimony.");
@@ -1263,7 +1267,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       }
       // The steps of a given plan as those of its stages: each once.
       for (const step of active) {
-        if (!checked.has(step)) resolvePlan([step], route);
+        if (!checked.has(step)) resolvePlan([step], route, { responses: dataset.responseNames }); // (one that learns from one response alone would fail in every candidate)
         checked.add(step);
       }
       const strip = (labels) => labels.map((l) => l.replace(/\(.*\)|\[.*\]/g, "")).join("+");

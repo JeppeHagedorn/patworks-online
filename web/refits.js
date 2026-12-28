@@ -554,7 +554,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       throw new PatworksError("INVALID_OPTION", "preprocessingCandidates must be a nonempty list of step lists.");
     }
     for (const recipe of recipes) {
-      resolvePlan(recipe, kind);
+      resolvePlan(recipe, kind, { responses: dataset.responseNames });
       if (recipe.some(isAnyModel)) {
         throw new PatworksError("INVALID_OPTION", "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).");
       }

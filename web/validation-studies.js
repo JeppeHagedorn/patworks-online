@@ -408,8 +408,8 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    * every severity in the mandatory range is disqualified, however low its
    * nominal RMSEP; the qualified ones are ordered by nominal RMSEP. `a`, `b`:
    * results of challengeModel() on the same specimens, disturbance, grid,
-   * noise, seed and rules (CHALLENGE_MISMATCH otherwise; their required
-   * channels may differ). `names` (default ["A", "B"]).
+   * noise, seed and rules (CHALLENGE_MISMATCH otherwise, also for two
+   * responses of models of several; their required channels may differ). `names` (default ["A", "B"]).
    *
    * Returns { procedures: [{ procedure, qualified, mandatoryTested,
    * mandatoryPassed, firstMandatoryFailure, nominalRMSEP, nominalCoverage,
@@ -431,6 +431,11 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       const different = CHALLENGE_DESIGN_FIELDS.filter((f) => !equalN(a.design[f], b.design[f]));
       if (different.length) {
         throw vfail("patworks:validation:ChallengeMismatch", `The two challenges differ in ${different.join(", ")}. Compare procedures on the same specimens, disturbances, seed and assessment rules.`);
+      }
+      // Equal references are those of one response, however it is called; without any only the names say which was judged.
+      const judged = [a, b].map((r) => r.design.responseName);
+      if (judged.every(Boolean) && judged[0].normalize("NFC") !== judged[1].normalize("NFC") && !a.design.references?.some(Number.isFinite)) {
+        throw vfail("patworks:validation:ChallengeMismatch", `The two challenges judge different responses, ${names[0]} ${JSON.stringify(judged[0])} and ${names[1]} ${JSON.stringify(judged[1])}: name one of them in both, challengeModel(..., { response: ${JSON.stringify(judged[0])} }).`);
       }
       const grid = a.design.severity;
       const nominal = grid.indexOf(0);

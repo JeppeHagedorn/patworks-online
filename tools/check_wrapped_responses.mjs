@@ -536,6 +536,14 @@ console.log("\nchallengeModel() of several responses\n");
   await refused("T² and Q of an ensemble", go({ calibration: cal }), "UNSUPPORTED_MODEL", "T² and Q limits need a fitted pls() or pcr() pipeline", "patworks:validation:DiagnosticsUnavailable");
   await refused("... and of a corrected pls()", go({ calibration: cal }, MODELS["biasCorrected() of a pls()"]), "UNSUPPORTED_MODEL", "T² and Q limits need", "patworks:validation:DiagnosticsUnavailable");
   await refused("a model of several blocks", go({}, blocks), "UNSUPPORTED_MODEL", "predicts named blocks (low, high)");
+
+  // compareChallenges(): two of different responses are told apart by their references, and without any by their names
+  const turnedModel = await P(pw.pls({ components: 2 })).fit(turned(cal));
+  const place = NAMES.findIndex((name, j) => turnedModel.responseNames[j] !== name);
+  const against = (one, other) => async () => pw.compareChallenges(await go(one, joint)(), await go(other, turnedModel)());
+  await refused("compareChallenges(): one place of two models, which is another response in each, without references", against({ response: place + 1, y: null }, { response: place + 1, y: null }), "CHALLENGE_MISMATCH", `The two challenges judge different responses, A "${NAMES[place]}" and B "${turnedModel.responseNames[place]}": name one of them in both`, "patworks:validation:ChallengeMismatch");
+  await refused("... with references", against({ response: place + 1 }, { response: place + 1 }), "CHALLENGE_MISMATCH", "differ in references", "patworks:validation:ChallengeMismatch");
+  check("... one response by its name, at another place in each, is compared, with and without references", (await Promise.all([{}, { y: null }].map((o) => against({ response: NAMES[place], ...o }, { response: NAMES[place], ...o })()))).every(({ procedures }) => procedures.length === 2));
 }
 
 console.log("\nplots.predicted() of combined and corrected models\n");
