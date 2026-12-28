@@ -10,7 +10,7 @@ const METRICS = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept"
 const NARROW = 0.2;
 
 export function functions({
-  Dataset, FittedRegressor, PatworksError, checkConfidence, checkDataset, componentCounts, engine, onlyOptions, regressorError, regressorFailure, regressorRows, requireFinite, requireFiniteSpectra, rowBlock, sameAxis, shown, trainingOrder,
+  Dataset, FittedRegressor, PatworksError, checkConfidence, checkDataset, componentCounts, engine, families, onlyOptions, regressorError, regressorFailure, regressorRows, requireFinite, requireFiniteSpectra, rowBlock, sameAxis, severalPart, shown, trainingOrder,
 }) {
   const codes = {
     "patworks:robust:TooManyComponents": "COMPONENTS_UNAVAILABLE",
@@ -197,7 +197,13 @@ export function functions({
     return regressorRows(fitted, dataset);
   };
 
-  /** What a robustPls() pipeline is after its fit. */
+  /**
+   * What a robustPls() pipeline is after its fit, of one response or of several
+   * together. Of several `details` has a value of yMean and intercept for
+   * each, coef row by row (responses x variables), and residualCovariance (rows
+   * of responses x responses) in place of residualVariance; responseDistance is
+   * that of all the residuals of a sample together.
+   */
   class FittedRobustPls extends FittedRegressor {
     #calibration;
     constructor(steps, model, dataset, prepared) {
@@ -217,18 +223,23 @@ export function functions({
       this.details = Object.freeze({ ...details, responseDistance: responseDistance.map((d) => d ?? Infinity) });
       const { numComponents, alpha } = steps[steps.length - 1];
       const { numComponentsFitted } = details;
-      if (numComponentsFitted < numComponents) this.warnings.push(`Only ${numComponentsFitted} of ${numComponents} components were fitted: they explain all covariance between spectra and response.`);
-      const used = dataset.y.filter((_, i) => this.trainingWeights[i]);
+      if (numComponentsFitted < numComponents) this.warnings.push(`Only ${numComponentsFitted} of ${numComponents} components were fitted: they explain all covariance between spectra and response${this.responseNames ? "s" : ""}.`);
+      (this.responseNames ?? [null]).forEach((name, j) => this.#ranges(dataset, dataset.response(j).y, name === null ? "" : `${JSON.stringify(name)}: `));
+      if (alpha < 1 && this.outliers.length > dataset.rows / 4) this.warnings.push(`${this.outliers.length} of ${dataset.rows} calibration samples lie outside the limits. With few samples, or many components for them, the limits are too narrow for good samples too: compare with alpha 1 and with fewer components.`);
+    }
+
+    /** Warn, `name` first, where the samples that the final regression rests on leave out an end of the references `y`. */
+    #ranges(dataset, y, name) {
+      const used = y.filter((_, i) => this.trainingWeights[i]);
       const rangeOf = (values) => values.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
       const [low, high] = rangeOf(used);
-      const [lowest, highest] = rangeOf(dataset.y);
-      const past = (i) => Math.max(low - dataset.y[i], dataset.y[i] - high);
+      const [lowest, highest] = rangeOf(y);
+      const past = (i) => Math.max(low - y[i], y[i] - high);
       const outside = [...dataset.ids.keys()].filter((i) => past(i) > 0).sort((a, b) => past(b) - past(a)).map((i) => dataset.ids[i]); // (the farthest first)
       const beyond = outside.length;
       // (A tenth of the samples; or fewer that lie far out, as spiked ones do beside many blanks. One reference typed ten times too large is no different by its number.)
       const far = high - low < NARROW * (highest - lowest);
-      if (beyond >= Math.max(3, dataset.rows / 10) || far) this.warnings.push(`${beyond} of ${dataset.rows} calibration samples ${beyond === 1 ? "has a reference value" : "have reference values"} outside ${Number(low.toPrecision(6))} to ${Number(high.toPrecision(6))}, the range of the samples that the final regression rests on. Check ${beyond === 1 ? "it" : "them"} first (${outside.slice(0, 5).join(", ")}${beyond > 5 ? ", …" : ""}): a wrong value is rightly left out. If ${beyond === 1 ? "it is" : "they are"} right, the model leaves out an end of the range and may predict badly there: compare with pls() by cross-validation.`);
-      if (alpha < 1 && this.outliers.length > dataset.rows / 4) this.warnings.push(`${this.outliers.length} of ${dataset.rows} calibration samples lie outside the limits. With few samples, or many components for them, the limits are too narrow for good samples too: compare with alpha 1 and with fewer components.`);
+      if (beyond >= Math.max(3, dataset.rows / 10) || far) this.warnings.push(`${name}${beyond} of ${dataset.rows} calibration samples ${beyond === 1 ? "has a reference value" : "have reference values"} outside ${Number(low.toPrecision(6))} to ${Number(high.toPrecision(6))}, the range of the samples that the final regression rests on. Check ${beyond === 1 ? "it" : "them"} first (${outside.slice(0, 5).join(", ")}${beyond > 5 ? ", …" : ""}): a wrong value is rightly left out. If ${beyond === 1 ? "it is" : "they are"} right, the model leaves out an end of the range and may predict badly there: compare with pls() by cross-validation.`);
     }
 
     /** The scores of `dataset`: { ids, scores (rows x columns, row-major), columns, names }. */
@@ -262,30 +273,45 @@ export function functions({
      * response }. `response`: null without any reference value, else {
      * residuals, distance, inliers (within the limits of the orthogonal and
      * this distance), metrics }, with NaN, and null in `inliers`, for a row
-     * that has none. Each row is judged by itself.
+     * that has none. Each row is judged by itself. Of several responses
+     * predictions and response.residuals are row by row (rows x cols), a row
+     * that lacks one of them has no distance, and metrics has an entry for
+     * each: { response, ... }.
      */
     async diagnostics(dataset) {
       const X = rowsFor(this, dataset, "diagnostics()");
       const [n, k, p] = [dataset.rows, this.details.numComponentsFitted, this.details.xMean.length];
-      const y = Float64Array.from(dataset.y, (v) => (Number.isFinite(v) ? v : NaN));
+      const names = this.responseNames;
+      const q = names?.length ?? 1;
+      const y = families.referencesOf(this, dataset, "diagnostics()").map((v) => (Number.isFinite(v) ? v : NaN));
       const take = reader(ofRows(n, () => call("DIAGNOSTICS_FAILED", dataset, () => this.model.diagnostics(X, n, y))));
-      const [scores, reconstruction, residuals, predictions, scoreDistance, orthogonalDistance, near] = [n * k, n * p, n * p, n, n, n, n].map(take);
+      const [scores, reconstruction, residuals, predictions, scoreDistance, orthogonalDistance, near] = [n * k, n * p, n * p, n * q, n, n, n].map(take);
       const { scoreCutoff, orthogonalCutoff, responseCutoff } = this.details;
       let response = null;
       if (y.some(Number.isFinite)) {
-        const [rest, distance, within, metrics] = [n, n, n, METRICS.length].map(take);
-        response = { residuals: rest, distance, inliers: Array.from(within, (v) => (Number.isNaN(v) ? null : Boolean(v))), metrics: Object.fromEntries(METRICS.map((name, at) => [name, metrics[at]])) };
+        const [rest, distance, within] = [n * q, n, n].map(take);
+        const metricsOf = () => {
+          const metrics = take(METRICS.length);
+          return Object.fromEntries(METRICS.map((name, at) => [name, metrics[at]]));
+        };
+        response = { residuals: rest, distance, inliers: Array.from(within, (v) => (Number.isNaN(v) ? null : Boolean(v))), metrics: names ? names.map((name) => ({ response: name, ...metricsOf() })) : metricsOf() };
       }
-      return { ids: dataset.ids.slice(), predictions, scoreDistance, orthogonalDistance, scoreCutoff, orthogonalCutoff, responseCutoff, predictorInliers: Array.from(near, Boolean), scores, reconstruction, residuals, columns: k, response };
+      return { ids: dataset.ids.slice(), predictions, scoreDistance, orthogonalDistance, scoreCutoff, orthogonalCutoff, responseCutoff, predictorInliers: Array.from(near, Boolean), scores, reconstruction, residuals, columns: k, response, ...families.shapeOf(this, n) };
     }
 
-    /** R² of the predictions of `dataset` (RobustPLS.score). `sampleWeights`: one nonnegative weight for every row. */
+    /** R² of the predictions of `dataset` (RobustPLS.score), of several responses their mean. `sampleWeights`: one nonnegative weight for every row. */
     async score(dataset, options = {}) {
       onlyOptions("score()", options, ["sampleWeights"]);
       const X = rowsFor(this, dataset, "score()");
-      requireFinite(dataset, { response: true });
+      const Y = families.referencesOf(this, dataset, "score()", true);
       if (!dataset.rows) return NaN; // as of one row, and as pls() gives
-      return call("DIAGNOSTICS_FAILED", dataset, () => engine().RobustPlsModel.score(dataset.y, this.model.predict(X, dataset.rows), Float64Array.from(options.sampleWeights ?? [])));
+      const q = this.responseNames?.length ?? 1;
+      const weights = Float64Array.from(options.sampleWeights ?? []);
+      return call("DIAGNOSTICS_FAILED", dataset, () => {
+        const values = this.model.predict(X, dataset.rows);
+        const each = Array.from({ length: q }, (_, j) => engine().RobustPlsModel.score(families.columnOf(Y, q, j), families.columnOf(values, q, j), weights));
+        return each.reduce((sum, v) => sum + v) / q;
+      });
     }
 
     /**
@@ -301,22 +327,31 @@ export function functions({
      * outlier maps: "inlier", "good-leverage", "spectral-residual",
      * "vertical-outlier" (a wrong reference value) or "bad-leverage". Training
      * rows (default: role "calibration"; `trainingRows`: ids) must be the
-     * model's own calibration rows in order (NOT_CALIBRATION otherwise).
+     * model's own calibration rows in order (NOT_CALIBRATION otherwise). Of
+     * several responses the table is that of one, `response` (its name, or its
+     * place from 0; the first when it is left out), which the result names;
+     * the distances are those of all together.
      */
     async sampleDiagnostics(dataset, options = {}) {
+      if (!this.responseNames) return this.#table(dataset, options, 0);
+      return severalPart.now.tableOf(this, options, (others, at) => this.#table(dataset, others, at));
+    }
+
+    #table(dataset, options, at) {
       onlyOptions("sampleDiagnostics()", options, ["confidence", "trainingRows"]);
       const { confidence = 0.95, trainingRows } = options;
       checkConfidence(confidence);
       checkDataset(dataset, "The data of sampleDiagnostics()");
       requireFinite(dataset); // (takes no gaps, whatever fills them)
       const X = regressorRows(this, dataset);
+      const count = this.responseNames?.length ?? 1;
+      const Y = (this.responseNames ? severalPart.now.referencesOf(this, dataset, "sampleDiagnostics()", { complete: false }) : Float64Array.from(dataset.y)).map((v) => (Number.isFinite(v) ? v : NaN));
       const { training, order, n } = trainingOrder(dataset, trainingRows);
       const [train, others] = [order.slice(0, n), order.slice(n)];
-      const bad = train.filter((i) => !Number.isFinite(dataset.y[i])).map((i) => dataset.ids[i]);
-      if (bad.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value: ${bad.join(", ")}.`, { ids: bad });
+      const bad = train.filter((i) => Y.subarray(i * count, (i + 1) * count).some(Number.isNaN)).map((i) => dataset.ids[i]);
+      if (bad.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value${count > 1 ? " of every response" : ""}: ${bad.join(", ")}.`, { ids: bad });
       const p = this.details.xMean.length;
-      const yOf = (rows) => Float64Array.from(rows, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
-      const take = reader(call("DIAGNOSTICS_FAILED", dataset, () => this.model.sampleDiagnostics(rowBlock(X, p, train), yOf(train), rowBlock(X, p, others), yOf(others), confidence)));
+      const take = reader(call("DIAGNOSTICS_FAILED", dataset, () => this.model.sampleDiagnostics(rowBlock(X, p, train), rowBlock(Y, count, train), rowBlock(X, p, others), rowBlock(Y, count, others), confidence, at)));
       const names = engine().RobustPlsModel.archetypes().split(" ");
       const [scoreDistance, orthogonalDistance, standardizedResidual, t2, q] = take(5);
       const rows = new Array(dataset.rows);
@@ -367,7 +402,7 @@ export function functions({
 
     models: {
       RobustPLS: {
-        fit: ({ numComponents, robustComponents, alpha, confidence, numTrials, seed }, { X, y, rows, cols }) => engine().RobustPlsModel.fit(X, y, rows, cols, numComponents, robustComponents ?? 0, alpha, confidence, numTrials, seed),
+        fit: ({ numComponents, robustComponents, alpha, confidence, numTrials, seed }, { X, y, rows, cols, responses = 1 }) => engine().RobustPlsModel.fit(X, y, rows, cols, numComponents, robustComponents ?? 0, alpha, confidence, numTrials, seed, responses),
         Fitted: FittedRobustPls,
       },
     },

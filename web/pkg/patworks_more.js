@@ -4132,7 +4132,7 @@ const RobustPlsModelFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_robustplsmodel_free(ptr >>> 0, 1));
 /**
- * A fitted RobustPLS of one response.
+ * A fitted RobustPLS of one response or of several together.
  */
 export class RobustPlsModel {
 
@@ -4177,12 +4177,14 @@ export class RobustPlsModel {
     }
     /**
      * Of every row: its scores, reconstruction and residuals (each a matrix,
-     * row-major), then the predictions, the score distances, the orthogonal
-     * distances and 1 for a row within both limits, else 0; with references
-     * `y` also the residuals, their distances and 1 for a row within the
-     * limits of the orthogonal and this distance, and at the end the 11
-     * numbers of `predictionMetrics`. A row whose reference is NaN has NaN
-     * in these, and is left out of the metrics.
+     * row-major), then the predictions (rows x responses), the score
+     * distances, the orthogonal distances and 1 for a row within both limits,
+     * else 0; with references `y` (rows x responses) also the residuals, the
+     * distances of these and 1 for a row within the limits of the orthogonal
+     * and this distance, and at the end the 11 numbers of `predictionMetrics`
+     * for each response. A reference that is NaN has a residual of NaN and is
+     * left out of the metrics of its response, NaN without any; a row that
+     * lacks one has NaN for the distance and what follows from it.
      * @param {Float64Array} x
      * @param {number} rows
      * @param {Float64Array} y
@@ -4266,19 +4268,22 @@ export class RobustPlsModel {
         }
     }
     /**
-     * sampleDiagnostics: the limits of the score distance, the orthogonal
-     * distance, the standardised residual, T² and Q; then of every row (the
-     * calibration rows, then the others) reference, prediction, residual, T²,
-     * Q, both over their limits, score distance, orthogonal distance,
-     * standardised residual and the place of its archetype in `archetypes()`.
+     * sampleDiagnostics of the response in place `response`, from 0 (`y` and
+     * `others_y` row by row, with all of them): the limits of the score
+     * distance, the orthogonal distance, the standardised residual, T² and Q;
+     * then of every row (the calibration rows, then the others) reference,
+     * prediction, residual, T², Q, both over their limits, score distance,
+     * orthogonal distance, standardised residual and the place of its
+     * archetype in `archetypes()`.
      * @param {Float64Array} x
      * @param {Float64Array} y
      * @param {Float64Array} others
      * @param {Float64Array} others_y
      * @param {number} confidence
+     * @param {number} response
      * @returns {Float64Array}
      */
-    sampleDiagnostics(x, y, others, others_y, confidence) {
+    sampleDiagnostics(x, y, others, others_y, confidence, response) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
@@ -4289,7 +4294,7 @@ export class RobustPlsModel {
             const len2 = WASM_VECTOR_LEN;
             const ptr3 = passArrayF64ToWasm0(others_y, wasm.__wbindgen_export_1);
             const len3 = WASM_VECTOR_LEN;
-            wasm.robustplsmodel_sampleDiagnostics(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, confidence);
+            wasm.robustplsmodel_sampleDiagnostics(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, confidence, response);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -4305,7 +4310,8 @@ export class RobustPlsModel {
         }
     }
     /**
-     * `robust_components` 0: as many as PATworks takes.
+     * `y`: row by row, `responses` wide; `robust_components` 0: as many as
+     * PATworks takes.
      * @param {Float64Array} x
      * @param {Float64Array} y
      * @param {number} rows
@@ -4316,16 +4322,17 @@ export class RobustPlsModel {
      * @param {number} confidence
      * @param {number} num_trials
      * @param {number} seed
+     * @param {number} responses
      * @returns {RobustPlsModel}
      */
-    static fit(x, y, rows, cols, num_components, robust_components, alpha, confidence, num_trials, seed) {
+    static fit(x, y, rows, cols, num_components, robust_components, alpha, confidence, num_trials, seed, responses) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
             const len0 = WASM_VECTOR_LEN;
             const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_1);
             const len1 = WASM_VECTOR_LEN;
-            wasm.robustplsmodel_fit(retptr, ptr0, len0, ptr1, len1, rows, cols, num_components, robust_components, alpha, confidence, num_trials, seed);
+            wasm.robustplsmodel_fit(retptr, ptr0, len0, ptr1, len1, rows, cols, num_components, robust_components, alpha, confidence, num_trials, seed, responses);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -4367,7 +4374,9 @@ export class RobustPlsModel {
     }
     /**
      * The fitted properties as JSON (PATworks' names, camelCase); rows by
-     * their place.
+     * their place. Of several responses `intercept` and `yMean` are lists,
+     * `coef` is responses x variables, row by row, and `residualCovariance`
+     * is there in place of `residualVariance`.
      * @returns {string}
      */
     details() {

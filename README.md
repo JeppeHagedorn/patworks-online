@@ -4868,7 +4868,7 @@ steps, a regressor and a classifier) is registered in a copy of `web/` and
 runs in `fit`, `predict`, `crossValidate`, the searches, recipes and saved
 files, with its models refitted in every fold and freed after it.
 
-The third module is 1144 kB of WebAssembly (415 kB gzipped) and 238 kB of bindings (written here by `tools/build.sh`).
+The third module is 1147 kB of WebAssembly (416 kB gzipped) and 239 kB of bindings (written here by `tools/build.sh`).
 
 <!-- ---- envelope -->
 ### The predictor envelope
@@ -4976,8 +4976,7 @@ distance belong to least squares and are NaN, as in PATworks.
 With `alpha: 1` it predicts as `pw.pls()`, to 2·10⁻¹⁴ on beer. An independent
 NumPy version of the whole algorithm, given the same random numbers, keeps the
 same samples in 16 fits, puts every sample in the same place on the outlier
-maps and agrees to 5·10⁻¹³ (limit 10⁻⁹), with several responses too (in Rust;
-a dataset has one). The answer is the same to 3·10⁻¹⁴ for shifted or turned
+maps and agrees to 5·10⁻¹³ (limit 10⁻⁹), with two responses too. The answer is the same to 3·10⁻¹⁴ for shifted or turned
 spectra, shifted references, another order of the variables, and spectra and
 references multiplied by one and the same number. PATworks' own tests hold at
 their tolerances, those on normal random data with normal data of our own. Not
@@ -4991,6 +4990,17 @@ every pair of samples, 11 samples lie outside with the extract in % and 10 with
 it as a fraction, 6 of them the same, and the RMSEP is 3.01 and 3.33 %;
 `pw.pls()` has 1.25 both times. So choose the unit before you compare models,
 and keep it. Another order of the samples works like another seed.
+
+**Several responses** are fitted together, as PATworks does: spectra and all
+responses are searched as one, so a sample with one wrong value is an outlier for
+all of them, and of responses in unlike units the largest numbers weigh most
+(divide them by their SDs, or fit them apart). `details` has a `yMean`
+and `intercept` for each, `coef` row by row (responses × variables) and
+`residualCovariance`;
+`diagnostics()` a residual for each response of a row, one distance of them
+together, and `metrics` for each; `sampleDiagnostics(data, { response: "Fat" })`
+the table of one. With `alpha: 1` it is `pw.pls({ algorithm: "simpls", scale: false })`,
+to 10⁻¹⁵.
 
 **What it finds, and what it costs.** On beer at 1100 to 1328 nm with 2
 components and faults planted in the calibration samples:

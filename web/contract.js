@@ -401,7 +401,7 @@ export const MODELS = {
   // ---- envelope
   PredictorEnvelope: laterRegressor,
   // ---- robust
-  RobustPLS: laterRegressor,
+  RobustPLS: { ...laterRegressor, responses: "several" },
   // ---- explain
   // ---- impute
   // ---- svm
