@@ -446,5 +446,38 @@ console.log("\nbootstrapPLS() of several responses\n");
   await refused("a step that learns from one response", () => pw.bootstrapPLS(P(pw.oplec(), pw.pls({ components: 2 })), cal, quick), "SEVERAL_RESPONSES", "oplec() takes one response");
 }
 
+// ------------------------------------------------------------ what is told of them
+
+/** Models of all three responses: what is around others, and what they are made of. */
+const members = [P(pw.snv(), pw.pls({ components: 3 })), P(pw.pcr({ components: 2 }))];
+const joint = await members[0].fit(cal);
+const MODELS = {
+  "a pls() pipeline": joint,
+  "predictionEnsemble()": await pw.predictionEnsemble(members, { cvWeighting: true }).fit(cal),
+  "splitConformal()": await pw.splitConformal(members[0], { coverage: 0.8 }).fit(cal),
+  "biasCorrected() of a pls()": await pw.biasCorrected(joint).fit(test),
+  "biasCorrected() of an ensemble": await pw.biasCorrected(await pw.predictionEnsemble(members, { method: "median" }).fit(cal), { useSlope: false }).fit(test),
+  "a knnRegression() pipeline": await P(pw.knnRegression({ neighbors: 3 })).fit(cal),
+};
+const blocks = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 2 }) }).fit({ low: cal, high: cal });
+
+console.log("\nsummarizeWorkflow() of combined and corrected models\n");
+{
+  const crossValidation = await pw.crossValidate(pw.predictionEnsemble(members), cal, { folds: 5 });
+  for (const [name, model] of Object.entries(MODELS)) {
+    const cv = name.startsWith("predictionEnsemble") ? { crossValidation } : {};
+    const { summary, json } = await pw.summarizeWorkflow(model, cal, { test: turned(test), ...cv });
+    const [own, held] = await Promise.all([cal, test].map(async (d) => pw.evaluate(d, await model.predict(d))));
+    const { calibration: c, externalTest: t, crossValidation: v } = summary.performance;
+    const near = (a, b) => Math.abs(a - b) <= 1e-10 * Math.max(1, Math.abs(b));
+    const agrees = (got, wanted) => ["rmse", "mae", "r2", "sep", "rpd", "slope", "syx"].every((key) => near(got[key], wanted[key])) && got.rpdPerOutput.every((value, j) => near(value, wanted.perResponse[j].rpd));
+    check(`${name}: the means over the responses, as evaluate(), the test set found by name`, agrees(c, own) && agrees(t, held) && c.referenceSD.length === 3 && near(t.overfitRatio, held.rmse / own.rmse) && same([summary.data.responseNames, summary.data.responseUnits, JSON.parse(json).data.responseNames], [NAMES, UNITS, NAMES]) && (!cv.crossValidation || near(v.rmse, crossValidation.rmse)), JSON.stringify([c, own, t, held]).slice(0, 600));
+  }
+  const { model, outlierTriage } = (await pw.summarizeWorkflow(MODELS["biasCorrected() of a pls()"], cal)).summary;
+  check("a corrected pls() is one step, and has no triage, as in PATworks", same([model.topLevelClass, model.numSteps, model.steps, model.numComponents, outlierTriage], ["BiasCorrectedRegressor", 1, [{ index: 0, op: "BiasCorrectedRegressor", role: "estimator" }], null, { available: false }]));
+  await refused("a cross-validation of one response", async () => pw.summarizeWorkflow(MODELS["predictionEnsemble()"], cal, { crossValidation: await pw.crossValidate(pw.predictionEnsemble(members), cal.response(1), { folds: 5 }) }), "SEVERAL_RESPONSES", `crossValidation is of ${JSON.stringify(NAMES[1])}, and the model predicts 3`);
+  await refused("a model of several blocks", () => pw.summarizeWorkflow(blocks, cal), "INVALID_OPTION", "predicts named blocks (low, high)", "patworks:diagnostics:NotFitted");
+}
+
 console.log(failures ? `\n${failures} failed` : "\nAll checks of combined and corrected models of several responses passed");
 process.exit(failures ? 1 : 0);

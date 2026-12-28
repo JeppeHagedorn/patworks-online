@@ -9570,7 +9570,9 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   sliceMetadata (`MetadataOverlap`, `SampleMetadataSize`, `StabilityAxis`).
 - `summarizeWorkflow(fitted, calibration, options)` ports
   `diagnostics.summarizeWorkflow` for every fitted pipeline that ends with a
-  regression model or a classifier: `test`, `crossValidation` (a crossValidate result), `groups`,
+  regression model or a classifier, and for a `predictionEnsemble()`, a
+  `biasCorrected()` and a `splitConformal()`, which are one step under their own
+  name, without components and triage, as in PATworks: `test`, `crossValidation` (a crossValidate result), `groups`,
   `confidence`, `responseUnits`, `axisUnits`, `prettyJSON`. It returns
   `{ summary, json }`: the model (steps with roles, PATworks' Algorithm
   as text: "1", "2", "simpls" or "dspls" for pls(), "1" or "2" for
@@ -9588,7 +9590,7 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   same kernel PATworks' outlierTriage uses) and the warnings with PATworks'
   codes, severities and remediations.
 
-Checked against two references (`tools/check_modelsel.mjs`, 165 checks;
+Checked against two references (`tools/check_modelsel.mjs`, 211 checks;
 `tests/modelsel_reference.rs`): the cases of PATworks' tests
 (`tools/extract_modelsel_fixtures.py`: SplitsTest, ChemometricCVTest,
 Release013SelectionTest, DemoNumbersTest, PLSDAPathSearchTest,
@@ -12841,8 +12843,8 @@ identifiers. Indices and fold numbers are 0-based.
   - `pw.stepChain` stands for PATworks' Pipeline of steps as a stage
     option (the port's pipelines end with a model).
   - `summarizeWorkflow` covers the pipelines that end with a regression model
-    or a classifier (PATworks: any estimator, so an ensemble, a
-    conformal model, a rotated one or a PCA too; these are refused), counts the
+    or a classifier, ensembles, corrected and conformal models (PATworks: any
+    estimator, so a rotated one or a PCA too; these are refused), counts the
     samples in no class (`notAssigned`), gives rows as 0-based positions and ids
     (PATworks: 1-based rows), names the toolbox as the port, and returns
     `{ summary, json }` (PATworks: `[S, JSON]`).
