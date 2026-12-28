@@ -20384,7 +20384,7 @@ const modelReportPart = laterPart("The reports", () => import("./report-models.j
 export function writeMethodPerformanceReport(...args) {
   return viaPart(reportPart, "writeMethodPerformanceReport", args, false);
 }
-/** A finished crossValidate(), nestedValidate() or search as one page and PATworks' CSV files, every row with its folds and predictions: (result, dataset, { title, groups, specimenIds, conditions, batches, splits, confirmation }) => { name, html, files, ... }. See report-validation.js. */
+/** A finished crossValidate(), nestedValidate() or search as one page and PATworks' CSV files, every row with its folds and predictions: (result, dataset, { title, groups, specimenIds, conditions, batches, splits, includePlots, confirmation }) => { name, html, files, ... }. See report-validation.js. */
 export function writeValidationReport(...args) {
   return viaPart(modelReportPart, "writeValidationReport", args);
 }

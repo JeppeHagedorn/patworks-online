@@ -10,7 +10,7 @@
 /** Of a run with more rows of membership than this (leave-one-out of 500 samples has 250 000), only the test rows are listed. */
 const MAX_MEMBERS = 250000;
 
-export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, testUse, unscoredOf, HELD_BACK, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, countOf, describedModel, draft, isAre, labelText, labelsOf, magnitude, nativeScore, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf }) {
+export function functions({ guarding, pictures, checkRun, chosenIn, componentsCheck, scoreFits, testUse, unscoredOf, HELD_BACK, API_VERSION, Dataset, PatworksError, begin, capital, checkSets, cleaned, countOf, describedModel, draft, isAre, labelText, labelsOf, magnitude, nativeScore, noHidden, onlyOptions, placeOf, regressionStatistics, rowChecks, scoreResponse, settingText, settingsFile, shown, stable, titleOf }) {
   const CODES = { ValidationEvidence: "INVALID_INPUT", ValidationAlignment: "INVALID_INPUT", ValidationSpecimens: "INVALID_OPTION", RegressionDiagnostics: "UNSUPPORTED_MODEL", InvalidModel: "UNSUPPORTED_MODEL", FeatureMismatch: "AXIS_MISMATCH", MissingResponses: "MISSING_RESPONSE", InvalidResponses: "NON_FINITE" };
   const refused = (name, message) => new PatworksError(CODES[name], `${message} (patworks:validation:${name})`, { id: `patworks:validation:${name}` });
   const noEvidence = (message) => refused("ValidationEvidence", message);
@@ -239,8 +239,9 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
   const COLUMN = { rmse: "RMSE", mae: "MAE", sep: "SEP", r2: "R2", n: "N", rpd: "RPD (SD/RMSE)", referenceSD: "ReferenceSD", pooledSd: "PooledSD", specimenId: "SpecimenID", withinSumSquares: "WithinSumSquares" };
   const named = (rows) => rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [COLUMN[key] ?? capital(key), value ?? NaN])));
 
-  async function diagnosticsOf({ specimens, conditions, batches }, { rows, folds, truth, predicted, names: given, classes }, splits) {
-    if (!specimens && !conditions && !batches) return null;
+  /** `plotted`: also without a label, as their figure is wanted. */
+  async function diagnosticsOf({ specimens, conditions, batches }, { rows, folds, truth, predicted, names: given, classes }, splits, plotted) {
+    if (!specimens && !conditions && !batches && (classes || !plotted)) return null;
     if (conditions && !specimens) throw refused("ValidationSpecimens", "conditions need specimenIds: the scatter within a specimen is what they are compared by.");
     if (classes) throw refused("RegressionDiagnostics", "Statistics per specimen, condition and batch are of numbers, and this run predicts classes.");
     const names = given.map((name, j) => (name?.trim() ? name : `Response ${j + 1}`)); // (ResponseNames of regressionStatistics.m)
@@ -257,7 +258,7 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
     if (specimen && perFold) await regressionStatistics(flat(truth), flat(predicted), { specimenIds: specimen, scanIds: rows.map((_, k) => k), responseNames: names });
     const stats = await regressionStatistics(flat(truth), flat(predicted), { ...options, scanIds: rows, cohorts: rows.map((_, k) => (perFold ? `Fold ${folds[k]}` : "Held-out scans")) });
     const shared = specimens ? splits.filter(({ train, test }) => { const known = new Set(train.map((i) => specimens[i])); return test.some((i) => known.has(specimens[i])); }).length : 0;
-    return { perFold, shared, scans: named(stats.summary), batches: named(stats.byBatch ?? []), means: named(stats.specimenMeans ?? []), specimens: named(stats.specimenSummary ?? []), repeatability: named(stats.repeatability ?? []) };
+    return { stats, perFold, shared, scans: named(stats.summary), batches: named(stats.byBatch ?? []), means: named(stats.specimenMeans ?? []), specimens: named(stats.specimenSummary ?? []), repeatability: named(stats.repeatability ?? []) };
   }
 
   // ---- the page
@@ -283,6 +284,8 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
    *                condition and batch; conditions need specimenIds.
    *   splits       the design as makeSplits() gave it: it knows the repeats, which a
    *                result does not keep; must be that of the run
+   *   includePlots (false) the map of the splits and, of numbers, the residuals, with
+   *                the statistics per scan that they are of
    *   confirmation as for report.calibration(): rows whose results the page hides
    *                are refused, unless this says that they are others
    * Returns a content (see the top of reports.js): validation.html,
@@ -292,7 +295,7 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
    */
   async function writeValidationReport(run, dataset, options = {}) {
     const NAME = "writeValidationReport()";
-    onlyOptions(NAME, options, ["title", "groups", "specimenIds", "conditions", "batches", "splits", "confirmation"]);
+    onlyOptions(NAME, options, ["title", "groups", "specimenIds", "conditions", "batches", "splits", "includePlots", "confirmation"], ["includePlots"]);
     if (!(dataset instanceof Dataset)) throw noEvidence(`${NAME} takes the dataset that was cross-validated as its second argument; got ${shown(dataset)}.`);
     const title = titleOf(NAME, options, "Cross-validation evidence");
     const [ownRun, own, given] = run instanceof Promise ? [run, dataset, options] : stable([run, dataset, options]);
@@ -330,7 +333,9 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
       if (k >= 0) throw apart(`groups are not those that the run held out: its fold ${k + 1} is ${shown(cv.foldNames[k])}. Leave groups out, or give other labels as batches.`);
     }
     const labels = dataset.ids.map((SampleID, i) => ({ OriginalRow: i + 1, SampleID, ...(groups ? { Group: groups[i] } : {}), ...(specimens ? { SpecimenID: specimens[i] } : {}), ...(conditions ? { Condition: conditions[i] } : {}), ...(batches ? { Batch: batches[i] } : {}) }));
-    const diagnostics = await diagnosticsOf({ specimens, conditions, batches }, held, splits);
+    const diagnostics = await diagnosticsOf({ specimens, conditions, batches }, held, splits, options.includePlots);
+    const { notShown, guarded } = guarding(false);
+    const drawn = options.includePlots ? await pictures.ofValidation({ dataset, splits, groups, stats: diagnostics?.stats, unit: specimens ? "specimen" : "scan", perFold: diagnostics?.perFold, ids: held.ids }, { notShown, guarded }) : new Map();
     const sharing = diagnostics?.shared ? [{ rule: "specimens in both parts", flagged: true, sentence: `${countOf(diagnostics.shared, "fold")} ${diagnostics.shared === 1 ? "has" : "have"} scans of one specimen in training and test: ${diagnostics.shared === 1 ? "its error is" : "their errors are"} too small for a new specimen.` }] : [];
     const inner = Array.isArray(run.outerFolds) ? run.outerFolds.map((fold, k) => innerSplits(fold, splits[k], k)) : null;
     const selections = searches.map((search, k) => selectedSettings(search, inner ? k + 1 : 0));
@@ -374,6 +379,12 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
       table("selected-settings.csv", texts, inner ? "What the search of each outer fold chose; all of it is in validation.json, where candidates count from 0" : "What the search chose; all of it is in validation.json, where candidates count from 0. The score of the best candidate is a little too good: it was chosen for it", 60);
     }
 
+    if (options.includePlots) {
+      builder.addSection("Validation splits");
+      note("How to read: a row for each split, a column for each sample. A group with samples in training and test of one split makes the errors too small for a new group.");
+      if (drawn.has("splits")) put({ kind: "figure", ...drawn.get("splits") });
+      for (const { item, reason, expected } of notShown) builder.addNotShown(item, reason, { expected });
+    }
     if (diagnostics) {
       builder.addSection("Statistics per scan and specimen");
       note(`How to read: ${diagnostics.perFold ? "the statistics are of each fold by itself, as its model is another one, and rows that were tested more than once are kept apart." : "each tested scan counts once."} Scans and specimens count alike; the score of the run keeps its own weights. Bias = mean of prediction − reference.`);
@@ -385,6 +396,7 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
         table("specimen-means.csv", diagnostics.means, "Mean of each specimen", 12);
         table("repeatability.csv", diagnostics.repeatability, "Scatter of the predictions within a specimen", 12);
       }
+      for (const [key, figure] of drawn) if (key !== "splits") put({ kind: "figure", ...figure });
     }
 
     builder.addSection("Rows and predictions");
@@ -395,14 +407,13 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
     const cut = (count) => (count > MAX_MEMBERS ? `: the test rows alone, as all ${count} entries are too many; whatever is neither test nor gap of a fold was trained on` : "");
     table("membership.csv", memberRows(splits, labels, {}, size > MAX_MEMBERS), `Which rows each fold was trained on and tested with, in their order${cut(size)}`, 10);
     if (inner) table("inner-membership.csv", inner.flatMap((parts, k) => memberRows(parts, labels, { OuterFold: k + 1 }, innerSize > MAX_MEMBERS)), `The inner folds of each outer fold, by the rows of the dataset${cut(innerSize)}`, 10);
-    builder.addNotShown("Pictures", "the map of the splits and the residuals are not drawn yet; the numbers behind them are in the tables");
 
     const has = (file) => (files.includes(file) ? file : "");
     const summary = {
       Title: title, Type: kind, ModelRefitted: false, Samples: n, Folds: splits.length, TestAppearances: held.rows.length, NeverTested: never, RepeatedTestRows: twice, ...(left.size ? { RowsNotScored: left.size } : {}),
       Scoring: typeof scores.scoring === "function" ? settingValue(scores.scoring) : scores.scoring, Aggregation: scores.aggregation, MeanFoldScore: scores.meanScore, PooledScore: scores.pooledScore, SelectedScore: scores.score, FoldScoresWorkedOutHere: scores.workedOut,
       ResponseNames: held.names, SelectedSettings: selections, InnerMembershipFile: has("inner-membership.csv"), Warnings: warnings,
-      ...(diagnostics ? { Diagnostics: { Scope: diagnostics.perFold ? "per fold" : "pooled distinct held-out scans", ...(specimens ? { FoldsWithSharedSpecimens: diagnostics.shared } : {}), ScanStatistics: has("scan-statistics.csv"), BatchStatistics: has("batch-statistics.csv"), SpecimenMeans: has("specimen-means.csv"), SpecimenStatistics: has("specimen-statistics.csv"), Repeatability: has("repeatability.csv") } } : {}),
+      ...(diagnostics || drawn.size ? { Diagnostics: { ...(drawn.size ? { SplitFigureData: drawn.has("splits") ? "figure-01-data.csv" : "", ResidualFigureData: [...drawn.keys()].flatMap((key, k) => (key === "splits" ? [] : [`figure-${String(k + 1).padStart(2, "0")}-data.csv`])) } : {}), ...(diagnostics && { Scope: diagnostics.perFold ? "per fold" : "pooled distinct held-out scans", ...(specimens ? { FoldsWithSharedSpecimens: diagnostics.shared } : {}), ScanStatistics: has("scan-statistics.csv"), BatchStatistics: has("batch-statistics.csv"), SpecimenMeans: has("specimen-means.csv"), SpecimenStatistics: has("specimen-statistics.csv"), Repeatability: has("repeatability.csv") }) } } : {}),
     };
     return content({ name: "validation.html", page: "validation.html", json: ["validation.json", summary], checks: [...flags, ...sharing] });
   }

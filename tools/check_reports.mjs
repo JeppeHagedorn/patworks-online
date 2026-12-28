@@ -1844,9 +1844,14 @@ console.log("\nThe report of a validation\n");
   const perFold = await writeValidationReport(scanned, quartet, { specimenIds: ["stable", "stable", "other", "last"], conditions: ["A", "A", "A", "B"] });
   const [scatter, means] = ["repeatability.csv", "specimen-means.csv"].map((name) => table(perFold, name));
   check("PATworks' repeatedCVReportsNeverCountTestAppearancesAsPhysicalReplicates: its numbers", json(perFold).Diagnostics.Scope === "per fold" && json(perFold).Diagnostics.FoldsWithSharedSpecimens === 1 && column(scatter, "DegreesOfFreedom") === "1,0,0" && column(scatter, "WithinSumSquares") === "2,0,0" && column(means, "Scans") === "2,1,1" && column(means, "MeanPrediction") === "2,2,9", JSON.stringify([scatter, means]));
-  const single = await writeValidationReport({ ...scanned, splits: [{ ...scanned.splits[0], gapIndices: [2] }], foldScores: [1], splitPredictions: scanned.splitPredictions.slice(0, 1), testCounts: [1, 1, 0, 0] }, quartet, { specimenIds: [1, 1, 2, 3] });
+  const single = await writeValidationReport({ ...scanned, splits: [{ ...scanned.splits[0], gapIndices: [2] }], foldScores: [1], splitPredictions: scanned.splitPredictions.slice(0, 1), testCounts: [1, 1, 0, 0] }, quartet, { specimenIds: [1, 1, 2, 3], includePlots: true });
   const [ofSpecimens] = table(single, "specimen-statistics.csv");
-  check("PATworks' visualReportMatchesModelPredictionsAndExportsTheGap, without its pictures", json(single).Diagnostics.Scope === "pooled distinct held-out scans" && table(single, "membership.csv").filter(({ Role }) => Role === "gap").map((row) => row.OriginalRow).join() === "3" && ofSpecimens.N === 1 && ofSpecimens.RMSE === 0 && single.html.includes("A &lt; B") && !single.html.includes("A < B"), JSON.stringify(ofSpecimens));
+  check("PATworks' visualReportMatchesModelPredictionsAndExportsTheGap, with its two figures", single.figures.map(({ caption }) => caption).join() === "Validation split membership and sample coverage,Specimen residuals for A < B" && json(single).Diagnostics.SplitFigureData in single.files && json(single).Diagnostics.ResidualFigureData.every((name) => name in single.files) && json(single).Diagnostics.Scope === "pooled distinct held-out scans" && table(single, "membership.csv").filter(({ Role }) => Role === "gap").map((row) => row.OriginalRow).join() === "3" && ofSpecimens.N === 1 && ofSpecimens.RMSE === 0 && single.html.includes("A &lt; B") && !single.html.includes("A < B"), JSON.stringify(ofSpecimens));
+  // (Here the run says that it predicts numbers, so that a scoring without a name of its own has the residuals too.)
+  for (const scoring of ["rpd", "rpdsep", (y, p) => Math.abs(y[0] - p[0])]) {
+    const rated = await writeValidationReport({ ...scanned, scoring }, quartet, { includePlots: true });
+    check(`PATworks' rpdScoringWritesRegressionDiagnostics, ${typeof scoring === "string" ? scoring : "and a function"}: the statistics per scan and the residuals come with the figures`, json(rated).Diagnostics.ScanStatistics === "scan-statistics.csv" && rated.figures.length === 2 && rated.files["scan-statistics.csv"].split("\n")[0].includes("RPD (SD/RMSE)") && said(rated).includes("Statistics per scan and specimen"), JSON.stringify(rated.notShown));
+  }
   const [header] = wholeReport.files["scan-statistics.csv"].split("\n");
   check("the header of a CSV file says what RPD divides by (rpdScoringWritesRegressionDiagnostics)", header.includes("RPD (SD/RMSE)") && !/(^|,)"?RPD"?(,|$)/.test(header), header);
   const batchesOnly = await writeValidationReport(whole, scans, { batches: batch });
@@ -1881,7 +1886,7 @@ console.log("\nThe report of a validation\n");
     ["conditions without specimens", () => writeValidationReport(whole, scans, { conditions: "Day" }), /ValidationSpecimens/],
     ["statistics of classes", async () => writeValidationReport(await crossValidate(pipeline(engine.plsda({ components: 1 })), kinds, { folds: 4 }), kinds, { batches: cal.groups }), /UNSUPPORTED_MODEL patworks:validation:RegressionDiagnostics/],
     ["a specimen with two reference values", () => writeValidationReport(cv, cal, { specimenIds: specimen }), /patworks:metrics:SpecimenReference/],
-    ["includePlots, as there are no pictures yet", () => writeValidationReport(cv, cal, { includePlots: true }), /INVALID_OPTION.*includePlots/],
+    ["includePlots that is no yes or no", () => writeValidationReport(cv, cal, { includePlots: "yes" }), /INVALID_OPTION: includePlots .*must be true or false/],
   ]) {
     const answer = await refusal(run);
     check(`${what}: refused`, words.test(answer), answer);

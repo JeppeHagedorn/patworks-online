@@ -4678,7 +4678,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   async function cohortResiduals(name, statistics, options) {
     onlyOptions(`${name} of what regressionStatistics() gives`, options, ["response", "cohorts", "unit", "title", "subtitle"]);
     const { response, cohorts: chosen, unit = "scan" } = options;
-    const { observed, residuals: errors, cohorts, batches, responseNames, specimenMeans } = statistics;
+    const { observed, residuals: errors, cohorts, batches, responseNames, specimenMeans, sampleNames } = statistics; // (sampleNames: of a report, which knows them)
     const count = responseNames?.length;
     if (!count || !cohorts.length || observed.length !== cohorts.length * count || errors.length !== observed.length || (batches && batches.length !== cohorts.length)) throw refuse("INVALID_OPTION", `The statistics given to ${name} are not those that regressionStatistics() gave: their lists do not have one length.`, "patworks:plotting:RegressionStatistics");
     if (!["scan", "specimen"].includes(unit)) throw refuse("INVALID_OPTION", `unit of ${name} must be "scan" or "specimen"; got ${shown(unit)}.`);
@@ -4689,7 +4689,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (unit === "specimen") {
       if (!specimenMeans?.length) throw refuse("INVALID_OPTION", `unit: "specimen" of ${name} needs statistics that were made with specimenIds.`, "patworks:plotting:RegressionSpecimens");
       records = specimenMeans.filter((row) => row.response === responseNames[j]).map((row) => ({ name: row.specimenId, cohort: row.cohort, x: row.observed, y: row.residual }));
-    } else records = cohorts.map((cohort, i) => ({ name: `row ${i + 1}`, cohort, batch: batches?.[i], x: observed[i * count + j], y: errors[i * count + j] }));
+    } else records = cohorts.map((cohort, i) => ({ name: sampleNames?.[i] ?? `row ${i + 1}`, cohort, batch: batches?.[i], x: observed[i * count + j], y: errors[i * count + j] }));
     const available = [...new Set(records.map(({ cohort }) => cohort))];
     let wanted = available;
     if (chosen !== undefined && chosen !== null) {
@@ -4739,7 +4739,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       says: `The residuals (predicted minus reference) of ${responseNames[j]} over its reference values, ${wanted.length === 1 ? "of the cohort" : "a panel for each of the cohorts"} ${someOf(wanted)}${names.length > 1 ? `, coloured by batch: ${someOf(names, 7)}` : ""}.`,
       tables: [
         { name: "Residuals", columns: [
-          { name: unit === "specimen" ? "Specimen" : "Row", values: rows.map((row) => row.name) },
+          { name: unit === "specimen" ? "Specimen" : sampleNames ? "Sample" : "Row", values: rows.map((row) => row.name) },
           { name: "Cohort", values: rows.map(({ cohort }) => cohort) },
           ...(byBatch ? [{ name: "Batch", values: rows.map(({ batch }) => batch) }] : []),
           { name: "Reference", values: rows.map((row) => row.x) },

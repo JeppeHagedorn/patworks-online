@@ -166,7 +166,7 @@ print(`${report.name}: RMSEC ${report.metrics[0].RMSE.toPrecision(3)} on ${repor
 
 - Title: Report of a cross-validation
 - Stage: validate
-- Purpose: Writes who was in which fold, every prediction of a left-out sample and the score of every fold, as one page and as tables (CSV).
+- Purpose: Writes who was in which fold, every prediction of a left-out sample and the score of every fold, as one page, with pictures if you ask for them, and as tables (CSV).
 - Use it when: Others must be able to check a cross-validation, or do its sums again. It takes what crossValidate, nestedValidate or a search gives, with the dataset it was made with, and refits nothing. The page counts the samples that were never tested and those tested more than once. Of a nested validation it shows what each outer fold chose. With specimenIds, batches or conditions it adds errors per specimen, batch and condition, and flags folds that hold scans of one specimen in training and test.
 - Not when: You want to hand over a model: calibration shows its test set, limits and steps too. The best score of a search is a little too good, and a list of every fold does not mend that. It holds the names and reference values of all samples: look before you send it. While the page hides test results, a run with these samples in it is refused.
 - Also called: report, validation report, cross-validation report, folds, fold membership, split, samples per fold, evidence, audit, csv, html, export, record
@@ -182,14 +182,15 @@ print(`${report.name}: RMSEC ${report.metrics[0].RMSE.toPrecision(3)} on ${repor
 | conditions | The condition under which each scan was taken; needs specimenIds | | none | leave out |
 | batches | The batch of each sample: adds errors per batch | | none | leave out |
 | splits | What makeSplits gave for this run: names the repeat of each fold | | none | leave out |
+| includePlots | Puts in a map of who was in which fold and, of numbers, the residuals of the left-out samples, with the errors per scan as a table | | false | true |
 | confirmation | As in calibration: false says that samples with IDs of hidden test samples are others | | none | leave out |
 
 <!-- expect: validation\.html: \d+ folds, \d+ predictions of left-out samples, RMSE \d -->
 ```js
 // A cross-validation with the folds of the page: every prediction and who was in which fold.
 const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 1 })), cal, folds);
-const report = await pw.writeValidationReport(cv, cal, whole ? { groups: cal.groups, batches: cal.groups } : {});
-save(report.name, report.html); // one page with every table inside it as a link
+const report = await pw.writeValidationReport(cv, cal, { includePlots: true, ...(whole ? { groups: cal.groups, batches: cal.groups } : {}) });
+save(report.name, report); // one page with its pictures, and every table inside it as a link
 save("predictions.csv", report.files["predictions.csv"]); // or one table by itself
 const { Folds, TestAppearances, PooledScore } = JSON.parse(report.files["validation.json"]);
 print(`${report.name}: ${Folds} folds, ${TestAppearances} predictions of left-out samples, RMSE ${PooledScore.toPrecision(3)}`);

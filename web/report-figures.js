@@ -1,5 +1,5 @@
-// The figures of the reports of a fitted model: those that PATworks'
-// calibration.m and classification.m put in, with their captions and their
+// The figures of the reports of a fitted model and of a validation: those that PATworks'
+// calibration.m, classification.m and validationDiagnostics.m put in, with their captions and their
 // widths, drawn by pw.plots from what the report has worked out already. The
 // predictions are those of its tables, so that no figure says another number than
 // the text, and of a test set that is held back nothing is here but what the
@@ -8,7 +8,7 @@
 // holds figures, and the page draws them when it saves one (report-pictures.js).
 
 /**
- * `needs`: what report-models.js hands on. Both functions give a Map: what a figure
+ * `needs`: what report-models.js hands on. Each function gives a Map: what a figure
  * is called there => { caption, width (percent of the page), figure }. One that
  * does not apply, or fails, is in the list of what is not shown (`guarded`).
  */
@@ -215,5 +215,25 @@ export function functions({ Dataset, PatworksError, capital, plots }) {
     return all;
   }
 
-  return { ofCalibration, ofClassification, timeColumn };
+  /**
+   * The figures of a validation run (IncludePlots of validationDiagnostics.m): which
+   * samples each split trains on and tests, and of a run that predicts numbers the
+   * residuals of what it left out, per response. given: { dataset, splits ([{
+   * train, test, gap, repeat, fold }], these two from 1 or null), groups (a label per
+   * row, or null), stats (of regressionStatistics(), or null), unit ("scan" or
+   * "specimen"), perFold, ids (of the samples of stats) }.
+   */
+  async function ofValidation({ dataset, splits, groups, stats, unit, perFold, ids }, { notShown, guarded }) {
+    const { all, add, lost } = collecting(guarded);
+    const plan = splits.map(({ train, test, gap, repeat, fold }) => ({ trainIndices: train, testIndices: test, ...(gap.length ? { gapIndices: gap } : {}), ...(repeat !== null && fold !== null ? { repeat: repeat - 1, fold: fold - 1 } : {}) }));
+    await add("splits", "", "Validation split membership and sample coverage", 100, () => plots.splits(plan, dataset, groups ? { groupBy: groups } : {}));
+    // (All folds in one panel, as in PATworks: a leave-one-out run has one for each sample.)
+    const together = (list) => (perFold ? list.map(() => "All held-out folds") : list);
+    const shown = stats && { ...stats, sampleNames: ids, cohorts: together(stats.cohorts), ...(unit === "specimen" ? { specimenMeans: stats.specimenMeans.map((row) => (perFold ? { ...row, cohort: "All held-out folds" } : row)) } : {}) };
+    for (const response of stats?.responseNames ?? []) await add(`residuals ${response}`, "", `${capital(unit)} residuals for ${response}`, 80, () => plots.residuals(shown, { response, unit }));
+    if (lost()) notShown.push(lostFigures(lost()));
+    return all;
+  }
+
+  return { ofCalibration, ofClassification, ofValidation, timeColumn };
 }

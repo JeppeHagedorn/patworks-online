@@ -6865,8 +6865,8 @@ unit in the test set, for a cross-validation of another number of components and
 for a fit in doubt; steps without the number of variables in and out of each.
 
 ```js
-const report = await pw.writeValidationReport(cv, cal, { specimenIds: "SampleID", batches: true });  // cv: of crossValidate(), nestedValidate() or a search
-save(report.name, report.html);          // validation.html, with its tables inside it
+const report = await pw.writeValidationReport(cv, cal, { specimenIds: "SampleID", batches: true, includePlots: true });  // cv: of crossValidate(), nestedValidate() or a search
+save(report.name, report);               // validation.html, with its pictures and tables inside it
 report.files["predictions.csv"];         // every prediction of a left-out row; also samples, fold-scores, membership, ...
 ```
 
@@ -6883,7 +6883,12 @@ together, is refused. So is one with test samples whose results the page hides:
 `confirmation: false` says that they are others. Of another file's test samples that are
 given as calibration rows it cannot know. Evidence: the tables that PATworks'
 `ValidationReportTest.m` and `SpecimenRegressionTest.m` state for their results, their
-refusals, and counts made again from the files. Differences: no pictures; `splits` (of `makeSplits`) gives the repeats,
+refusals, and counts made again from the files. `includePlots` (false, as in PATworks)
+adds [pictures](#pictures-in-a-report): the map of the splits and, for a run that predicts
+numbers, the residuals of each response, of specimens where these are named, all folds in
+one panel where folds divide them; then the statistics per scan are there without a label
+too. PATworks leaves the residuals out where the scoring is a function, as it cannot tell
+numbers from class codes there; a run here says which it predicts. Differences: `splits` (of `makeSplits`) gives the repeats,
 which a result does not keep; no column Weight, for the same reason: a run whose
 score is not that of its predictions against the dataset is flagged as weighted or
 changed since, and refused where no weights can explain it; rows that lack a reference

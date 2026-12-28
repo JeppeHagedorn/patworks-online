@@ -293,6 +293,39 @@ const linesOf = (html) => html.split("\n").filter((line) => !line.startsWith("<l
   }
 }
 
+console.log("\nThe report of a validation\n");
+{
+  const { writeValidationReport } = pw;
+  const rows = (report, name) => rowsOf(report.files[name]);
+  const batches = cal.ids.map((_, i) => `B${i % 4}`);
+  const report = await writeValidationReport(crossValidation, cal, { batches, groups: batches, includePlots: true });
+  const [splits, residuals] = report.figures.map(({ figure }) => figure);
+  same("the map of the splits and the residuals, as validationDiagnostics.m has them", told(report), ["Validation split membership and sample coverage | 100", "Scan residuals for Original extract | 80"]);
+  same("... each in its section", headingsOf(report), ["Validation splits", "Statistics per scan and specimen"]);
+  check("... which the page can draw, and nothing is missing", report.figures.every(({ figure }) => faultOf(figure) === null) && !report.notShown.length);
+  const members = new Map(rows(report, "membership.csv").map((row) => [`${row.Fold} ${row.SampleID}`, row.Role]));
+  const { columns, values: codes } = splits.tables[0].matrix;
+  const ids = values(splits, "Sample");
+  check("the map has each sample in each split as membership.csv says", codes.length === 200 && codes.every((code, k) => ["", "train", "test"][code] === members.get(`${(k % columns.length) + 1} ${ids[Math.floor(k / columns.length)]}`)) && near(values(splits, "Times tested"), ids.map((id) => rows(report, "samples.csv").find((row) => row.SampleID === id).TestAppearances)));
+  check("... the samples batch by batch, and the batches that the folds divide counted", new Set(ids.slice(0, 10).map((id) => batches[cal.ids.indexOf(id)])).size === 1 && splits.info.sharedGroups.every((count) => count > 0), String(splits.info.sharedGroups));
+  const predictions = rows(report, "predictions.csv");
+  check("the residuals are those of predictions.csv, by the names of the samples, and their error that of scan-statistics.csv", near(values(residuals, "Residual"), predictions.map((row) => row.Predicted1 - row.Observed1)) && values(residuals, "Sample").join() === predictions.map((row) => row.SampleID).join() && values(residuals, "Batch").join() === predictions.map((row) => row.Batch).join() && near(values(residuals, "RMSE", 1), rows(report, "scan-statistics.csv").map((row) => row.RMSE)));
+  const { Diagnostics } = JSON.parse(report.files["validation.json"]);
+  same("validation.json names their numbers", [Diagnostics.SplitFigureData, Diagnostics.ResidualFigureData], report.figures.map(({ dataFiles }, k) => (k ? [dataFiles[0]] : dataFiles[0])));
+  const [bare, plain] = [await writeValidationReport(crossValidation, cal, { batches, groups: batches }), await writeValidationReport(crossValidation, cal)];
+  check("without includePlots none, no word of it, and every table as with them", !bare.figures.length && !bare.notShown.length && !/<figure|Validation splits/.test(bare.html) && bare.tables.every((name) => bare.files[name] === report.files[name]) && bare.tables.join() === report.tables.join() && !("SplitFigureData" in JSON.parse(bare.files["validation.json"]).Diagnostics) && !("Diagnostics" in JSON.parse(plain.files["validation.json"])));
+  const twice = await pw.makeSplits(40, { method: "kfold", numFolds: 4, numRepeats: 2 });
+  const repeated = await writeValidationReport(await pw.crossValidate(template, cal, { splits: twice }), cal, { splits: twice, includePlots: true });
+  check("samples that were tested twice: all folds in one panel, each point under its sample; the splits by repeat and fold", repeated.figures[1].figure.panels.length === 1 && repeated.figures[1].figure.panels[0].title.startsWith("All held-out folds  (n = 80)") && repeated.figures[0].figure.tables[0].matrix.columns.slice(3, 5).join() === "R1 / F4,R2 / F1", JSON.stringify([repeated.figures[1].figure.panels[0].title, repeated.figures[0].figure.tables[0].matrix.columns]));
+  const nested = await writeValidationReport(await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => pipeline(snv(), pls({ components: k })), { k: [1, 2] }, train, inner), cal, { folds: 4 }), cal, { includePlots: true });
+  check("a nested run: its outer splits", nested.figures[0].figure.info.numSplits === 4 && nested.figures.length === 2, told(nested).join());
+  const classes = await writeValidationReport(await pw.crossValidate(pipeline(snv(), pw.plsda({ components: 2 })), classCal, folds), classCal, { includePlots: true });
+  const design = JSON.parse(classes.files["validation.json"]).Diagnostics;
+  check("classes: the splits alone (numericClassificationPlotsOnlyTheDesign)", told(classes).join() === "Validation split membership and sample coverage | 100" && design.SplitFigureData === "figure-01-data.csv" && !design.ResidualFigureData.length && !design.ScanStatistics && !classes.html.includes("Statistics per scan"));
+  const both = (d) => { const { y, responseName, responseUnit, ...rest } = d; return new Dataset({ ...rest, Y: Float64Array.from({ length: 2 * d.rows }, (_, k) => (k % 2 ? 60 - 2 * y[k >> 1] : y[k >> 1])), responseNames: ["Extract", "Water"], responseUnits: ["% Plato", "%"] }); };
+  same("several responses: residuals of each", told(await writeValidationReport(await pw.crossValidate(template, both(cal), folds), both(cal), { includePlots: true })).slice(1), ["Scan residuals for Extract | 80", "Scan residuals for Water | 80"]);
+}
+
 console.log("\nFigures that a script adds\n");
 const figure = await pw.plots.spectra(cal, { colorBy: "response" });
 {
