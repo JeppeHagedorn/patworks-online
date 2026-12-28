@@ -3964,16 +3964,14 @@ function notAStep(item, last = false) {
   const kind = item.constructor?.name ?? "Object";
   const name = typeof op === "string" && op !== kind ? `${op} (${kind})` : kind;
   const model = item instanceof EnsembleTemplate || item instanceof FittedEnsemble || item instanceof ConformalTemplate || item instanceof FittedConformal || Array.isArray(item.steps) || Array.isArray(item.members);
-  const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer || isFittedRegistration(item);
+  const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer;
   const asStep = item instanceof LssTemplate || item instanceof FittedLss ? "loadingSpaceStandardizationStep()" : item instanceof MetadataFunctionTemplate || item instanceof FittedMetadataFunction ? "metadataFunctionStep()" : null;
   const advice = asStep
     ? `it is fitted and applied on its own. As a step of a pipeline it is ${asStep}.`
     : model
     ? `it is a model of its own, built from whole pipelines, and cannot be a step of one; give it the pipelines it combines${last ? " (it is fitted on its own)" : ""}.`
     : transfer
-      ? isFittedRegistration(item)
-        ? "it is fitted already. Give the pipeline the registration without fit(), which every fit of the pipeline then fits to its own rows, or fit the pipeline on what its transform() returns."
-        : "a transfer is fitted on its own, on the standards of two instruments: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
+      ? "a transfer is fitted on its own, on the standards of two instruments: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
       : typeof item.fit === "function" || typeof item.transform === "function"
         ? "it is fitted and applied on its own: fit it, and fit the pipeline on what its transform() returns."
         : typeof item.fitPaired === "function"
@@ -3982,16 +3980,13 @@ function notAStep(item, last = false) {
   return `${name}, ${what}: ${advice}`;
 }
 
-/** What spectralRegistration().fit() gives. (It has an op, as a step has.) */
-const isFittedRegistration = (item) => typeof item?.register === "function";
-
 /** Refuse what may not come before a pipeline's model: another model, or an object that is not a step (named, with how to use it). */
 function refuseNonSteps(pre) {
   pre.forEach((step, k) => {
     if (isAnyModel(step)) {
       throw new PatworksError("UNSUPPORTED_PIPELINE", `Only the last step of a pipeline may be a model (${PIPELINE_MODELS}); step ${k} is a model (${step.op}).`);
     }
-    if (!step || typeof step.op !== "string" || isFittedRegistration(step)) throw new PatworksError("UNSUPPORTED_PIPELINE", `Step ${k} of the pipeline, ${notAStep(step)}`);
+    if (!step || typeof step.op !== "string") throw new PatworksError("UNSUPPORTED_PIPELINE", `Step ${k} of the pipeline, ${notAStep(step)}`);
   });
 }
 
@@ -4046,7 +4041,7 @@ export function groupSpellingWarnings(dataset, names) {
 
 /** A pipeline template: preprocessing steps, then a model: pls(), pcr(), mlr(), knnRegression(), a classifier: plsda(), simca(), knn(), discriminantAnalysis(), or a mixture model: cls(), pacls(). */
 export function pipeline(...given) {
-  const steps = given.map((step) => (laterEntry(step) && !isFittedRegistration(step) ? resolvedLater(step) : step));
+  const steps = given.map((step) => (laterEntry(step) ? resolvedLater(step) : step));
   const last = steps[steps.length - 1];
   resolvePlan(isAnyModel(last) ? { steps } : steps, "build");
   const template = templateOf(steps, last);
@@ -15129,6 +15124,7 @@ function checkPreprocessingSteps(steps, route, what) {
     }
   }
   resolvePlan(steps, route);
+  steps.filter(laterEntry).forEach(resolvedLater); // (what is wrong with one is said now, not in the fit)
   return Object.freeze(steps.slice());
 }
 
@@ -16979,7 +16975,7 @@ class FittedPca {
     // The rows that set the limits, their gaps as they were imputed; not listed among its properties.
     const X = Float64Array.from(dataset.X);
     d.missingEntries.forEach(([row, column], k) => (X[row * dataset.cols + column] = this.imputedValues[k]));
-    Object.defineProperty(this, "calibration", { value: { X, rows: dataset.rows, ids: this.trainIds } });
+    Object.defineProperty(this, "calibration", { value: { X, rows: dataset.rows, ids: this.trainIds }, writable: true });
     this.#judge = familiesPart.now.outlierJudge(this, this.calibration, (data) => this.#rows(data, "diagnostics()"), (X, rows, centred, confidence) => this.#live().outlierLimits(X, rows, centred, confidence));
     keepRows(this, dataset, undefined, () => ({ model: this.#live().copy() }));
   }
@@ -17113,10 +17109,10 @@ class FittedPca {
     return { op: "PCA", version: 1, ...this.options };
   }
 
-  /** Release the engine's copy of the model. */
+  /** Release the engine's copy of the model, and the calibration spectra kept here. */
   dispose() {
     this.#handle?.free();
-    this.#handle = null;
+    this.#handle = this.#judge = this.calibration = null;
     dropRows(this);
   }
 }
@@ -18113,7 +18109,7 @@ function fittedPls(model, what) {
   const refuse = (message) => {
     throw new PatworksError("INVALID_OPTION", `${what} needs a ${message}. (patworks:featureSelection:InvalidModel)`, { id: "patworks:featureSelection:InvalidModel" });
   };
-  if (model?.base && model.rotation) refuse("model as it was before its components were turned: its base. A rotation changes no coefficient, and the VIP of turned components, whose scores are correlated, shares out no response");
+  if (model?.base && model.rotation) refuse("model as it was before its components were turned: its base. A rotation changes neither coefficients nor predictions, but deals the explained response out among the components anew, so their VIP would follow from the rotation that was chosen");
   if (!(model instanceof FittedPipeline || model instanceof FittedClassifier || (isSeveral(model) && model.modelType in MODELS))) refuse(`fitted pls() or plsda() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}`);
   if (!model.model) throw new PatworksError("STALE_HANDLE", `${what}: this fitted pipeline was disposed.`);
   if (model.modelType !== "pls1" && model.modelType !== "plsda") refuse(`pipeline ending with pls() or plsda(); this one ends with ${MODELS[model.modelType].name}`);
@@ -19756,6 +19752,8 @@ const laterFiles = (steps) => [...new Set(steps.flatMap((step) => (step?.op === 
 /** A model or step of theirs, however it was written, as its factory makes it. */
 function resolvedLater(step) {
   const { op, version = 1, ...options } = step;
+  // (What fit() of a registration gives has an op too.)
+  if (typeof step.register === "function") throw new PatworksError("UNSUPPORTED_PIPELINE", `This ${op} is not a step: it is fitted already. Give the registration without fit(), which is then fitted on the rows of every fit, or use the spectra that its transform() returns.`);
   if (version !== 1) throw new PatworksError("INVALID_OPTION", `This engine reads version 1 of ${op}; got version ${shown(version)}.`);
   return laterEntry(step).factory(options);
 }

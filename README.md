@@ -1446,7 +1446,8 @@ detectors read a `PLSDA`: of the spectra, not of the classes.
 A fitted `pw.pca()` has the same in its `diagnostics()`, beside the scores and
 the residuals: `limits`, `rows`, `dmodx`. So have `pw.fitSteps([...])` that end in
 a PCA of any kind, asked with the spectra as they were before the first step
-(PATworks' detectors take such a pipeline). There `{ calibration: rows }` takes
+(PATworks' detectors take such a pipeline), and with their groups where a step
+reads those of new rows. There `{ calibration: rows }` takes
 the limits of Q and DModX from other rows than those of the fit, and
 `{ meanCentered: false }` gives DModX the degree of freedom that a model without
 a centre does not use. Checked on PATworks' own 13 cases of a PCA (`OutliersReferenceTest`,
@@ -5635,8 +5636,11 @@ component, as the covariance of the scores must have full rank. A rotation
 leaves the plane where it is, and all limits and distances are those of the
 model before it, to 10⁻¹³ on beer. Those of the rotated PCA and of six sparse
 ones agree with SciPy's quantiles and NumPy's eigenvalues of the residuals to
-5·10⁻¹³ (limit 10⁻⁸). For a model without a centre give
-`{ meanCentered: false }`, as in PATworks. `latentDiagnostics()` is refused, as
+5·10⁻¹³ (limit 10⁻⁸). For a model without a centre, a rotated
+`pcr({ fitIntercept: false })` or `sparsePca({ center: false })`, give
+`{ meanCentered: false }`, as in PATworks; without it a warning says that DModX is a
+little too small. The limits of T² hold for such a model too, though the `pcr()`
+itself has none: here T² is measured from the mean of the scores. `latentDiagnostics()` is refused, as
 there: turned components have no order. `transform` refuses spectra with gaps, as PATworks does, also where
 the PCA that was turned can fill them (`missingX`): fill them first.
 

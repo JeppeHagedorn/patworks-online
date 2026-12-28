@@ -21,14 +21,15 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
   class FittedGaussianProcess extends FittedRegressor {
     constructor(steps, model, dataset, prepared) {
       super(steps, model, dataset, prepared);
-      const last = steps[steps.length - 1];
-      const { lengthScale } = this.details.perResponse?.[0] ?? this.details;
-      families.everyResponse(this, dataset, (own, _, name) => this.#learned(own, name, last));
-      if (last.ard && last.optimize && lengthScale.length + 2 >= dataset.rows) this.warnings.push(`ard: true gives each of the ${lengthScale.length} variables a length scale of its own, which ${dataset.rows} samples cannot settle: the model may fit chance. Put pca() with a few components in front, or use ard: false.`);
+      let { rows } = dataset;
+      families.everyResponse(this, dataset, (own, _, name) => {
+        this.#learned(own, name, steps[steps.length - 1], rows);
+        rows = Infinity;
+      });
     }
 
-    /** What to say of the settings that were found: `name` begins it. */
-    #learned({ converged, jitter, noiseSD, optimization, logMarginalLikelihood, yScale }, name, { maxIterations, optimize }) {
+    /** What to say of the settings that were found: `name` begins it. What ard: true asks of the `rows` is said once, not of every response. */
+    #learned({ converged, jitter, lengthScale, noiseSD, optimization, logMarginalLikelihood, yScale }, name, { ard, maxIterations, optimize }, rows) {
       if (!converged) {
         const best = optimization.reduce((a, b) => (b.value < a.value ? b : a));
         this.warnings.push(
@@ -37,6 +38,7 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
             : `${name}The search for the kernel settings found no better ones after ${best.iterations} steps although the slope of the likelihood is still ${Number(best.projectedGradientNorm).toPrecision(2)}. They are kept (log marginal likelihood ${logMarginalLikelihood.toPrecision(6)}); another seed or more numRestarts may find better ones.`,
         );
       }
+      if (ard && optimize && lengthScale.length + 2 >= rows) this.warnings.push(`ard: true gives each of the ${lengthScale.length} variables a length scale of its own, which ${rows} samples cannot settle: the model may fit chance. Put pca() with a few components in front, or use ard: false.`);
       // (Not whether it ended at minNoiseSD: that may be the error that repeat analyses gave, and the slope vanishes a little above it.)
       if (optimize && noiseSD < ALMOST_NONE * yScale) this.warnings.push(`${name}The search took the reference values as almost free of error (a noise SD of ${noiseSD.toPrecision(2)}, ${(noiseSD / yScale).toPrecision(2)} of the response's SD): the model passes through practically all of them, and the SDs of predictions may be too small. If repeat analyses show a larger error, give that as minNoiseSD, or as noiseSD with optimize: false.`);
       if (jitter) this.warnings.push(`${name}Two or more calibration spectra are the same to rounding for this kernel, so ${jitter.toPrecision(2)} (in squared SDs of the response) was added to the noise variance to solve for the model. A larger noiseSD or minNoiseSD avoids it.`);

@@ -445,6 +445,30 @@ console.log("PATworks' own test values (models_patworks.json)");
   const scores = (await pw.fitSteps([pw.snv(), pw.robustPca({ numComponents: 5 }), pw.standardScale()], cal)).transformed;
   check("a pca() behind a step of a later family", same((await later.diagnostics()).rows, (await (await pw.pca({ numComponents: 2 }).fit(scores)).diagnostics()).rows) && (await later.modelContributions(test)).names.length === 5);
 
+  // A step that centres each batch by its own mean needs the batches in these questions too, in the engine's chain and in one with a later step.
+  const batched = (d, names) => new pw.Dataset({ ...d, groups: d.ids.map((_, i) => names[i % names.length]), groupName: "batch" });
+  const [calBatches, testBatches] = [batched(cal, ["b", "a", "c"]), batched(test, ["c", "b"])]; // (in another order, so that the codes of new rows count)
+  const byBatch = pw.groupCenterStep({ mode: "within" });
+  const grid = pw.interpolateAxisStep({ commonXAxis: Array.from({ length: 40 }, (_, j) => 1100 + 20 * j) });
+  for (const [what, list, ending] of [
+    ["alone", [byBatch], template], ["behind snv()", [pw.snv(), byBatch], template], ["before snv()", [byBatch, pw.snv()], template],
+    ["behind a later step", [grid, byBatch], template], ["behind it and before snv()", [grid, byBatch, pw.snv()], template], ["before rotatedPca()", [byBatch], pw.rotatedPca({ numComponents: 3 })],
+  ]) {
+    const chain = await pw.fitSteps([...list, ending], calBatches);
+    const only = await pw.fitSteps(list, calBatches);
+    const [centred, fresh] = [only.transformed, await only.transform(testBatches)];
+    const after = await ending.fit(centred);
+    const [d, e] = [await chain.modelContributions(testBatches), await after.modelContributions(fresh)];
+    const path = ending !== template || same(await chain.latentDiagnostics(undefined, { test: testBatches }), await after.latentDiagnostics(undefined, { test: fresh }));
+    check(`groupCenterStep() in mode "within" ${what}: diagnostics(), latentDiagnostics() and modelContributions() of the centred spectra, bit for bit`, same(await chain.diagnostics(testBatches), await after.diagnostics(fresh)) && same(await chain.diagnostics(), await after.diagnostics()) && path && same(d.qAmplitude, e.qAmplitude) && same(d.t2Contributions, e.t2Contributions));
+    const without = await outcome(() => chain.diagnostics(test));
+    check("... and new rows without batches are refused", /MissingGroupLabels/.test(without.error?.message), shown(without.error));
+    for (const one of [chain, only, after]) one.dispose();
+  }
+  const level = await pw.pca({ numComponents: 2 }).fit(new pw.Dataset({ ...cal, X: new Float64Array(cal.X.length).fill(1) }));
+  const [none] = (await level.diagnostics()).warnings;
+  check("spectra that do not differ: no T² limit because no component could be extracted, not for want of rows", /^The T² limit is undefined: no component could be extracted, so/.test(none), none);
+
   const refused = [
     ["other rows as the calibration rows", () => model.diagnostics(test, { cohort: "calibration" }), "NOT_CALIBRATION"],
     ["other rows for the limits of the own ones", () => model.diagnostics(undefined, { calibration: test }), "INVALID_OPTION"],
@@ -464,7 +488,9 @@ console.log("PATworks' own test values (models_patworks.json)");
     const { error } = await outcome(run);
     check(`refused, ${what}: ${code}`, error?.code === code, shown(error));
   }
+  check("a fitted pca() keeps its calibration spectra", model.calibration.X.length === cal.X.length);
   for (const one of [model, steps, later, robust]) one.dispose();
+  check("... until dispose()", model.calibration === null);
   const gone = await Promise.all([model, steps, later, robust].flatMap((one) => [outcome(() => one.diagnostics(test)), outcome(() => one.latentDiagnostics())]));
   check("after dispose(): STALE_HANDLE", gone.every(({ error }) => error?.code === "STALE_HANDLE"), gone.map(({ error }) => shown(error)).join("; "));
 }
@@ -532,12 +558,17 @@ console.log("PATworks' own test values (models_patworks.json)");
     ["no scores", () => strict.inverseTransform([]), "SHAPE_MISMATCH"],
     ["numbers that fill no rows", () => strict.inverseTransform([1, 2, 3, 4]), "SHAPE_MISMATCH"],
     ["a score that is no number", () => strict.inverseTransform([[1, NaN]]), "NON_FINITE"],
+    ["scores and yScores of other numbers of samples", () => strict.inverseTransform([[1, 2, 3], [1, 2, 3]], { yScores: [[1, 2, 3]] }), "SHAPE_MISMATCH"],
     ["what transform() gave, whole", async () => strict.inverseTransform(await strict.transform(test)), "INVALID_OPTION"],
     ["an option there is not", () => strict.inverseTransform([[1]], { rows: 1 }), "INVALID_OPTION"],
   ]) {
     const { error } = await outcome(run);
     check(`refused, ${what}: ${code}`, error?.code === code, shown(error));
   }
+  const linear = await pw.pipeline(pw.pca({ numComponents: 3 }), pw.mlr()).fit(cal);
+  const [plainly, withY] = [await outcome(() => linear.transform(test)), await outcome(() => linear.transform(test, { yScores: true }))];
+  check("yScores of an mlr(): refused as its transform() is, as a model without scores", withY.error?.code === "UNSUPPORTED_MODEL" && withY.error.message === plainly.error.message && /mlr\(\) regresses on the variables themselves/.test(withY.error.message), shown(withY.error));
+  linear.dispose();
   strict.dispose();
   check("after dispose(): STALE_HANDLE", (await outcome(() => strict.inverseTransform([[1]]))).error?.code === "STALE_HANDLE" && (await outcome(() => strict.transform(test, { yScores: true }))).error?.code === "STALE_HANDLE");
 }

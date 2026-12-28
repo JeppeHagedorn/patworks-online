@@ -178,6 +178,9 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
     within("diagnostics() has the metrics of evaluate()", Math.abs(report.metrics.rmse - (await pw.evaluate(test, await fitted.predict(test))).rmse), 1e-14);
     const whole = await gp({ ard: true, optimize: true, numRestarts: 0, maxIterations: 3 }).fit(cal);
     check("a length scale for each of 926 variables from 40 samples: said to fit chance", whole.warnings.some((w) => /each of the 926 variables/.test(w)), whole.warnings.join(" "));
+    const smooth = Array.from({ length: 10 }, (_, i) => Array.from({ length: 9 }, (_, j) => Math.sin(i / 3 + j) + (i * j) / 9));
+    const ordered = (await gp({ ard: true, maxIterations: 10, numRestarts: 0 }).fit(datasetOf(smooth, smooth.map((_, i) => Math.sin((4 * i) / 9))))).warnings;
+    check("... after what is said of the search, before what is said of the noise", ordered.length === 3 && [/^The search for/, /^ard: true/, /^The search took/].every((words, k) => words.test(ordered[k])), ordered.join(" | "));
     check("a search that ends at maxIterations says so", whole.details.converged === false && whole.warnings.some((w) => /still improved after 3 steps/.test(w)), whole.warnings.join(" "));
   }
   {

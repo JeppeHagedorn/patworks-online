@@ -257,6 +257,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
         const model = last.handle.lastScores();
         chain = last.handle.beforeScores();
         if (last.steps.length > 1) {
+          chain.prepGroupNames = last.handle.prepGroupNames; // (the engine's copy does not know what the codes of the groups stand for)
           parts.push({ ...last, handle: chain });
           columns = through(columns, columnsAfter(chain, { axis: last.axis }));
         }
@@ -417,7 +418,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
         const width = residuals.length / rows.rows;
         const counts = rows.ids.map((_, i) => (missingX === "error" || isOwn ? 0 : residuals.subarray(i * width, (i + 1) * width).filter(Number.isNaN).length));
         const judged = rows.ids.map((id, i) => outlierRow(id, isOwn, hotellingT2[i], qResiduals[i], Math.sqrt(qResiduals[i] / ofVariables / (sse / (ofSamples * ofVariables))) * workset, limits, counts[i]));
-        const warnings = undefinedLimits({ components: fitted.numComponentsFitted ?? fitted.numComponents, numSamples: fitted.numSamples, calibration: from }, limits, isOwn);
+        const warnings = undefinedLimits({ components: fitted.numComponentsFitted ?? fitted.numComponents, numSamples: fitted.numSamples, calibration: from, maxStableComponents: fitted.explainedVariance.some((v) => v > 0) ? null : 0 }, limits, isOwn);
         return { dmodx: Float64Array.from(judged, (row) => row.dmodx), confidence, components: fitted.numComponentsFitted ?? fitted.numComponents, cohort: isOwn ? "calibration" : "new", limits, rows: judged, warnings };
       };
       return { ...rows, missingX, judge };
@@ -436,6 +437,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     const engines = () => {
       const { preprocessor: before, model } = scores();
       own = [before];
+      if (before) before.prepGroupNames = handle.prepGroupNames; // (as in ending())
       const columns = before ? columnsAfter(before, fittedOn) : { kept: Array.from(fittedOn.axis, (_, j) => j), axis: Array.from(fittedOn.axis), features: null };
       return { before, columns, fitted: (rows) => fittedPca(steps.at(-1), model, rows), copied: true };
     };
@@ -472,7 +474,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
   /** transform(dataset, { yScores }) of a fitted pls(): the scores of the spectra, and with true those of their reference values. */
   async function bothScores(fitted, dataset, { yScores, ...others }) {
     if (typeof yScores !== "boolean") throw new PatworksError("INVALID_OPTION", `yScores of transform() must be true or false; got ${shown(yScores)}.`);
-    if (!yScores) return fitted.transform(dataset, others);
+    if (!yScores || fitted.modelType === "mlr") return fitted.transform(dataset, others); // (which says that mlr() has no scores at all)
     if (fitted.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", `yScores are for a pls(): ${fitted.modelType === "plsda" ? "of a plsda() PATworks gives the scores of the spectra alone, and pays no heed to the labels" : "a pcr() has no scores of the reference values"}.`);
     const out = fitted.transform(dataset, others); // (it checks the model and the spectra)
     let references;
@@ -511,11 +513,13 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     const { columns, yScores } = options;
     const t = givenRows("scores", scores, columns, fitted.components);
     const u = yScores === undefined ? null : givenRows("yScores", yScores, columns, fitted.components);
+    const rows = t.flat.length / t.width;
+    const others = u ? u.flat.length / u.width : rows;
+    if (others !== rows) throw new PatworksError("SHAPE_MISMATCH", `scores and yScores of inverseTransform() must be of the same samples; got ${rows} row${rows === 1 ? "" : "s"} of scores and ${others} of yScores.`);
     const place = layoutOf(fitted);
     return withExtrasModel(fitted, (model) => {
       const back = (method, { flat, width }) => modelsCall("PREDICT_FAILED", () => model[method](flat, width));
       const X = back("inverseTransform", t);
-      const rows = t.flat.length / t.width;
       return { X, rows, cols: X.length / rows, ...place, ...(u && { Y: back("inverseResponses", u) }) };
     });
   }

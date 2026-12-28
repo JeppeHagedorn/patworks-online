@@ -118,7 +118,7 @@ export function functions({
       this.scoreWhitening = take(k * k);
       this.explainedVariance = this.scoreCovariance.filter((_, i) => i % (k + 1) === 0);
       // The rows that set the limits, as the model sees them; not listed among its properties.
-      Object.defineProperty(this, "calibration", { value: calibration });
+      Object.defineProperty(this, "calibration", { value: calibration, writable: true });
       this.#judge = families.outlierJudge(this, calibration, (data) => this._rows(data, "diagnostics()"), (X, rows, centred, confidence) => this._live().outlierLimits(X, rows, centred, confidence));
     }
 
@@ -179,6 +179,11 @@ export function functions({
       const take = reader(call("DIAGNOSTICS_FAILED", dataset, () => this._live().diagnostics(X, m)));
       const found = { ids: ids.slice(), scores: take(m * k), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: k };
       const { warnings, ...judged } = judge(found);
+      // (T² is measured from the mean of the scores, so its limits hold for these too.)
+      const { op, fitIntercept, center } = this.steps[this.steps.length - 1];
+      if (options.meanCentered !== false && (fitIntercept === false || center === false)) {
+        warnings.push(`DModX counts a degree of freedom for the mean of the spectra, which this model does not take away (${op === "pcr" ? "pcr() with fitIntercept: false" : "center: false"}): its values are a little too small. Give diagnostics() { meanCentered: false }.`);
+      }
       return { ...found, ...judged, ...(warnings.length ? { warnings } : {}) };
     }
 
@@ -195,10 +200,10 @@ export function functions({
       return readContributions(flat, new Uint8Array(this.numComponents).fill(1), dataset.ids.slice(), this._layout(), "original estimator-input units");
     }
 
-    /** Release the engine's copy of the model. */
+    /** Release the engine's copy of the model, and the calibration spectra kept here. */
     dispose() {
       this.#model?.free();
-      this.#model = null;
+      this.#model = this.#judge = this.calibration = null;
     }
   }
   const placeOf = ({ ids, axis, axisUnit, X, rows }) => ({ ids, axis, axisUnit, calibration: { X: Float64Array.from(X), rows, ids: ids.slice() } });
@@ -256,10 +261,10 @@ export function functions({
   function componentsOf(base, what) {
     refusePromise(base, what);
     if (unfitted(base)) throw regressorFailure("patworks:estimator:NotFitted", `${what} needs a fitted PCA: fit it first, as in await pw.pca({ numComponents: 3 }).fit(dataset).`, "NOT_FITTED");
-    if (base instanceof FittedRotatedPca) return base.numComponents;
-    if (!(base instanceof FittedPca)) throw regressorFailure("patworks:decomposition:RotationModel", `${what} needs a PCA that pca().fit() or rotatedPca().fit() gave; got ${wordsOf(base)}.`, "UNSUPPORTED_MODEL");
+    if (!(base instanceof FittedPca || base instanceof FittedRotatedPca)) throw regressorFailure("patworks:decomposition:RotationModel", `${what} needs a PCA that pca().fit() or rotatedPca().fit() gave; got ${wordsOf(base)}.`, "UNSUPPORTED_MODEL");
+    if (!base.calibration) throw new PatworksError("STALE_HANDLE", "This fitted PCA was disposed.");
     if (base.whiten) throw regressorFailure("patworks:decomposition:RotationWhitening", `${what} cannot turn a whitened PCA: its scores were brought to one length, and no longer belong to its loadings. Fit it with whiten: false.`, "UNSUPPORTED_MODEL");
-    return base.numComponentsFitted;
+    return base.numComponentsFitted ?? base.numComponents;
   }
 
   // ------------------------------------------------------------ rotated predictor

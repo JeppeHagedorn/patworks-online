@@ -992,7 +992,12 @@ console.log("\nRegistration: what is refused\n");
     await refuses("... an axis without a unit", () => pw.pipeline(made, pls1).fit(noUnit), "AXIS_MISMATCH patworks:adaptation:RegistrationUnits");
     await refuses("... behind pca()", () => pw.pipeline(pw.pca(), made, pls1).fit(bands), "AXIS_MISMATCH patworks:adaptation:RegistrationAxis", "computed by PCA");
     const own = await made.fit(bands);
-    await refuses("... one that is fitted already", async () => pw.pipeline(own, pls1), "UNSUPPORTED_PIPELINE", "it is fitted already");
+    for (const [where, run] of [
+      ["in a pipeline", async () => pw.pipeline(own, pls1)],
+      ["in fitSteps()", () => pw.fitSteps([pw.snv(), own], bands)],
+      ["in a view of sport(), when it is made", async () => pw.sport({ views: [[], [own]] })],
+      ["in domainInvariantPls(), when it is made", async () => pw.domainInvariantPls({ preprocessing: [own] })],
+    ]) await refuses(`... one that is fitted already, ${where}`, run, "UNSUPPORTED_PIPELINE", "it is fitted already", "without fit()");
     check("... which keeps its options, and the step its fit()", JSON.stringify(own.options) === JSON.stringify(made.options) && !Object.keys(made).includes("fit"));
     await refuses("... exportModel", () => pw.exportModel(f), "UNSUPPORTED_EXPORT", "Registration");
     f.dispose();

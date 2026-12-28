@@ -427,6 +427,51 @@ console.log("\nrotatedPredictor: of several responses\n");
   }
 }
 
+console.log("\nA model without a centre: T² holds, DModX counts one mean too many\n");
+{
+  // Two spectra in amounts far from zero, and noise: 400 rows to fit, 4000 new ones of the same kind.
+  let seed = 7;
+  const uniform = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+  const rowsOf = (n) => Array.from({ length: n }, () => {
+    const [a, b] = [10 + normal(), 6 + 0.5 * normal()];
+    return Array.from({ length: 8 }, (_, j) => a * Math.cos(j / 3) + b * Math.sin(j / 2) + 0.05 * normal());
+  });
+  const [train, fresh] = [rowsOf(400), rowsOf(4000)];
+  const data = datasetOf(train, { y: train.map((row) => row[0] + 0.1 * normal()) });
+  const base = await pw.pipeline(pw.pcr({ components: 2, fitIntercept: false })).fit(data);
+  const { rotated } = await pw.orthomax(base);
+  const found = await rotated.diagnostics(datasetOf(fresh), { meanCentered: false });
+  const beyond = found.rows.filter((row) => row.t2 > found.limits.t2).length / 4000;
+  check(`a rotated pcr() without an intercept: ${(100 * beyond).toFixed(1)} % of new rows of the same kind beyond the 95 % limit of T²`, beyond > 0.035 && beyond < 0.065, String(beyond));
+  const mean = train[0].map((_, j) => train.reduce((sum, row) => sum + row[j], 0) / 400);
+  const [far] = (await rotated.diagnostics(datasetOf([mean.map((v) => 1.6 * v)]), { meanCentered: false })).rows;
+  check("... and a spectrum far out along the mean spectrum is beyond it: T² is measured from the mean of the scores", far.t2Ratio > 5, String(far.t2Ratio));
+  check("... with meanCentered: false there is nothing to say", !("warnings" in found), String(found.warnings));
+  const sparse = (center) => pw.sparsePca({ numComponents: 2, center }).fit(data);
+  for (const [what, model, words] of [["a rotated pcr() without an intercept", rotated, "fitIntercept: false"], ["sparsePca({ center: false })", await sparse(false), "center: false"]]) {
+    const { warnings } = await model.diagnostics();
+    check(`${what}: by default DModX counts a mean that it does not take away, which is said`, warnings?.length === 1 && warnings[0].startsWith("DModX counts") && warnings[0].includes(words) && warnings[0].includes("meanCentered: false"), String(warnings));
+  }
+  const usual = [(await pw.orthomax(await pw.pipeline(pw.pcr({ components: 2 })).fit(data))).rotated, await sparse(true)];
+  check("... and of a model with a centre nothing is", (await Promise.all(usual.map((model) => model.diagnostics()))).every((d) => !("warnings" in d)));
+}
+
+console.log("\ndispose(): the calibration spectra go too\n");
+{
+  const pca = await pw.pca({ numComponents: 3 }).fit(cal);
+  const turned = (await pw.orthomax(pca)).rotated;
+  const before = JSON.stringify((await turned.diagnostics()).rows);
+  pca.dispose();
+  check("the rotated model keeps those it needs when the PCA is disposed", JSON.stringify((await turned.diagnostics()).rows) === before);
+  turned.dispose();
+  check("... until its own dispose()", turned.calibration === null);
+  for (const [what, model] of [["PCA", pca], ["rotated PCA", turned]]) {
+    const said = await refusal(() => pw.orthomax(model));
+    check(`a disposed ${what} is not turned: STALE_HANDLE`, said.startsWith("STALE_HANDLE"), said);
+  }
+}
+
 // ---------------------------------------------------------------- sparse PCA
 
 console.log("\nsparsePca: PATworks' own tests\n");
