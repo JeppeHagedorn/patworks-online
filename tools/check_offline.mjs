@@ -205,6 +205,25 @@ for (const [what, [find, wanted]] of Object.entries(planted)) check(`caught: ${w
   ]);
 }
 
+// ---------------------------------------------------------------- the time of a correction
+// A lock says only when it was made, so a correction of the engine (CORRECTIONS of web/analysis.js) must not say that it was published
+// earlier than it is: until it is on main, its time is still to come. (Without origin/main, as in a checkout of one commit, there is nothing to compare with.)
+{
+  const timesOf = (source) => [.../const CORRECTIONS = \[[\s\S]*?\n\];/.exec(source)?.[0].matchAll(/\{ at: "([^"]+)"/g) ?? []].map(([, at]) => at);
+  const passed = (source, published, now) => timesOf(source).filter((at) => !published.includes(at) && Date.parse(at) <= now);
+  const made = (...times) => `const CORRECTIONS = [\n${times.map((at) => `  { at: "${at}", builds: [] },\n`).join("")}];\n`;
+  const noon = Date.parse("2026-12-28T12:00:00Z");
+  check("caught: a correction that is not on main and whose time has passed", [["2026-12-28T11:00:00Z"], ["2026-12-28T13:00:00Z"], []].map((more) => passed(made("2026-12-24T13:57:34Z", ...more), made("2026-12-24T13:57:34Z"), noon)), [["2026-12-28T11:00:00Z"], [], []]);
+  let published = null;
+  try {
+    published = execFileSync("git", ["show", "origin/main:web/analysis.js"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    console.log("     (no origin/main here: the times of the corrections are not compared with it)");
+  }
+  check("the times of the corrections are read", timesOf(files.get("analysis.js")).length >= 2, true);
+  if (published !== null) check("a correction that is not on main yet has a time still to come: before publishing set `at` in CORRECTIONS of web/analysis.js a little later than the push", passed(files.get("analysis.js"), published, Date.now()), []);
+}
+
 // ---------------------------------------------------------------- the copy is never lost
 
 const RUNS = 400;

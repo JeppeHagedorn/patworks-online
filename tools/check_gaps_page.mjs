@@ -270,6 +270,11 @@ section("reasons, without a page", async () => {
     ["... or with one that only centres", [mirrored, { ...scaler, WithStd: false }, pls], ""],
     ["SNIP baseline and a scaler", [{ op: "SNIPBaseline" }, scaler, pls], CONSTANT],
     ["scaled k-NN", [{ op: "knnRegression", neighbors: 3, scale: true }], CONSTANT],
+    // (With the engines around the first correction these gave numbers 0.02 to 0.25 apart.)
+    ["a linear baseline and MLR that scales", [{ op: "LinearBaseline" }, { op: "mlr", scale: true }], CONSTANT],
+    ["a linear baseline and Huber PLS that scales", [{ op: "LinearBaseline" }, { op: "HuberPLS", components: 3, scale: true }], CONSTANT],
+    ["a linear baseline and VastScaler by its largest values", [{ op: "LinearBaseline" }, { op: "VastScaler", scaling: "maxabs" }, pls], CONSTANT],
+    ["a linear baseline and FeatureModeScaler", [{ op: "LinearBaseline" }, { op: "FeatureModeScaler", scaling: "sample-std" }, pls], CONSTANT],
     ["k-NN that does not scale", [{ op: "knnRegression", neighbors: 3, scale: false }], ""],
     ["LS-SVM as it comes", [{ op: "snv" }, { op: "LSSVM", scale: true }], CONSTANT],
     ["SNV and PLS", [{ op: "snv" }, pls], ""],
@@ -290,6 +295,22 @@ section("reasons, without a page", async () => {
     ["SNV, a rubber band, a window, a scaler that centres, scaled PCR", [{ op: "snv" }, band, { op: "RangeSelector" }, { ...scaler, WithStd: false }, { op: "pcr", components: 3, scale: true }], HULL],
     ["a rubber band and a scaler", [band, scaler, pls], HULL_CAN],
     ["SNV, a rubber band, a linear baseline, a scaler", [{ op: "snv" }, band, { op: "LinearBaseline" }, scaler, pls], HULL_CAN],
+    // (With each of the next ones that has words here the engines gave other numbers too, from 0.004 up; the same where the ends are at one level again before the rubber band, where only a possible cause is named.)
+    ["SNV, a rubber band, MLR that scales", [{ op: "snv" }, band, { op: "mlr", fitIntercept: true, scale: true }], HULL],
+    ["SNV, a rubber band, MLR", [{ op: "snv" }, band, { op: "mlr", fitIntercept: true, scale: false }], ""],
+    ...["MeanCenter", "ParetoScaler", "MinMaxScaler", "VastScaler", "PoissonScaler", "BlockScaler", "MedianFilter", "HampelFilter", "PQN", "ReferenceBaseline", "FittedImputer"].map((op) => [`SNV, a rubber band, ${op}, LS-SVM`, [{ op: "snv" }, band, { op }, linearSVM], HULL]),
+    ...["OSC", "OPLSFilter", "DirectOrthogonalization", "GLSW", "GroupCenter", "MCUVESelector", "SplineBaseline"].map((op) => [`SNV, a rubber band, ${op}, a scaler`, [{ op: "snv" }, band, { op }, scaler, pls], HULL_CAN]),
+    ["SNV, a rubber band, a smoothing over the samples, a scaler", [{ op: "snv" }, band, { op: "SavGol", Window: 5, PolyOrder: 2, Derivative: 0, Dimension: 1 }, scaler, pls], HULL_CAN],
+    ...["sample-std", "range", "maxabs", "rms", "level"].map((scaling) => [`SNV, a rubber band, VastScaler by ${scaling}`, [{ op: "snv" }, band, { op: "VastScaler", scaling }, pls], HULL]),
+    ...["sample-std", "rms"].map((Scaling) => [`SNV, a rubber band, FeatureModeScaler by ${Scaling}`, [{ op: "snv" }, band, { op: "FeatureModeScaler", Scaling }, pls], HULL]),
+    ["SNV, a rubber band, the pooled scale of groups", [{ op: "snv" }, band, { op: "GroupCenter", mode: "within", pooledScale: true }, pls], HULL],
+    ["a union with SNV, a rubber band and a scaler in a branch", [{ op: "FeatureUnion", branches: [{ name: "a", steps: [{ op: "snv" }, band, scaler] }, { name: "b", steps: "passthrough" }] }, pls], HULL_CAN],
+    ["... with the scaling after it", [{ op: "FeatureUnion", branches: [{ name: "a", steps: [{ op: "snv" }, band] }, { name: "b", steps: "passthrough" }] }, linearSVM], HULL_CAN],
+    ["... without any", [{ op: "FeatureUnion", branches: [{ name: "a", steps: [{ op: "snv" }, band] }, { name: "b", steps: "passthrough" }] }, pls], ""],
+    ["SPORT with them in a view", [{ op: "SPORT", views: [[{ op: "snv" }, band, scaler], []], components: [2, 1] }], HULL_CAN],
+    ...["LinearBaseline", "AsLS", "SplineBaseline"].map((op) => [`SNV, ${op}, a rubber band, a scaler: the ends are at one level again`, [{ op: "snv" }, { op }, band, scaler, pls], HULL_CAN]),
+    ["SNV, a rubber band, a window that can leave the last point out, a scaler", [{ op: "snv" }, band, { op: "RangeSelector", Start: 1200, End: 1500 }, scaler, pls], HULL_CAN],
+    ["SNV, a rubber band, a k-NN that does not scale", [{ op: "snv" }, band, { op: "knnRegression", neighbors: 3, scale: false }], ""],
     ["SNV, a rubber band, SNV, a scaler", [{ op: "snv" }, band, { op: "snv" }, scaler, pls], ""],
     ["SNV, a rubber band, a smoothing, a scaler", [{ op: "snv" }, band, { op: "SavGol", Window: 15, PolyOrder: 2, Derivative: 0, PaddingMode: "nearest" }, scaler, pls], ""],
     ["SNV, a rubber band, Pareto", [{ op: "snv" }, band, { op: "ParetoScaler" }, pls], ""],
@@ -299,6 +320,7 @@ section("reasons, without a page", async () => {
   ]) check(`a recipe with ${what}, by the rubber band`, changedNumbers("recipe", steps, 1), wanted);
   check("the chains of the controls that the rubber band can concern, whose first step it is", chains.filter((token) => changedNumbers(token, null, 1) !== "").sort(), ["", "band(1100,1300)", "peak(1200)", "vector(1)", "vector(2)", "range(minmax)", "range(max)"].map((s) => ["rubberband", s, "autoscale"].filter(Boolean).join(">")).sort());
   check("before the second correction: by the time, by the build of an offline copy, those of the first too", [["2026-12-28T09:00:00Z", "84d23a7ec230"], ["2027-01-05T09:00:00Z", "84d23a7ec230"], ["2027-01-05T09:00:00Z", "cb7d3c99f29d"], ["2027-01-05T09:00:00Z", "0123456789ab"], [undefined]].map(([at, build]) => beforeCorrection(at, build, 1)), [true, true, true, false, false]);
+  check("... by each engine that was published between the two corrections", ["d6a39539c17b", "8d5a86fdf2c3", "42ce60f23ff0", "598599ecefb1", "253e5b72891c", "6b242d96de59", "84d23a7ec230"].filter((build) => !beforeCorrection("2027-01-05T09:00:00Z", build, 1)), []);
   const two = { recipe: { steps: [{ op: "LinearBaseline" }, scaler, { op: "snv" }, band], model: linearSVM }, preprocess: "recipe" };
   check("a model that both corrections concern is told both", [correctedSince({ at: "2026-12-20T00:00:00Z", ...two }), correctedSince({ at: "2026-12-27T00:00:00Z", ...two }), correctedSince({ at: "2027-01-05T00:00:00Z", ...two })], [{ reason: `${NOISE} ${HULL}`, after: ["a linear baseline", "a rubber band"] }, { reason: HULL, after: ["a rubber band"] }, { reason: "", after: [] }]);
   const of = { rows: 4, components: 3 };

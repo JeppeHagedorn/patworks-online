@@ -3146,7 +3146,8 @@ whose last two corners differ by more than a factor 2 or in sign, as after SNV o
 MSC; of the beers as measured none did. In the spectra this is nothing, but what divides each
 channel by its standard deviation made a predictor of full size of it:
 `standardScale()`, `lssvm()`, `svr()`, `gaussianProcess()`, `svmda()` and `oneClassSvm()`, and with
-`scale: true` `pcr()`, `huberPls()`, `kernelPls()`, `locallyWeightedPls()`, `simca()` and the two k-NN models. **Such a model, run
+`scale: true` `mlr()`, `pcr()`, `huberPls()`, `kernelPls()`, `locallyWeightedPls()`, `simca()` and the two k-NN models,
+and `vastScale()` and `featureModeScale()` by a spread or a size of each channel. **Such a model, run
 again from an old script, recipe or saved study, gives other numbers than before.** On beer,
 RMSECV of 5 folds after `snv()` and `rubberband()`:
 
@@ -3170,9 +3171,10 @@ channel that holds nothing but rounding. `pls()` and `pcr()` without a scaler, a
 The page and the Monitoring view say this, as of the linear baseline above, when they open an
 analysis from before whose numbers differ: as the cause where `snv()` or `msc()` comes
 before the rubber band (the Monitoring view then gives no alarm), as a possible one where
-the spectra decide it, which is so for the controls too, whose rubber band comes first. A
+the spectra decide it, which is so for the controls too, whose rubber band comes first, or a
+step beside the rubber band does (another baseline before it, an orthogonal filter after it). A
 study whose model was locked before says that its test result can differ. The
-corrections, each with its date and the engines published last before it, are `CORRECTIONS` in
+corrections, each with its date and the engines published before it, are `CORRECTIONS` in
 `web/analysis.js`. `tools/check_saved_analyses.mjs` opens four analyses that the page of
 before saved, `tools/check_gaps_page.mjs` tries the chains, the Monitoring view and the lock.
 
