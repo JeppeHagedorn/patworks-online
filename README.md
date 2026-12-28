@@ -6360,7 +6360,10 @@ are groups, other numbers a scale, and what is missing is grey. (`ColorMode` of
 are those of the page (calibration, validation and test each keep theirs), in
 both themes; seven groups of lines have a colour, those beyond are grey
 together. Points of two groups can lie side by side, so they have three colours
-and four shapes, for nine groups. A limit is dashed.
+and four shapes, for nine groups. A limit is dashed. A name that has no room is
+cut so that it still says which one it is; under an axis such names stand upright.
+Where several samples of a map of splits share a pixel, their colours are mixed,
+and the axis says how many do.
 
 The picture needs no figure on the page: `figurePNG(figure, { width: 800, theme:
 "light" })` of `web/figure.js` is a promise of it (a `Blob`), also in a worker.
@@ -7323,6 +7326,11 @@ RMSECV 1.1780 and RMSEP 0.7556 filled; 1.6644 and 0.8075 with the mean of the
 training rows of each fold. A saved analysis says what was filled (`gaps`) and
 opens only where the same is filled again; the [Monitoring view](#monitoring-view)
 fills them again, and then the gaps of new spectra too. A secondary instrument's file with gaps is still refused.
+
+Numbers that a script has already become a dataset with `new pw.Dataset({ ids,
+axis, X, y })`, X row by row. As a file without a role column, such rows are
+calibration samples; `roles`, `groups`, `classes`, names and units can be given
+beside them, and a y that is left out is missing for every row.
 
 ## Your own spectra (JCAMP-DX and SPC)
 
