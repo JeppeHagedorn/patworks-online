@@ -717,6 +717,43 @@ const { recipe, numComponents, rmsecv, ratio } = screen.models[info.chosenModelI
 print(`${info.numModels} models, ${info.numSweetSpot} within both limits; chosen: ${recipe}, ${numComponents} component${numComponents > 1 ? "s" : ""}, RMSECV ${rmsecv.toPrecision(3)}, ${ratio.toPrecision(3)} times RMSEC`);
 ```
 
+## preprocessing+PreprocessingInspector
+
+- Title: figure of the spectra after each step
+- Stage: preprocess
+- Purpose: Draws the spectra as they are, and once more after every preprocessing step of a fitted pipeline, up to what reaches the model.
+- Use it when: You want to see what a step does before you trust it. After SNV the spectra should lie closer together, but not where your analyte absorbs. After a derivative look at the noise: a comb of spikes means that the window is too narrow. colorBy: "response" shows whether the order of the samples becomes clearer from step to step. The last panel is what the model sees; a wavelength that is only noise there will not help it.
+- Not when: You judge a preprocessing by its looks: smooth spectra can have lost the signal, so compare the cross-validated errors. After centring each line is a difference from the mean spectrum, not a spectrum. Of new samples show the calibration samples with them, or give these as calibration, since some steps learn from them.
+- Also called: before and after, effect of preprocessing, step by step, treated spectra, transformed spectra, check derivative, figure, chart
+- Needs: nothing
+- Compare with: spectra+SpectraPlot, plsPathSearch
+- Evidence: plots_patworks.json#plans.preprocessing
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| steps | Which panels: 0 for the spectra as they are, 1 after the first step, and so on; a number or a list | | none | leave out |
+| colorBy | "response", "role", "group", "class", the name of a column or a list, as in the figure of the spectra | | none | "response" |
+| exclude | Ranges of the axis to shade: [1400, 1500], or a list of them | axis units | none | what the model does not see |
+| calibration | The samples the pipeline was fitted on, for figures of other samples. It is not needed when they are among those that are drawn, or when no step learned from them | | none | leave out |
+
+<!-- expect: spread between the samples, in parts of the whole signal: \S+ at first, \S+ after \w+, \S+ after \w+ -->
+```js
+// SNV and a derivative, one after the other: how much of the difference between the samples is left after each?
+const width = 2 * Math.max(1, Math.round(cal.cols / 60)) + 1; // follows the number of channels
+const fitted = await pw.fitSteps([pw.snv(), pw.savgol({ window: width, polyOrder: 2, derivative: 1 })], cal);
+const figure = await pw.plots.preprocessing(fitted, cal, { colorBy: cal.groups ? "group" : undefined });
+plot(figure);
+// The deviation of the samples from their mean, against how far the mean spectrum itself goes up and down.
+const parts = figure.tables.map(({ matrix: { columns, values } }) => {
+  const rows = values.length / columns.length;
+  const means = Array.from(columns, (_, j) => Array.from({ length: rows }, (_, i) => values[i * columns.length + j]).reduce((sum, v) => sum + v, 0) / rows);
+  const size = (list) => Math.sqrt(list.reduce((sum, v) => sum + v * v, 0) / list.length);
+  const centre = means.reduce((sum, v) => sum + v, 0) / means.length;
+  return size(Array.from(values, (v, k) => v - means[k % columns.length])) / size(means.map((v) => v - centre));
+});
+print(`spread between the samples, in parts of the whole signal: ${parts[0].toPrecision(2)} at first, ${parts[1].toPrecision(2)} after SNV, ${parts[2].toPrecision(2)} after SG${width}`);
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

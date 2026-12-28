@@ -18,7 +18,7 @@
 //   - `figure.tables` holds the numbers that were drawn (PATworks' Data) and
 //     `figure.info` what was computed beside them (its Info).
 
-import { stepName, STEPS } from "./contract.js";
+import { declared, stepName, STEPS } from "./contract.js";
 
 const FORM = 1;
 /** Of a figure, as figure.js has them (check_plots.mjs holds the two alike). */
@@ -29,7 +29,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, makeSplits, onlyOptions, pipeline, predictionMetrics, preparedRows, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
+export function functions({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, onlyOptions, pipeline, predictionMetrics, preparedRows, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -3294,11 +3294,131 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
   /** Whether two lists hold the same. */
   const same = (a, b) => a.length === b.length && Array.prototype.every.call(a, (v, i) => v === b[i]);
 
+  /**
+   * The spectra of `dataset` after the first k steps of a fitted pipeline, for
+   * each k up to `most`: a function of k that gives { data, kept }, a dataset
+   * and which of the variables are in it (null of computed ones). What a step
+   * learned is not kept step by step, so the first k are fitted again on the
+   * calibration samples; those are given, or found among the dataset by their
+   * ids, and refused where they do not give what reached the model.
+   */
+  async function stagesOf(name, model, dataset, given, most, last) {
+    const steps = Array.from(model.steps.slice(0, last));
+    const facts = steps.map(declared);
+    const learns = facts.slice(0, most).some((one) => one.learns !== "none" || one.mixesRows);
+    const id = "patworks:plot:Calibration";
+    let own = dataset;
+    if (learns) {
+      const { trainIds } = model;
+      const from = given ?? dataset;
+      const place = new Map(from.ids.map((one, i) => [one, i]));
+      const rows = trainIds.map((one) => place.get(one));
+      if (rows.includes(undefined) || !sameAxis(from.axis, model.axis)) {
+        const step = facts.find((one) => one.learns !== "none" || one.mixesRows);
+        throw refuse("NOT_CALIBRATION", `${stepText(steps[facts.indexOf(step)])} learned from the calibration samples (${counted(trainIds.length, "sample")}: ${someOf(trainIds, 3)}), and ${given ? "calibration" : "the dataset"} given to ${name} does not have them all: preprocessing(fitted, data, { calibration: cal }).`, id);
+      }
+      own = rows.length === from.rows && rows.every((row, i) => row === i) ? from : from.take(rows);
+    }
+    const response = facts.some((one) => one.response === "numeric") ? "numeric" : "none";
+    const through = (k, data) => {
+      const some = steps.slice(0, k);
+      const fitted = fitPreprocessing(some, own, response);
+      try {
+        const X = data === own && !facts.slice(0, k).some((one) => one.missing === "accepts") ? Float64Array.from(fitted.X) : applySteps(fitted.handle, some, data);
+        return { X: Float64Array.from(X), axis: fitted.axis, features: fitted.features, kept: fitted.features ? null : fitted.kept && Array.from(fitted.kept) };
+      } finally {
+        fitted.handle?.free();
+      }
+    };
+    if (learns && steps.length) {
+      // The same samples with other values would show other spectra than the model saw.
+      const [mine, its] = [through(steps.length, own).X, typeof model.transform === "function" && model.trainIds && !model.modelType ? (await model.transform(own)).X : preparedRows(model, own)];
+      const size = (([low, high]) => Math.max(Math.abs(low), Math.abs(high)))(rangeOf(its) ?? [0, 0]);
+      if (mine.length !== its.length || mine.some((v, i) => Math.abs(v - its[i]) > 1e-9 * size)) throw refuse("NOT_CALIBRATION", `The calibration samples given to ${name} have the ids of those that the model was fitted on, and other values.`, id);
+    }
+    return (k) => {
+      if (!k) return { data: dataset, kept: null };
+      const { X, axis, features, kept } = through(k, dataset);
+      const cols = X.length / dataset.rows;
+      const data = new Dataset({ ...dataset, X, axis: axis && !features ? Float64Array.from(axis) : Float64Array.from({ length: cols }, (_, j) => j + 1), ...(axis && !features ? {} : { axisName: "variable", axisUnit: "" }), source: { ...dataset.source, preprocessing: [...(dataset.source?.preprocessing ?? []), ...steps.slice(0, k).map((step) => step.op)] } });
+      return { data, kept };
+    };
+  }
+
+  /**
+   * preprocessing(model, dataset, { steps, colorBy, exclude, calibration,
+   * title, subtitle }): the spectra before the first step of a fitted pipeline
+   * and after each one, a panel each (patworks.plot.preprocessing,
+   * inspector.PreprocessingInspector); the model itself is not drawn. `steps`:
+   * which, 0 for the spectra as they are, 1 after the first step, a number or a
+   * list; else all of them. `colorBy` and `exclude` as in spectra(). Where a
+   * step learned from the calibration samples (a mean, a selection), these must
+   * be among the dataset, or given as `calibration`: the steps are fitted on
+   * them again, one after the other. The last panel shows what reached the
+   * model. Of more spectra than there is room for some are drawn, evenly spread.
+   */
+  async function preprocessing(model, data, options = {}) {
+    const name = "plots.preprocessing()";
+    onlyOptions(name, options, ["steps", "colorBy", "exclude", "calibration", "title", "subtitle"]);
+    const { steps: wanted, colorBy, exclude, calibration = null } = options;
+    awaited(name, model, "model", "patworks:plot:NotFitted");
+    if (typeof model?.fit === "function" && !model.rotation) throw refuse("NOT_FITTED", `${name} takes a fitted pipeline: const fitted = await template.fit(cal).`, "patworks:plot:NotFitted");
+    if (model?.rotation) throw refuse("UNSUPPORTED_MODEL", `${name} draws the steps of a pipeline as it was fitted; of a rotated one give model.base.`, "patworks:plot:Model");
+    if (!isObject(model) || model instanceof Dataset || !isList(model.steps) || !model.steps.length || !model.trainIds || !model.axis) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pipeline, or what pw.fitSteps() gives; got ${gotten(model)}.`, "patworks:plot:Model");
+    const dataset = datasetOf(name, data);
+    if (!dataset.rows) throw refuse("EMPTY", `${name} needs at least one spectrum; this dataset has none.`, "patworks:plot:Data");
+    if (!sameAxis(dataset.axis, model.axis)) throw refuse("AXIS_MISMATCH", `The model was fitted on ${counted(model.axis.length, "variable")}, and the dataset given to ${name} has ${dataset.cols}${dataset.cols === model.axis.length ? " at other places of the axis" : ""}.`, "patworks:plot:Data");
+    if (calibration !== null) datasetOf(`calibration of ${name}`, calibration);
+    // (A model at the end is not drawn: what it gives are no spectra. Nor is a PCA at the end of steps alone.)
+    const last = model.steps.length - (model.modelType !== undefined || declared(model.steps.at(-1)).item === "pca" ? 1 : 0);
+    const stages = wanted === undefined || wanted === null ? Array.from({ length: last + 1 }, (_, k) => k) : [wanted].flat();
+    if (!stages.length || !stages.every((k) => Number.isInteger(k) && k >= 0 && k <= last)) throw refuse("INVALID_OPTION", `steps of ${name} are whole numbers from 0, the spectra as they are, to ${last}, after ${last ? "the last step" : "which nothing comes: this model has no steps before it"}; got ${shown(ArrayBuffer.isView(wanted) ? Array.from(wanted) : wanted)}.`, "patworks:plot:Steps");
+    if (stages.length > LIMITS.panels) throw refuse("INVALID_OPTION", `${name} draws at most ${LIMITS.panels} panels, and ${stages.length} were asked for: say which with steps.`, "patworks:plot:Steps");
+    const heading = headings(name, options, { title: "What each step does to the spectra" });
+    const names = model.steps.slice(0, last).map(stepText);
+    const stageOf = await stagesOf(name, model, dataset, calibration, stages.reduce((most, k) => Math.max(most, k), 0), last);
+
+    // So many of each that all panels together stay within what a figure may hold.
+    const colour = colouring(name, dataset, colorBy);
+    const rowsOf = colour.kind === "categorical" ? colour.groups.map((group) => dataset.ids.flatMap((_, i) => (colour.values[i] === group ? [i] : []))) : [dataset.ids.map((_, i) => i)];
+    const most = Math.max(1, Math.min(LINES.usual, Math.floor(LIMITS.values / (stages.length * dataset.cols)) - 1));
+    const some = dataset.rows > most ? spread(rowsOf, most) : null;
+    const byList = colorBy === undefined || colorBy === null || typeof colorBy === "string" ? colorBy : some ? some.map((i) => colorBy[i]) : colorBy;
+    const each = stages.map((k) => {
+      const { data: whole, kept } = stageOf(k);
+      const figure = spectra(some ? whole.take(some) : whole, { colorBy: byList, exclude: k && whole.axisName === "variable" && dataset.axisName !== "variable" ? undefined : exclude, maxLines: LINES.usual });
+      if (kept && kept.length < dataset.cols) {
+        // A line has a gap where a step left variables out.
+        const { spaced } = variablesOf(name, { axis: dataset.axis, keptColumns: kept }, null);
+        for (const mark of figure.panels[0].marks) if (mark.mark === "lines") (({ x, values }) => Object.assign(mark, { x, y: values }))(spaced(mark.y, mark.count));
+      }
+      return figure;
+    });
+    const titles = stages.map((k) => (k ? `${k}  ${names[k - 1]}` : "Spectra as they are"));
+    const notes = [
+      ...(some ? [`${some.length} of ${dataset.rows} spectra are drawn and in the tables, evenly spread; pw.fitSteps() and transform() give all.`] : []),
+      ...new Set(each.map((one) => one.note).filter(Boolean)),
+    ];
+    const scale = colour.kind === "continuous" ? { map: "sequential", domain: rangeOf(colour.values) ?? [0, 0], label: colour.label } : null;
+    return {
+      figure: FORM,
+      kind: "preprocessing",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [names.length ? names.join(" → ") : "no steps before the model", describeData(dataset)].join("  ·  "),
+      panels: each.map(({ panels: [panel] }, k) => ({ ...panel, title: titles[k], ...(scale && { scale: { ...scale, domain: scale.domain.slice() } }) })),
+      legend: each[0].legend,
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `${counted(dataset.rows, "spectrum").replace("spectrums", "spectra")} ${stages.length > 1 ? `in ${counted(stages.length, "panel")}: ` : ""}${stages.map((k) => (k ? `after ${names[k - 1]}` : "as they are")).join(", ")}${colouredBy(colour)}.`,
+      tables: each.map(({ tables: [table] }, k) => ({ ...table, name: stages[k] ? `After step ${stages[k]}` : "Spectra" })),
+      info: { stages: stages.map((k, at) => ({ stage: k, step: k ? names[k - 1] : null, op: k ? model.steps[k - 1].op : null, axisRange: each[at].info.axisRange })), numStages: last, numSpectra: dataset.rows, numDrawn: some?.length ?? dataset.rows, colorKind: colour.kind },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
-    splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening,
+    splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, preprocessing,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

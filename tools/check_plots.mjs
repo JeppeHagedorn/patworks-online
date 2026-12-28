@@ -2041,6 +2041,43 @@ console.log(`\nplots.screening(): PATworks' own tests\n`);
   await refusedAs("what it does not have", [[() => screening(screen, { colorBy: "r2CV" }), "patworks:plot:ColorBy"], [() => screening({ x: 1 }), "patworks:plot:ScreeningResult"], [() => screening(screen, { chosen: failed }), "patworks:plot:Chosen", /failed/], [() => screening(classes, thirds(cal), { panels: "all" }), "patworks:inspector:ClassificationScreen"], [() => screening(real, { panels: "all" }), "patworks:plot:Data"], [() => screening(real, beer, { panels: "all" }), "patworks:plot:Data"], [() => screening({ models: screen.models.slice(failed - 1, failed) }), "patworks:plot:ScreeningResult"]]);
 }
 
+console.log(`\nplots.preprocessing(): PATworks' own tests\n`);
+{
+  const { range, snv, centred, absTol } = plans.preprocessing;
+  const d = data();
+  const half = d.role("calibration");
+  const model = await pw.pipeline(pw.snv(), pw.selectRange({ start: range[0], end: range[1] }), pw.meanCenter(), pw.pls({ components: 2 })).fit(half);
+  const figure = await preprocessing(model, half);
+  sound("three steps", figure);
+  is("the spectra as they are and after each step, the model not among them", [figure.panels.map(({ title }) => title), figure.panels.map(({ y }) => y.label), figure.tables.map(({ matrix }) => matrix.columns.length)], [["Spectra as they are", "1  SNV", "2  Range", "3  MC"], ["Signal", ...Array(3).fill("Preprocessed signal")], [50, 50, 30, 30]]);
+  within("... by the formulas of the tests", Math.max(apart(figure.tables[1].matrix.values, snv.flat()), apart(figure.tables[3].matrix.values, centred.flat())), absTol);
+  is("... on the axis of the data", [figure.info.stages[2].axisRange, figure.panels[2].x.label], [range, "Wavelength (nm)"]);
+  is("one step", [(await preprocessing(model, half, { steps: 3 })).panels.length, (await preprocessing(model, half, { steps: 3 })).info.stages[0].step], [1, "MC"]);
+
+  // The last panel is what reaches the model, bit for bit, whatever the steps learn.
+  const learned = { "a supervised selection": [pw.snv(), pw.foldPLSSelector({ topK: 12 }), pw.meanCenter()], "a filter that learns from the response": [pw.msc(), pw.osc({ numComponents: 1 })], "a later family": [pw.snv(), pw.kernelPcaStep?.({ numComponents: 2 }) ?? pw.pca({ numComponents: 2 })] };
+  for (const [what, steps] of Object.entries(learned)) {
+    const fitted = await pw.pipeline(...steps, pw.pls({ components: 1 })).fit(half);
+    const own = await preprocessing(fitted, half);
+    sound(what, own);
+    check(`${what}: the last panel is what reached the model, bit for bit`, same(own.tables.at(-1).matrix.values, fitted.calibration.X));
+  }
+  const all = await preprocessing(model, d, { colorBy: "role", exclude: [1100, 1150] });
+  sound("calibration and test samples", all);
+  const mean = Array.from({ length: 30 }, (_, j) => snv.reduce((sum, row) => sum + row[j], 0) / 20);
+  const test = d.role("test");
+  const own = await preprocessing(model, test, { calibration: half });
+  within("new samples go through what the calibration samples taught: found among the data, or given", Math.max(apart(all.tables[3].matrix.values.slice(20 * 30), own.tables[3].matrix.values), Math.abs(own.tables[3].matrix.values[0] - (own.tables[2].matrix.values[0] - mean[0]))), 1e-12);
+  is("... a step before anything is learned needs none of them", (await preprocessing(model, test, { steps: [0, 1] })).panels.length, 2);
+  const parted = await preprocessing(await pw.pipeline(pw.selectFeatures({ features: [3, 4, 5, 20, 21] }), pw.pls({ components: 1 })).fit(half), half);
+  is("a line has a gap where a step left variables out", [Array.from(marksOf(parted, "lines")[1].x), Array.from(marksOf(parted, "lines")[1].y.slice(0, 7), Number.isNaN)], [[3, 4, 5, 6, 19, 20, 21].map((j) => d.axis[j]), [false, false, false, true, true, false, false]]);
+  const wide = await preprocessing(await pw.pipeline(pw.snv(), pw.pls({ components: 1 })).fit(small(300, 5, { X: Float64Array.from({ length: 1500 }, (_, k) => Math.sin(k)) })), small(300, 5, { X: Float64Array.from({ length: 1500 }, (_, k) => Math.sin(k)) }), { colorBy: Array.from({ length: 300 }, (_, i) => i / 7) });
+  sound("300 spectra", wide);
+  is("of many spectra 200 are drawn, and it says so", [wide.info.numDrawn, wide.tables.map(({ columns }) => columns[0].values.length), /^200 of 300/.test(wide.note)], [200, [200, 200], true]);
+  const id = "patworks:plot:Calibration";
+  await refusedAs("without what the steps learned from", [[() => preprocessing(model, test), id, /MC learned from.*calibration: cal/], [() => preprocessing(model, new pw.Dataset({ ...half, X: half.X.map((v, k) => v + (k === 7)) })), id, /other values/], [() => preprocessing(model, half, { steps: 4 }), "patworks:plot:Steps", /to 3/], [() => preprocessing(pw.pipeline(pw.snv(), pw.pls({ components: 1 })), half), "patworks:plot:NotFitted"], [() => preprocessing(ofBands, bands), "patworks:plot:Model"], [() => preprocessing(model, half.window(1000, 1200)), "patworks:plot:Data"]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2114,6 +2151,7 @@ await called("plots.searchPath(): the arguments of a call", () => pw.plots.searc
 await called("plots.tuning(): the arguments of a call", (d) => pw.plots.tuning(searched, d, { parameters: ["components"] }), { data: cal });
 const screened = await pw.screenPLS({ scatter: [null, pw.snv()] }, [1, 2], cal);
 await called("plots.screening(): the arguments of a call", (d) => pw.plots.screening(screened, d, { panels: "all" }), { data: cal });
+await called("plots.preprocessing(): the arguments of a call", (d) => pw.plots.preprocessing(ofBeer, d, { colorBy: Array.from(cal.y) }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2184,6 +2222,7 @@ await called("plots.screening(): the arguments of a call", (d) => pw.plots.scree
     "searchPath(search)": () => pw.plots.searchPath(searched),
     "tuning(search)": () => pw.plots.tuning(searched),
     "screening(screen, data, { panels })": () => pw.plots.screening(screened, cal, { panels: "all" }),
+    "preprocessing(model, data)": () => pw.plots.preprocessing(ofBeer, beer),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool]);
   const before = held();
