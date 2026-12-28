@@ -3201,6 +3201,9 @@ console.log("\nplots.permutation(): PATworks' own tests, and the rule of the cri
   const flat = await permutation({ observedStatistic: 3, nullStatistics: [2, 2, 2], direction: "minimize" }, { numBins: 3, alpha: 0.9 });
   sound("shuffles that all score the same", flat);
   is("... are in one bar", flat.info.criticalValue, 2);
+  const rounding = await permutation({ observedStatistic: 7.61, nullStatistics: Array.from({ length: 99 }, (_, i) => 7.61 * (1 + (i % 3) * Number.EPSILON)), direction: "minimize" });
+  sound("shuffles that differ by rounding alone", rounding);
+  is("... are in one bar, as shuffles that are equal", rounding.tables[0].columns.at(-1).values.filter(Boolean), [99]);
   is("the number of bars can be set", (await permutation(result, { numBins: 12 })).tables[0].columns[2].values.length, 12);
   is("calls are refused, each with its reason", await unrefused(permutation, {
     "another result": [[{ a: 1 }], new RegExp(`permutationTest.*\\(${error}\\)`)],

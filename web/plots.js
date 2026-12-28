@@ -6073,7 +6073,9 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       title: "Response permutation test",
       subtitle: [counted(count, "permutation"), highest ? "higher is better" : "lower is better", ...(blocks > 1 ? [`${blocks} exchangeability blocks`] : [])].join("  ·  "),
     });
-    const [low, high] = sorted[0] < sorted[count - 1] ? [sorted[0], sorted[count - 1]] : [sorted[0] - 0.5, sorted[0] + 0.5];
+    // (Scores that differ by rounding alone, of a model that does not read the reference values, are one: no bars of their own number of digits.)
+    const isOne = sorted[count - 1] - sorted[0] <= (options.numBins === undefined ? 1e-12 * Math.max(Math.abs(sorted[0]), Math.abs(sorted[count - 1])) : 0);
+    const [low, high] = isOne ? [sorted[0] - 0.5, sorted[0] + 0.5] : [sorted[0], sorted[count - 1]];
     const edges = evenEdges(low, high, bins);
     if (edges.some((edge, i) => i && edge <= edges[i - 1])) throw refuse("INVALID_OPTION", `${bins} bins are too many for scores from ${low} to ${high}: their edges fall together.`);
     const counts = countsIn(sorted, edges);
