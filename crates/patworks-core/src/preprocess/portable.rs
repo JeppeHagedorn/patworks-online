@@ -1103,6 +1103,7 @@ impl Fitted {
                     low,
                     high,
                     clip,
+                    ..
                 }),
             ) => Stage::MinMax {
                 scale: scale.clone(),

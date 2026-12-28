@@ -189,7 +189,7 @@ print("Each is the lowest of its tries, so a little too good, the more tries the
 | direction | Whether a high or a low score is good | | "auto" | leave out |
 | aggregation | "auto" gives one score over all samples left out; "mean-fold" the mean of the scores of the folds, which shake when a fold holds few of a class | | "auto" | "auto" |
 | weights | A weight for each row, used in the score only | | none | leave out |
-| modelOptions | Options of the PLS-DA model: { scale: true } divides each wavelength by its SD | | none | leave out |
+| modelOptions | Options of the PLS-DA model: { scale: true } divides each wavelength by its SD; { algorithm: 2 } is faster with many more samples than wavelengths and gives the same | | none | leave out |
 | errorAction | A combination that fails: "record" goes on and notes it, "error" stops | | "record" | "record" |
 | refit | Fits the best recipe on all samples: bestEstimator | | true | true |
 
@@ -437,7 +437,7 @@ print(`with 6 numbers of components: ${6 * plan.length} models to compare`); // 
 | maxPipelines | More recipes than this are refused | recipes | 250000 | leave out |
 | numPipelines (only with mode: "random") | How many recipes are drawn | recipes | 500 | 100 |
 | seed (only with mode: "random") | Start of the draw of the recipes | | 2300 | leave out |
-| modelOptions | Options of the PLS model: { scale: true } divides each wavelength by its SD | | none | leave out |
+| modelOptions | Options of the PLS model: { scale: true } divides each wavelength by its SD; { algorithm: "simpls" } is another way to the model, which gives other numbers only with several substances | | none | leave out |
 | refit | Fits the first model on all samples: bestEstimator | | true | true |
 | errorAction | A recipe that fails: "record" goes on and notes it, "error" stops | | "record" | "record" |
 | weights | A weight for each row, used in the errors only | | none | leave out |
@@ -519,7 +519,7 @@ try {
 | maxPipelines | More recipes than this are refused | recipes | 250000 | leave out |
 | numPipelines (only with mode: "random") | How many recipes are drawn | recipes | 500 | 100 |
 | seed (only with mode: "random") | Start of the draw of the recipes | | 2300 | leave out |
-| modelOptions | Options of the PLS-DA model: { scale: true } divides each wavelength by its SD | | none | leave out |
+| modelOptions | Options of the PLS-DA model: { scale: true } divides each wavelength by its SD; { algorithm: 2 } is faster with many more samples than wavelengths and gives the same | | none | leave out |
 | refit | Fits the first model on all samples: bestEstimator | | true | true |
 | errorAction | A recipe that fails: "record" goes on and notes it, "error" stops | | "record" | "record" |
 | weights | A weight for each row, used in the errors only | | none | leave out |

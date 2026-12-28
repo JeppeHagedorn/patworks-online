@@ -902,10 +902,11 @@ export class Dataset {
     return [...new Set(this.groups)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }) || (a < b ? -1 : a > b ? 1 : 0));
   }
 
-  /** The rows of one role, e.g. "calibration" or "test". */
+  /** The rows of one role, e.g. "calibration" or "test", or of any of a list; upper or lower case. */
   role(name) {
     const positions = [];
-    this.roles.forEach((role, i) => role === name && positions.push(i));
+    const wanted = [name].flat().map((one) => String(one).toLowerCase());
+    this.roles.forEach((role, i) => wanted.includes(role.toLowerCase()) && positions.push(i));
     if (!positions.length) throw new PatworksError("UNKNOWN_ROLE", `No rows have the role "${name}".`);
     return this.take(positions);
   }
@@ -921,10 +922,21 @@ export class Dataset {
     );
   }
 
-  /** Variables from `from` to `to` (axis units, inclusive, nearest points). */
+  /**
+   * Variables from `from` to `to` (axis units, inclusive). A limit between two
+   * places of the axis takes the nearest one, inside the range or outside it;
+   * a range that holds no place of the axis is refused (EMPTY_WINDOW).
+   * Infinity and -Infinity leave an end open.
+   */
   window(from, to) {
-    const nearest = (value) => {
+    if (typeof from !== "number" || typeof to !== "number" || from !== from || to !== to) throw new PatworksError("INVALID_OPTION", `window() needs two numbers, places on the axis (Infinity for an open end); got ${shown(from)} and ${shown(to)}.`);
+    if (!this.axis.some((v) => v >= Math.min(from, to) && v <= Math.max(from, to))) {
+      throw new PatworksError("EMPTY_WINDOW", `No axis values lie between ${from} and ${to}: the spectra have ${describeAxis(this.axis, this.axisUnit)}.`, { id: "patworks:data:EmptyWindow" });
+    }
+    const nearest = (limit) => {
       let best = 0;
+      // (an open end is the end of the axis)
+      const value = Number.isFinite(limit) ? limit : limit > 0 ? this.axis.reduce((a, b) => Math.max(a, b)) : this.axis.reduce((a, b) => Math.min(a, b));
       for (let j = 1; j < this.axis.length; j++) {
         if (Math.abs(this.axis[j] - value) < Math.abs(this.axis[best] - value)) best = j;
       }
@@ -2742,12 +2754,13 @@ class FittedSteps {
     this.warnings = filterWarnings(handle);
     this.transformed = this.#output(dataset, prepared.X);
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
-    if (declared(steps[steps.length - 1]).item === "pca") keepRows(this, dataset, undefined, () => this.#scores());
+    keepRows(this, dataset, undefined, () => this.#parts());
   }
 
-  /** Copies of the PCA that the steps end in and of the steps before it, for an export. */
-  #scores() {
+  /** For an export: the steps, or where they end in a PCA copies of it and of those before it. */
+  #parts() {
     if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
+    if (declared(this.steps[this.steps.length - 1]).item !== "pca") return { preprocessor: this.#handle, release: holdEngine(this) };
     if (!this.#handle.lastScores) this.#handle.portable(); // (a step of a later family: it refuses)
     return { preprocessor: this.steps.length > 1 ? this.#handle.beforeScores() : null, model: this.#handle.lastScores() };
   }
@@ -2757,7 +2770,7 @@ class FittedSteps {
     return !this.#handle;
   }
 
-  /** What the steps of the later families learned: see a fitted pipeline's. */
+  /** What the steps learned, such as mean and scale: see a fitted pipeline's. */
   get stepDetails() {
     return stepDetails(this.#handle);
   }
@@ -2770,8 +2783,8 @@ class FittedSteps {
    * Apply the fitted steps to other spectra on the same axis: a dataset on
    * the steps' output axis; after a step that computes features (pca(), bands,
    * a composite) its axis is 0, 1, ... and `features` names the columns.
-   * `rowWarnings` then says what the steps of the later families had to say of
-   * these rows (a temperature outside the designed range, for one).
+   * `rowWarnings` then says what the steps had to say of these rows (a peak
+   * of 0 to divide by, a temperature outside the designed range).
    */
   async transform(dataset) {
     if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
@@ -2795,7 +2808,7 @@ class FittedSteps {
   }
 
   // ---- wave 8 (preprocessing completions): methods of one fitted scaler
-  /** PATworks inverseTransform of one fitted scaler: { rowFactors } (PoissonScaler, Dimension "samples"), { factors } (PQN), { centers } (FeatureModeScaler). */
+  /** PATworks inverseTransform of one fitted column scaler, without options, or of one of these: { rowFactors } (PoissonScaler, Dimension "samples"), { factors } (PQN), { centers } (FeatureModeScaler). */
   async inverseTransform(dataset, options = {}) {
     return stepsInverse(this, this.#handle, dataset, options);
   }
@@ -2817,10 +2830,8 @@ class FittedSteps {
   // ---- end wave 8
 
   dispose() {
-    this.#handle?.free();
+    freeEngine(this, { preprocessor: this.#handle });
     this.#handle = null;
-    dropRows(this);
-    fitRows.delete(this);
   }
 }
 
@@ -2833,7 +2844,7 @@ class FittedSteps {
  *   const scaled = await scaler.transform(newSpectra);   // calibration minima and maxima
  *
  * `fitted.transformed` holds the calibration rows transformed, `warnings`
- * those of orthogonal filters. groupCenterStep() and grouped glsw() read the
+ * what the steps had to say of them, `stepDetails` what they learned. groupCenterStep() and grouped glsw() read the
  * dataset's groups; behind fittedImputerStep() the spectra may hold NaN.
  * Steps that need reference values (OSC, EISC, the PLS selectors) belong in a
  * pipeline.
@@ -3228,9 +3239,15 @@ function fitPreprocessing(steps, dataset, response) {
   } catch (error) {
     throw preprocessError(error, dataset, null, "FIT_FAILED");
   }
+  handle.laterWarnings = handle.fitRowWarnings = saidOf(handle, dataset);
+  return { X: handle.transformed, cols: handle.outputColumns, handle, ...leavingColumns(handle, dataset.axis) };
+}
+
+/** Which columns come out of a fitted chain of the engine that takes spectra on `axis`: see fitPreprocessing. */
+function leavingColumns(handle, axis) {
   const features = handle.features ? Object.freeze(JSON.parse(handle.features).map(Object.freeze)) : null;
   const kept = features ? null : Array.from(handle.kept);
-  return { X: handle.transformed, cols: handle.outputColumns, handle, kept, axis: kept ? kept.map((j) => dataset.axis[j]) : handle.axis ? Array.from(handle.axis) : null, features };
+  return { kept, axis: kept ? kept.map((j) => axis[j]) : handle.axis ? Array.from(handle.axis) : null, features };
 }
 
 /** Every row's class as its place among the sorted classes, the order in which plsda() fits them. */
@@ -3282,9 +3299,14 @@ const FEATURES = {
  */
 function chainRows(preprocessor, X, dataset) {
   const names = preprocessor?.prepGroupNames;
-  if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows, dataset);
-  return preprocessor.transformGrouped(X, dataset.rows, fittedGroupCodes(names, dataset.groups), dataset);
+  const grouped = names && typeof preprocessor.transformGrouped === "function";
+  const out = grouped ? preprocessor.transformGrouped(X, dataset.rows, fittedGroupCodes(names, dataset.groups), dataset) : preprocessor.transform(X, dataset.rows, dataset);
+  if (typeof preprocessor.notes === "string") preprocessor.rowWarnings = saidOf(preprocessor, dataset);
+  return out;
 }
+
+/** What the engine's steps had to say of the rows of `dataset`, which `handle` was just fitted on or applied to (preprocess/notes.rs), with their ids. */
+const saidOf = ({ notes }, { ids }) => [...new Set(JSON.parse(`[${notes}]`).map(({ text, rows }) => text.replace("{}", () => someOf(rows.map((i) => ids[i])))))];
 
 /** The codes of `groups` (or none) in the order `names` that a fit gave them; a group it did not see gets a new one. */
 function fittedGroupCodes(names, groups) {
@@ -3308,7 +3330,7 @@ function applySteps(handle, steps, dataset) {
   }
 }
 
-/** What the steps of the later families say of the rows they were last applied to. */
+/** What the steps say of the rows they were last applied to: a divisor that is zero, an intensity below 0, and what those of the later families have to say. */
 const rowWarnings = (handle) => handle?.rowWarnings ?? [];
 
 /** What they said of the rows that `fitted` was fitted on, `of` which part; not how filling by iteration went, which is emWarnings'. */
@@ -6327,9 +6349,11 @@ function smootherDetails(json) {
   const out = {};
   for (const [key, value] of Object.entries(JSON.parse(json))) {
     const name = key[0].toLowerCase() + key.slice(1);
+    // (null is what JSON makes of NaN and Inf; a lambda that cannot be used has the criterion Inf, as in PATworks)
+    const missing = key === "Criteria" ? Infinity : NaN;
     if (!Array.isArray(value)) out[name] = value;
     else if (value.some((v) => Array.isArray(v))) {
-      out[name] = value.map((row) => (row.some((v) => typeof v === "boolean") ? row.slice() : Float64Array.from(row, (v) => v ?? NaN)));
+      out[name] = value.map((row) => (row.some((v) => typeof v === "boolean") ? row.slice() : Float64Array.from(row, (v) => v ?? missing)));
     } else out[name] = typeof value[0] === "boolean" ? value : Float64Array.from(value, (v) => v ?? NaN);
   }
   return out;
@@ -6407,7 +6431,8 @@ class FittedStep {
    * { baseline } of the four baselines (decompose), { sigma, thresholds }
    * of WaveletDenoiser (denoise), { multiplicative, polynomial, constituent }
    * of EISC (decompose), { pathLengths } of OPLEC, { lambdas, criteria } of
-   * PSplineSmoother (selectLambda), { features, peakDefined, atEdge } of
+   * PSplineSmoother and WhittakerFilter (selectLambda: what the criterion
+   * picks for each row, and its value for every number of LambdaGrid), { features, peakDefined, atEdge } of
    * SpectralBandFeatures (extract: undefined positions are NaN, not an
    * error), { scale, background, baseline, iterations } of BackgroundFit
    * (decompose; `scale` holds each spectrum's amounts), { baseline, signal,
@@ -6438,7 +6463,7 @@ class FittedStep {
 }
 
 /**
- * Fit one step of this section on `dataset` (PATworks' fit of one
+ * Fit one step of this section, or whittaker(), on `dataset` (PATworks' fit of one
  * transformer) and return it fitted: transform(dataset), details(dataset)
  * (decompose, denoise, pathLengths, selectLambda, extract), properties (what
  * it learned, PATworks' names: FittedHalfWidth, Kernel, FittedLambda,
@@ -6452,10 +6477,11 @@ class FittedStep {
 export function fitStep(...args) {
   const run = async (stepValue, dataset) => {
     const { op, item, response } = declared(stepValue);
-    if (item !== "smoother") {
+    const whittaker = stepName(op) === "WhittakerFilter";
+    if (item !== "smoother" && !whittaker) {
       throw new PatworksError(
         "INVALID_OPTION",
-        `fitStep takes a step of ${Object.values(SMOOTHER_STEPS).map((s) => `${s.factory}()`).join(", ")}; fit other preprocessing steps with pw.fitSteps([step], dataset).`,
+        `fitStep takes whittaker() or a step of ${Object.values(SMOOTHER_STEPS).map((s) => `${s.factory}()`).join(", ")}; fit other preprocessing steps with pw.fitSteps([step], dataset).`,
       );
     }
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fitStep needs a dataset.");
@@ -6469,10 +6495,11 @@ export function fitStep(...args) {
     }
     requireFinite(dataset, { response: supervised });
     const { op: _op, version: _version, ...options } = stepValue;
+    const written = JSON.stringify({ step: op, ...options });
     let handle;
     try {
-      handle = xengine().SmootherFit.fit(
-        JSON.stringify({ step: op, ...options }),
+      handle = whittaker ? xengine().WhittakerFit.fit(written, dataset.X, dataset.rows, dataset.cols) : xengine().SmootherFit.fit(
+        written,
         dataset.X,
         Y,
         dataset.rows,
@@ -9409,7 +9436,7 @@ function searchScoring(name, { scoring = "auto", direction = "auto", aggregation
     return { metric: null, fn: scoring, label: "custom", maximize: direction === "maximize", direction, aggregation: resolvedAggregation };
   }
   if (typeof scoring !== "string") throw new PatworksError("INVALID_OPTION", `scoring of ${name} must be a metric name or a function (truth, predictions[, weights]) => number.`);
-  if (/^model$/i.test(scoring)) throw new PatworksError("INVALID_OPTION", 'Scoring "model" (the estimator\'s own score) is not ported; use "r2".');
+  if (/^model$/i.test(scoring)) throw new PatworksError("INVALID_OPTION", 'Scoring "model" (the estimator\'s own score) is not ported: that is R², "r2".');
   const auto = /^auto$/i.test(scoring);
   const metric = auto ? usual : metricDefinition(scoring).name;
   let resolved = direction;
@@ -10205,8 +10232,8 @@ function predefinedSplit(rows, options) {
 const CROSS_VALIDATE_OPTIONS = [...SPLIT_KEYS, "splits", "groups", "scoring", "aggregation", "weights", "sampleWeights"];
 // PATworks' crossValidate options without a counterpart here.
 const CROSS_VALIDATE_NOT_PORTED = {
-  metadata: "the port's steps read the dataset's groups only",
-  samplemetadata: "the port's steps read the dataset's groups only",
+  metadata: "the steps read the axis, groups and named columns of the dataset",
+  samplemetadata: "the steps read the groups and named columns of the dataset (withSamples())",
   returnmodels: "fit the template on each fold's rows (makeSplits gives them) to keep the models",
   returnindices: "foldIds gives the held-out rows of every fold",
   njobs: "the folds run one after the other",
@@ -10247,7 +10274,7 @@ function cvScorer(template, dataset, o, always = false, several = null) {
   const fn = typeof o.scoring === "function" ? o.scoring : null;
   const given = o.scoring ?? "auto";
   if (!fn && typeof given !== "string") throw new PatworksError("INVALID_OPTION", "scoring of crossValidate must be a metric name or a function (truth, predictions[, weights]) => number.");
-  if (/^model$/i.test(given)) throw new PatworksError("INVALID_OPTION", `Scoring "model" (the estimator's own score) is not ported; use ${classifier ? '"accuracy"' : '"r2"'}.`);
+  if (/^model$/i.test(given)) throw new PatworksError("INVALID_OPTION", `Scoring "model" (the estimator's own score) is not ported: that is ${classifier ? 'the accuracy, "accuracy"' : 'R², "r2"'}.`);
   const auto = !fn && /^auto$/i.test(given);
   let metric = null;
   if (classifier) {
@@ -10453,7 +10480,7 @@ export async function summarizeWorkflow(...args) {
 // The searches of settings, recipes and windows and the bootstraps are in
 // refits.js, which loads with the first call.
 
-const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fittedGroupCodes, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, UNSEEN_ADVICE, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
+const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ applySteps, asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkAxis, checkFlat, checkInput, checkRows, checkSplitGroups, classMetric, ClassPredictions, classScoring, leavingColumns, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fittedGroupCodes, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWarnings, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, sourceAfter, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, UNSEEN_ADVICE, unpackResult, viaCopies, viaExtras, wholeNumber, withNotes, workflowError, workflowFolds, workflowOptions, xengine }));
 
 /** Which preprocessing and how many components, by one cross-validation: (candidates, components, dataset, { foldIds or splits, scoring, scoreTolerance, refit, ... }) => gridSearch()'s result and more. See refits.js. */
 export function plsPathSearch(...args) {
@@ -12823,7 +12850,7 @@ export function mccvOutlierMap(...args) {
 // validation-studies.js, which loads with the first call; what the methods of a
 // fitted pipeline and the precision report take too is here.
 
-const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePlace, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
+const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelColumns, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePlace, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
 
 // MATLAB's sprintf("%.<precision>g", x).
 const sprintfG = (x, precision = 6) => (Number.isNaN(x) ? "NaN" : !Number.isFinite(x) ? (x > 0 ? "Inf" : "-Inf") : x === 0 ? "0" : formatG(x, precision));
@@ -12966,7 +12993,7 @@ const TABLES_STYLE = REPORT_STYLE.replace("</style>", `wbr{display:none}
 /** The opening of a table of these `rows` of escaped text: "tight" where its columns, each as wide as its longest word (a .long one 10 letters), are more than an upright page takes at 6 pt; its letters are smaller on paper. */
 const tableFor = (rows) => {
   const longest = (text) => text.split(/\s+|-(?=[a-z])|<wbr>/).reduce((most, { length }) => Math.max(most, length > 13 ? 10 : length), 0);
-  const letters = rows[0].reduce((sum, _, j) => sum + Math.max(...rows.map((row) => longest(row[j]))), 0);
+  const letters = rows[0].reduce((sum, _, j) => sum + rows.reduce((most, row) => Math.max(most, longest(row[j])), 0), 0);
   return `<div class="scroll"><table${letters > 120 ? ' class="tight"' : ""}>`;
 };
 const rowHTML = (cells) => `<tr>${cells.map((v) => `<td${longCell(v)}>${v}</td>`).join("")}</tr>`;
@@ -13177,7 +13204,7 @@ export function foldPLSSelector(options = {}) {
  * `minIntervals` (1), `maxIntervals` (default min(3, windows)), `components`
  * (LV counts tried, as PATworks' Components: a list, or one number for that
  * count alone; default [1, 2, 3, 4, 5]), `numFolds` (5), `modelOptions`
- * ({ scale }). In crossValidate the windows are chosen on every training fold.
+ * ({ scale, algorithm } of pls()). In crossValidate the windows are chosen on every training fold.
  * (The option `step` is stored under PATworks' name `Step`, since "step"
  * names the step itself in the engine's JSON.)
  */
@@ -13191,8 +13218,9 @@ export function intervalPLSSelector(options = {}) {
     out.components = countList("intervalPLSSelector()", components);
   }
   if (modelOptions !== undefined) {
-    onlyOptions("modelOptions of intervalPLSSelector()", modelOptions ?? {}, ["scale"], ["scale"]);
-    out.modelOptions = { ...modelOptions };
+    const { algorithm, ...own } = modelOptions ?? {};
+    onlyOptions("modelOptions of intervalPLSSelector()", own, ["scale"], ["scale"]);
+    out.modelOptions = { ...own, ...(algorithm !== undefined && { algorithm: plsAlgorithmName(algorithm) }) };
   }
   return Object.freeze(out);
 }
@@ -14977,10 +15005,9 @@ function chainCrossValidation(dataset, steps) {
   return (_, model, X, y, rows, cols, axis, ...rest) => xengine().crossValidateChainGrouped(json, model, X, y, rows, cols, axis, codes, data, shapes, ...rest);
 }
 
-/** The filters' warnings from a fitted chain (warnings only: the fitted properties are built when fitted.filters is read). */
+/** The warnings of a fitted chain: the filters' (the fitted properties are built when fitted.filters is read), and what the other steps said of the rows of the fit. */
 function filterWarnings(handle) {
-  if (!handle || typeof handle.filterWarnings !== "string") return [];
-  return [...JSON.parse(handle.filterWarnings).map((w) => `${w.message.startsWith(`${w.kind}:`) ? "" : `${w.kind}: `}${w.message} (${w.id})`), ...(handle.laterWarnings ?? [])];
+  return [...JSON.parse(handle?.filterWarnings || "[]").map((w) => `${w.message.startsWith(`${w.kind}:`) ? "" : `${w.kind}: `}${w.message} (${w.id})`), ...(handle?.laterWarnings ?? [])];
 }
 
 /** Option names of a filter: camelCase or PATworks' capitalisation, mapped to camelCase. */
@@ -15190,7 +15217,7 @@ export function writePairedModelReport(comparison, options = {}) {
     `<p>Evidence from ${escapeHTML(c.source)}. Pairing uses ${escapeHTML(c.identity)}. Each eligible held-out appearance contributes its recorded evaluation weight.</p>`,
   ];
   const rows = c.summary.map((s) => [escapeHTML(s.response), String(s.pairs), String(s.appearances - s.pairs), String(s.uniqueSamples), ...[s.rmseA, s.rmseB, s.deltaRMSE, s.deltaMAE, s.deltaBias, s.sepA, s.sepB, s.syxA, s.syxB, s.slopeA, s.slopeB].map(g5)]);
-  html.push(`${tableFor([["Response", "Usable", "Excluded", "Unique", "", "", ...Array(3).fill("difference"), ...Array(6).fill("")], ...rows])}<thead><tr><th>Response</th><th>Usable pairs</th><th>Excluded pairs</th><th>Unique tested scans</th><th class="long">${names[0]} RMSE</th><th class="long">${names[1]} RMSE</th><th>RMSE difference</th><th>MAE difference</th><th>Bias difference</th><th class="long">${names[0]} SEP</th><th class="long">${names[1]} SEP</th><th class="long">${names[0]} Syx</th><th class="long">${names[1]} Syx</th><th class="long">${names[0]} Slope</th><th class="long">${names[1]} Slope</th></tr></thead><tbody>`, ...rows.map(rowHTML), "</tbody></table></div>");
+  html.push(`${tableFor([["Response", "Usable", "Excluded", "Unique", "", "", ...Array(3).fill("difference"), ...Array(6).fill("")], ...rows])}<thead><tr><th>Response</th><th>Usable pairs</th><th>Excluded pairs</th><th>Unique tested scans</th><th class="long">${names[0]} RMSE</th><th class="long">${names[1]} RMSE</th><th>RMSE difference</th><th>MAE difference</th><th>Bias difference</th><th class="long">${names[0]} SEP</th><th class="long">${names[1]} SEP</th><th class="long">${names[0]} Syx</th><th class="long">${names[1]} Syx</th><th class="long">${names[0]} Slope</th><th class="long">${names[1]} Slope</th></tr></thead><tbody>`, rows.map(rowHTML).join("\n"), "</tbody></table></div>");
   const entries = [
     ["summary", "summary.csv", "Per-response metrics"],
     ["appearances", "paired-predictions.csv", "Paired predictions, weights and inclusion"],
@@ -17085,7 +17112,7 @@ function pcaOptions(options) {
   for (const key of ["whiten", "storeCovariance"]) {
     if (typeof o[key] !== "boolean") throw modelsFail("MATLAB:validators:mustBeA", `${key} of pca() must be true or false; got ${shown(o[key])}.`);
   }
-  if (o.solver === "randomized") throw modelsFail("MATLAB:validators:mustBeMember", 'Solver "randomized" is not ported (it draws from MATLAB\'s randn stream); use "full", "covariance_eigh" or "auto".');
+  if (o.solver === "randomized") throw modelsFail("MATLAB:validators:mustBeMember", 'Solver "randomized" is left out: "auto" does its work, the leading components alone, with a bound on the error and without random numbers. Use that, "full" or "covariance_eigh".');
   if (!PCA_SOLVERS.includes(o.solver)) throw modelsFail("MATLAB:validators:mustBeMember", `solver of pca() must be one of ${PCA_SOLVERS.join(", ")}; got ${shown(o.solver)}.`);
   checkEmOptions("pca()", o);
   return Object.freeze(o);
@@ -17585,8 +17612,26 @@ export function recursivePLSSelector(options = {}) {
 }
 
 Object.defineProperty(FittedPipeline.prototype, "features", FEATURES);
-/** What the steps of the later families learned: [{ step (its place, 0-based), op, ...what it says of itself }]. */
+/**
+ * What the steps learned: [{ step (its place, 0-based), op, ...what it says of
+ * itself }]. The column scalers, MSC, EMSC and PQN by PATworks' names: mean and
+ * scale (what it divides by; of BlockScaler and VastScaler centerValues and scale),
+ * dataMin, dataMax, scale and offset of MinMaxScaler, referenceSpectrum and
+ * fittedWeights, reference and usableVariables (0-based); fittedLambda of a
+ * whittaker() with one lambda for all spectra. Not of a step in a branch.
+ * The steps of the later families come first. Selectors and orthogonal filters: `selectors`, `filters`.
+ */
 Object.defineProperty(FittedPipeline.prototype, "stepDetails", { configurable: true, get() { return stepDetails(this.preprocessor); } });
+/**
+ * The spectra of `dataset` after the first `steps` steps of the fitted
+ * pipeline (all before the model unless given), as a dataset: PATworks'
+ * Pipeline.transformThrough. The steps are as they were fitted, also those
+ * that learned from the reference values (osc(), oplsFilter()):
+ *   const filtered = await fitted.preprocessed(newSpectra, { steps: 1 });
+ * Behind a step that computes features the axis counts them, as that of
+ * pw.fitSteps(). What the steps have to say of the rows is in source.notes.
+ */
+Object.defineProperty(FittedPipeline.prototype, "preprocessed", { configurable: true, writable: true, async value(dataset, options = {}) { return viaPart(refitPart, "preprocessed", [this, dataset, options], false); } });
 
 // The other fitted pipelines list their features, selectors and orthogonal filters as
 // a fitted regression pipeline does (FittedPipeline's getters read only
@@ -17594,7 +17639,7 @@ Object.defineProperty(FittedPipeline.prototype, "stepDetails", { configurable: t
 // list where the pipeline holds none (classifier pipelines may hold EPO and
 // GLSW but refuse OSC, OPLSFilter and DO).
 for (const kind of [FittedRegressor, FittedNeighborRegression, FittedNativeClassifier, FittedClassifier, FittedMixturePipeline]) {
-  for (const name of ["selectors", "filters", "features", "stepDetails"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
+  for (const name of ["selectors", "filters", "features", "stepDetails", "preprocessed"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 }
 
 /** The kept columns of a mask, with their axis values. */
@@ -18100,14 +18145,15 @@ function prepError(error, fallback, dataset) {
 
 // ---- inverse transforms and factors of one fitted scaler (FittedSteps)
 
-const INVERTIBLE = ["MinMaxScaler", "VastScaler", "BlockScaler", "PoissonScaler", "PQN", "FeatureModeScaler"];
+const COLUMN_AFFINE = ["StandardScaler", "ParetoScaler", "MeanCenter"];
+const INVERTIBLE = [...COLUMN_AFFINE, "MinMaxScaler", "VastScaler", "BlockScaler", "PoissonScaler", "PQN", "FeatureModeScaler"];
 
 /** The handle of fitted steps of one scaler, checked; `what` names the method. */
 function singleScaler(fitted, handle, what, ops) {
   if (!handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
   const op = stepName(fitted.steps[0]?.op);
   if (fitted.steps.length !== 1 || !ops.includes(op)) {
-    const owners = { "inverseTransform()": "MinMaxScaler, VastScaler, BlockScaler, PoissonScaler, PQN or FeatureModeScaler", "scaleFactors()": "PoissonScaler", "dilutionFactors()": "PQN", "fiberCenters()": "FeatureModeScaler" }[what];
+    const owners = { "inverseTransform()": "StandardScaler, ParetoScaler, MeanCenter, MinMaxScaler, VastScaler, BlockScaler, PoissonScaler, PQN or FeatureModeScaler", "scaleFactors()": "PoissonScaler", "dilutionFactors()": "PQN", "fiberCenters()": "FeatureModeScaler" }[what];
     throw new PatworksError(
       "UNSUPPORTED_MODEL",
       `${what} is a method of one fitted ${owners}: fit that step on its own (await pw.fitSteps([step], dataset)); these fitted steps are ${fitted.steps.map((s) => s.op).join(", ")}. (MATLAB:noSuchMethodOrField)`,
@@ -18165,7 +18211,11 @@ async function stepsInverse(fitted, handle, dataset, options) {
   const list = factorList(rowFactors ?? factors, takes ?? "factors");
   const [flatCenters, cols] = centerRows(centers);
   try {
-    const X = h.inverseTransform(dataset.X, dataset.rows, list, flatCenters, cols);
+    let X;
+    if (COLUMN_AFFINE.includes(op)) {
+      const [{ mean, scale }] = learnedBy(h); // (ColumnAffine.m: Y .* Scale + CenterValues)
+      X = dataset.X.map((v, i) => v * (scale?.[i % mean.length] ?? 1) + mean[i % mean.length]);
+    } else X = h.inverseTransform(dataset.X, dataset.rows, list, flatCenters, cols);
     return new Dataset({ ...dataset, axis: Float64Array.from(fitted.axis), axisUnit: fitted.axisUnit, X: Float64Array.from(X), source: sourceAfter(dataset, fitted.steps, true) });
   } catch (error) {
     throw prepError(error, "TRANSFORM_FAILED", dataset);
@@ -19729,7 +19779,7 @@ const exportRows = new WeakMap();
 /**
  * `learned`, { X, rows }: the rows the steps learned from, a copy, where the model learned from those of `dataset` alone.
  * `parts`, of what is no FittedPipeline: gives its engine's objects as { preprocessor, model, release }, copies
- * for the export where there is no `release` (a fitted pca() or steps that end in one, which keep theirs private).
+ * for the export where there is no `release` (a fitted pca() or steps that end in one).
  */
 const keepRows = (fitted, dataset, learned, parts) => exportRows.set(fitted, { dataset, X: dataset.X, mark: rowsMark(dataset.X), learned, parts });
 
@@ -19748,17 +19798,15 @@ const keepEngine = (fitted, dataset) =>
   });
 
 /** dispose() of such a one, and of its neighbours: an export that holds the engine's objects frees them. */
-function freeEngine(fitted) {
-  const { model, preprocessor } = fitted;
+function freeEngine(fitted, { model, preprocessor } = fitted) {
   const free = () => {
     model?.free();
     preprocessor?.free();
   };
-  const waiting = model && exportsWaiting.get(fitted);
+  const waiting = (model ?? preprocessor) && exportsWaiting.get(fitted);
   if (waiting) waiting.free = free;
   else free();
-  fitted.model = null;
-  fitted.preprocessor = null;
+  if (fitted.model) fitted.model = fitted.preprocessor = null;
   dropRows(fitted);
   fitRows.delete(fitted);
 }
@@ -19864,7 +19912,7 @@ async function viaParts(name, fitted, ...given) {
   }
 }
 
-/** A fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
+/** A fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, a fitted pca() or fitSteps(), as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
 export async function exportModel(fitted, options = {}) {
   return viaExportPart("exportModel", fitted, options);
 }
@@ -19895,7 +19943,7 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, answerNames, asksFor, withheld, withY }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, learnedBy, leavingColumns, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, saidOf, answerNames, asksFor, withheld, withY }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
@@ -19918,7 +19966,10 @@ function resolvedLater(step) {
   return laterEntry(step).factory(options);
 }
 /** What the steps of theirs learned, of a fitted chain. */
-const stepDetails = (handle) => (handle?.laterSteps ?? []).map((s) => ({ ...s }));
+const stepDetails = (handle) => (handle?.laterSteps ?? learnedBy(handle)).map((s) => ({ ...s }));
+
+/** What the engine's scalers, scatter corrections and a WhittakerFilter with one lambda learned, their places counted from `at`. */
+const learnedBy = (handle, at = 0) => JSON.parse(`[${(handle?.learned ?? "").slice(0, -1)}]`).map(({ op, step: [k], ...lists }) => ({ step: k + at, op, ...Object.fromEntries(Object.entries(lists).map(([key, list]) => [key, key === "fittedLambda" ? list[0] : key === "usableVariables" ? list : Float64Array.from(list)])) }));
 /** fit(dataset, { onProgress }) of a model that grows bit by bit (families.js, grown()): what grows it; null: it is fitted at once. */
 const watchedFit = (later, { op }, options) => (later?.models[op].grows && options !== undefined ? familiesPart.now.grown(later.models[op].grows, options) : null);
 /** What a model or a step of theirs is fitted on. (`y` is null for a classifier of a dataset with several responses.) */

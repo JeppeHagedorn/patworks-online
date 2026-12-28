@@ -4710,7 +4710,7 @@ console.log(`\nplots.embedding(): PATworks' own tests, and NumPy\n`);
   const chain = await pw.fitSteps([pw.meanCenter(), pw.umap(options)], d);
   const piped = await draw(chain, d);
   sound("behind steps", piped);
-  is("behind other steps the samples of the map are known too", [piped.info.isTraining, /MC/.test(piped.subtitle), same(column(piped.tables[0], "UMAP 1"), at(chain.stepDetails.at(-1).embedding, 0)), (await draw(chain)).info.isTraining], [true, true, true, true]);
+  is("behind other steps the samples of the map are known too", [piped.info.isTraining, /MC/.test(piped.subtitle), same(column(piped.tables[0], "UMAP 1"), at(chain.stepDetails.find(({ op }) => op === "UMAP").embedding, 0)), (await draw(chain)).info.isTraining], [true, true, true, true]);
   const tsne = await pw.tsne(d, { perplexity: 5, maxIterations: 200, exaggerationIterations: 50, learningRate: 50, seed: 3 });
   const other = await draw(tsne, d, { colorBy: "class" });
   sound("t-SNE", other);

@@ -86,7 +86,11 @@ mod validation;
 mod workflows;
 
 use patworks_core as core;
+#[cfg(feature = "start")]
+use patworks_core::preprocess::notes;
 use patworks_core::Mat;
+#[cfg(feature = "start")]
+use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
 use errors::{js_error, JsError};
@@ -687,6 +691,7 @@ pub fn rowwise_steps(steps_json: &str) -> Result<Vec<u8>, JsError> {
 pub struct Preprocessor {
     fitted: core::pipeline::FittedPreprocessing,
     transformed: Vec<f64>,
+    notes: RefCell<String>,
 }
 
 #[cfg(feature = "start")]
@@ -703,13 +708,36 @@ impl Preprocessor {
     ) -> Result<Preprocessor, JsError> {
         let steps = parse_steps(steps_json)?;
         let axis = if axis.is_empty() { None } else { Some(axis) };
-        let (fitted, out) = steps
-            .fit_transform(&matrix(x, rows, cols)?, axis)
-            .map_err(js_error)?;
+        let x = matrix(x, rows, cols)?;
+        let (made, said) = notes::heard(|| steps.fit_transform(&x, axis));
+        let (fitted, out) = made.map_err(js_error)?;
         Ok(Preprocessor {
             fitted,
             transformed: out.data,
+            notes: said.into(),
         })
+    }
+
+    /// What the steps had to say of the rows of the fit, or of the last
+    /// `transform` (`core::preprocess::notes::heard`).
+    #[wasm_bindgen(getter)]
+    pub fn notes(&self) -> String {
+        self.notes.borrow().clone()
+    }
+
+    /// The first `count` steps, for `transform`.
+    pub fn first(&self, count: usize) -> Preprocessor {
+        Preprocessor {
+            fitted: self.fitted.first(count),
+            transformed: vec![],
+            notes: RefCell::default(),
+        }
+    }
+
+    /// What the steps learned (`FittedPreprocessing::learned`).
+    #[wasm_bindgen(getter)]
+    pub fn learned(&self) -> String {
+        self.fitted.learned(0)
     }
 
     /// The calibration rows after the chain (rows x outputColumns).
@@ -721,7 +749,9 @@ impl Preprocessor {
     /// Apply the fitted chain to new rows of the calibration width.
     pub fn transform(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
         let x = matrix(x, rows, self.fitted.columns_in)?;
-        Ok(self.fitted.transform(&x).map_err(js_error)?.data)
+        let (out, said) = notes::heard(|| self.fitted.transform(&x));
+        *self.notes.borrow_mut() = said;
+        Ok(out.map_err(js_error)?.data)
     }
 
     #[wasm_bindgen(getter, js_name = outputColumns)]

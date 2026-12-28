@@ -4,7 +4,7 @@
 // file and the engine's third module (pkg/patworks_more). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, answerNames, asksFor, withheld, withY }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, learnedBy, leavingColumns, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, saidOf, answerNames, asksFor, withheld, withY }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -148,7 +148,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
           if (layout.axis || !/patworks:(data:SpectralAxis|preprocessing:NoAxis)/.test(error?.message)) throw error;
           throw new PatworksError(error.code, `${error.message} The columns that reach it were computed by ${steps[at - 1].op} and stand at no wavelength: put it before that step.`, error.details);
         }
-        parts.push({ at, op: made.op, codes: made.codes, width: made.cols, axis, handle: made.handle, before: layout });
+        parts.push({ at, length: engines?.length ?? 1, op: made.op, codes: made.codes, width: made.cols, axis, handle: made.handle, before: layout });
         layout = through(layout, made);
         data = new Dataset({ ...data, X: made.X, axis: Float64Array.from(layout.axis ?? new Float64Array(made.cols).fill(NaN)) });
       }
@@ -164,7 +164,9 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
   class FittedChain {
     #parts;
     #answer;
-    constructor(parts, { kept, axis, features }, { X, cols, groups }, answer) {
+    #layout;
+    constructor(parts, layout, { X, cols, groups }, answer) {
+      const { kept, axis, features } = (this.#layout = layout);
       this.#parts = parts;
       this.#answer = answer;
       this.transformed = X;
@@ -173,25 +175,28 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       this.axis = axis;
       this.features = features && JSON.stringify(features);
       if (parts.some(({ handle }) => handle.prepGroupNames)) this.prepGroupNames = [...new Set(groups)];
-      /** What the families' steps learned: [{ step (its place), op, ...details }]. */
-      this.laterSteps = parts.filter(({ op }) => op).map(({ at, op, handle }) => ({ step: at, op, ...handle.details }));
-      this.laterWarnings = parts.flatMap(({ op, handle }) => (op ? (handle.warnings ?? []) : []));
+      /** What the steps learned: [{ step (its place), op, ...details }], first those of the families, so that a script finds them where they were. */
+      this.laterSteps = [...parts.filter(({ op }) => op).map(({ at, op, handle }) => ({ step: at, op, ...handle.details })), ...parts.flatMap(({ at, op, handle }) => (op ? [] : learnedBy(handle, at)))];
+      this.laterWarnings = parts.flatMap(({ op, handle }) => ((op ? handle.warnings : handle.laterWarnings) ?? []));
       /** Those about the rows of the fit alone, without how filling by iteration went (`imputations`). */
-      this.fitRowWarnings = parts.flatMap(({ op, handle }) => (op && !handle.imputation ? (handle.warnings ?? []) : []));
+      this.fitRowWarnings = parts.flatMap(({ op, handle }) => (handle.imputation ? [] : (op ? handle.warnings : handle.laterWarnings) ?? []));
       /** How the steps that fill gaps by iteration fared: [{ step (its place), ... }] as emStages of patworks.js reads it. */
       this.imputations = parts.filter(({ handle }) => handle.imputation).map(({ at, handle }) => ({ step: at, ...handle.imputation }));
     }
 
     /** `dataset`: the rows that X holds, for what is known of each (its own X is as it was before the first step). */
     #through(X, rows, codes, dataset) {
-      const warnings = (this.rowWarnings = []); // what the families' steps say of these rows
+      const warnings = (this.rowWarnings = []); // what the steps say of these rows
       for (const part of this.#parts) {
         const { op, handle, width, axis } = part;
         if (op) {
           const data = asApplied(dataset, X, axis, { answer: this.#answer, op });
           X = given(part, data, width, "TRANSFORM_FAILED", () => handle.transform(data.X, rows, data));
           warnings.push(...(handle.rowWarnings ?? []));
-        } else X = codes && typeof handle.transformGrouped === "function" ? handle.transformGrouped(X, rows, codes) : handle.transform(X, rows);
+        } else {
+          X = codes && typeof handle.transformGrouped === "function" ? handle.transformGrouped(X, rows, codes) : handle.transform(X, rows);
+          warnings.push(...saidOf(handle, dataset));
+        }
       }
       return X;
     }
@@ -226,6 +231,28 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     }
     get filterWarnings() {
       return this.#listed("filterWarnings");
+    }
+
+    /** The first `count` steps, for transform(): it holds the parts of this chain, and frees only what it made. */
+    first(count) {
+      const parts = [];
+      let [layout, cut] = [this.#layout, null];
+      for (const part of this.#parts) {
+        if (part.at >= count) {
+          layout = part.before;
+          break;
+        }
+        if (part.at + part.length > count) {
+          cut = part.handle.first(count - part.at);
+          layout = through(part.before, leavingColumns(cut, part.axis));
+          parts.push({ ...part, handle: cut });
+          break;
+        }
+        parts.push(part);
+      }
+      const chain = new FittedChain(parts, layout, {}, this.#answer);
+      chain.free = () => cut?.free();
+      return chain;
     }
 
     /** For the export of a model as a program, which knows the engine's steps alone. */

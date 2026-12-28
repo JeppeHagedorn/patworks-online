@@ -6,7 +6,32 @@
 // with the first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fittedGroupCodes, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, UNSEEN_ADVICE, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ applySteps, asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkAxis, checkFlat, checkInput, checkRows, checkSplitGroups, classMetric, ClassPredictions, classScoring, leavingColumns, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fittedGroupCodes, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWarnings, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, sourceAfter, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, UNSEEN_ADVICE, unpackResult, viaCopies, viaExtras, wholeNumber, withNotes, workflowError, workflowFolds, workflowOptions, xengine }) {
+  /** `fitted.preprocessed(dataset, { steps })`: see patworks.js. */
+  function preprocessed(fitted, dataset, options) {
+    onlyOptions("preprocessed()", options, ["steps"]);
+    checkAxis(fitted, dataset);
+    const before = fitted.steps.slice(0, -1);
+    const { steps: count = before.length } = options;
+    if (!Number.isInteger(count) || count < 0 || count > before.length) {
+      throw new PatworksError("INVALID_OPTION", `steps of preprocessed() must be a whole number from 0 to ${before.length}, the number of steps before the model; got ${shown(count)}. (patworks:pipeline:InvalidStep)`, { id: "patworks:pipeline:InvalidStep" });
+    }
+    checkRows(fitted, dataset);
+    if (!count) return dataset.take(dataset.ids.map((_, i) => i));
+    const whole = fitted.preprocessor;
+    const handle = count === before.length ? whole : whole.first(count);
+    try {
+      if (handle !== whole && whole.prepGroupNames) handle.prepGroupNames = whole.prepGroupNames;
+      const X = Float64Array.from(applySteps(handle, before, dataset));
+      const { axis, features } = leavingColumns(handle, fitted.axis);
+      const said = rowWarnings(handle);
+      const after = sourceAfter(dataset, before.slice(0, count));
+      return new Dataset({ ...dataset, X, axis: Float64Array.from(features ?? axis, (v, k) => (features ? k : v)), ...(features ? { axisName: "feature", axisUnit: "" } : {}), source: said.length ? withNotes({ ...dataset, source: after }, said) : after });
+    } finally {
+      if (handle !== whole) handle.free();
+    }
+  }
+
   /** A pipeline template as the engine's grid candidate. */
   function candidateSpec(template) {
     const last = template.steps[template.steps.length - 1];
@@ -511,7 +536,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
   // ---- interval PLS
 
   const SEARCH_OPTIONS = [
-    "width", "step", "physicalIntervals", "mandatoryFeatures", "excludedFeatures", "components", "scale",
+    "width", "step", "physicalIntervals", "mandatoryFeatures", "excludedFeatures", "components", "scale", "algorithm",
     "scoring", "direction", "aggregation", "errorAction", "refit", "steps", "preprocessingCandidates",
     ...SPLIT_KEYS, "splits", "groups", "weights", "sampleWeights",
   ];
@@ -579,6 +604,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       excludedFeatures: plain(rest.excludedFeatures),
       components: counts,
       scale: rest.scale,
+      algorithm: pls({ components: 1, algorithm: rest.algorithm }).algorithm, // (none for the default)
       scoring: rest.scoring,
       direction: rest.direction,
       aggregation: rest.aggregation,
@@ -623,7 +649,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     const supportMask = Array.from({ length: dataset.cols }, () => false);
     for (const j of out.selected) supportMask[j] = true;
     const pipelineOf = (recipe, columns, components) =>
-      pipeline(...recipes[recipe], selectFeatures({ features: columns }), pls({ components, scale: options.scale ?? false }));
+      pipeline(...recipes[recipe], selectFeatures({ features: columns }), pls({ components, scale: options.scale ?? false, algorithm: options.algorithm }));
     const common = {
       ...plan.split,
       foldIds: plan.foldIds && Array.from(plan.foldIds),
@@ -680,7 +706,8 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * training fold before the window is cut: any step that keeps every variable,
    * so also the orthogonal filters, smoothers, groupCenterStep and
    * fittedImputerStep) or preprocessingCandidates (several such recipes,
-   * searched too), scale (PLS autoscaling), scoring ("rmse"; any regression metric), direction ("auto"),
+   * searched too), scale (PLS autoscaling), algorithm (of pls(); with one
+   * response all give the same model), scoring ("rmse"; any regression metric), direction ("auto"),
    * aggregation ("pooled": one score of all held-out rows; or "mean-fold"),
    * errorAction ("record": a failing window or count is recorded and skipped;
    * "error"), weights (or sampleWeights: one per row, for the scores), and the
@@ -964,7 +991,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * regression metric or a function), direction (required for a function),
    * aggregation ("pooled" or "mean-fold"), scoreTolerance (the fewest components whose score is within
    * this ABSOLUTE difference of the best; default none), modelOptions
-   * ({ scale }; PLS centres but does not scale by default), refit (true),
+   * ({ scale, algorithm } of pls(); PLS centres but does not scale by default), refit (true),
    * errorAction ("record"), groups (labels, the name of a column, or true: an
    * error if a fold or a split puts one group in training and test), weights,
    * onProgress. Returns results (one row per recipe and count, recipe-major: candidate, components, score, meanScore, pooledScore,
@@ -988,7 +1015,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       if (Object.keys(modelOptions).some((k) => /^(numComponents|components)$/i.test(k))) {
         throw workflowError("patworks:modelSelection:PathModelOptions", "Set component counts through components, not modelOptions.");
       }
-      onlyOptions("modelOptions of plsPathSearch", modelOptions, ["scale"], ["scale"]);
+      onlyOptions("modelOptions of plsPathSearch", modelOptions, ["scale", "algorithm"], ["scale"]);
+      const { scale = false, algorithm } = modelOptions;
+      pls({ components: 1, scale, algorithm }); // (an algorithm that there is not is a mistake of the call)
       const tolerance = o.scoreTolerance;
       if (tolerance !== undefined && !(typeof tolerance === "number" && Number.isFinite(tolerance) && tolerance >= 0)) {
         throw new PatworksError("INVALID_OPTION", `scoreTolerance must be a finite number of at least 0; got ${shown(tolerance)}.`);
@@ -1000,7 +1029,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         throw workflowError("patworks:modelSelection:PathScoring", "This path search requires a regression metric.");
       }
       const grid = candidates.flatMap((steps, c) => components.map((a) => ({ candidate: c, components: a })));
-      const factory = (p) => pipeline(...candidates[p.candidate], pls({ components: p.components, scale: modelOptions.scale ?? false }));
+      const factory = (p) => pipeline(...candidates[p.candidate], pls({ components: p.components, scale, algorithm }));
       // (Gaps as gridSearch takes them, for recipes that start with an imputer: PATworks' plsPathSearch refuses them.)
       const searchOptions = {
         ...splitOnly(o),
@@ -1497,6 +1526,6 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
   }
 
   // (The first line are the functions; the second serves permutationTest() and nestedValidate() in studies.js.)
-  return { gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, bootstrapPLS, bootstrapPCA,
+  return { preprocessed, gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, bootstrapPLS, bootstrapPCA,
     engineRows, heldFields, planFailure, planRecord, refittedHeld, scoreHeld, searchPlan, splitFailure };
 }

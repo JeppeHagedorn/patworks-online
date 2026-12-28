@@ -5303,7 +5303,8 @@ export class ExportProgram {
     /**
      * A kernel model, `machine` its `portable()` (which may come from another
      * module), behind the fitted preprocessing `stages` on raw rows of `width`
-     * values. `classes`: the labels of a classifier as a JSON list of texts,
+     * values; or the models of several responses, one after another, as one.
+     * `classes`: the labels of a classifier as a JSON list of texts,
      * else null.
      * @param {Float64Array} stages
      * @param {number} width
@@ -5474,6 +5475,29 @@ export class ExportProgram {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
             wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The fitted preprocessing `stages` alone, on raw rows of `width` values.
+     * @param {Float64Array} stages
+     * @param {number} width
+     * @returns {ExportProgram}
+     */
+    static ofSteps(stages, width) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(stages, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.exportprogram_ofSteps(retptr, ptr0, len0, width);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ExportProgram.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
         }
     }
     /**
@@ -8394,6 +8418,29 @@ export class MlrModel {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
     }
+    /**
+     * The model for `ExportProgram.ofMachine`: of several responses,
+     * that of one of them.
+     * @returns {Float64Array}
+     */
+    portable() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.mlrmodel_portable(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
 }
 
 const ModelsOutputFinalization = (typeof FinalizationRegistry === 'undefined')
@@ -10647,6 +10694,29 @@ export class PcrModel {
         }
     }
     /**
+     * The model for `ExportProgram.ofMachine`: of several responses,
+     * that of one of them.
+     * @returns {Float64Array}
+     */
+    portable() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pcrmodel_portable(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * latentDiagnostics with the reference rows `x` and the test and
      * validation cohorts (0 rows: none); `components` counts (empty:
      * every valid one).
@@ -11742,37 +11812,6 @@ export class Pls2Model {
         }
     }
     /**
-     * Give `program` the limits of the calibration rows `x` and
-     * the verification columns of `probes` (both model input); T2
-     * and Q as `percentile` of those rows, or else the limits of a
-     * new sample.
-     * @param {ExportProgram} program
-     * @param {Float64Array} x
-     * @param {number} rows
-     * @param {number} confidence
-     * @param {boolean} percentile
-     * @param {Float64Array} probes
-     * @param {number} probe_rows
-     */
-    exportDomain(program, x, rows, confidence, percentile, probes, probe_rows) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            _assertClass(program, ExportProgram);
-            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
-            const len0 = WASM_VECTOR_LEN;
-            const ptr1 = passArrayF64ToWasm0(probes, wasm.__wbindgen_export_0);
-            const len1 = WASM_VECTOR_LEN;
-            wasm.pls2model_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, percentile, ptr1, len1, probe_rows);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            if (r1) {
-                throw takeObject(r0);
-            }
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
      * latentDiagnostics with the reference rows `x` and the test and
      * validation cohorts (0 rows: none); `components` counts (empty:
      * every valid one).
@@ -11865,6 +11904,37 @@ export class Pls2Model {
                 throw takeObject(r1);
             }
             return Diagnostics.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Give `program` the limits of the calibration rows `x` and
+     * the verification columns of `probes` (both model input); T2
+     * and Q as `percentile` of those rows, or else the limits of a
+     * new sample.
+     * @param {ExportProgram} program
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} confidence
+     * @param {boolean} percentile
+     * @param {Float64Array} probes
+     * @param {number} probe_rows
+     */
+    exportDomain(program, x, rows, confidence, percentile, probes, probe_rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(program, ExportProgram);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(probes, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.pls2model_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, percentile, ptr1, len1, probe_rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -12329,37 +12399,6 @@ export class PlsModel {
         }
     }
     /**
-     * Give `program` the limits of the calibration rows `x` and
-     * the verification columns of `probes` (both model input); T2
-     * and Q as `percentile` of those rows, or else the limits of a
-     * new sample.
-     * @param {ExportProgram} program
-     * @param {Float64Array} x
-     * @param {number} rows
-     * @param {number} confidence
-     * @param {boolean} percentile
-     * @param {Float64Array} probes
-     * @param {number} probe_rows
-     */
-    exportDomain(program, x, rows, confidence, percentile, probes, probe_rows) {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            _assertClass(program, ExportProgram);
-            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
-            const len0 = WASM_VECTOR_LEN;
-            const ptr1 = passArrayF64ToWasm0(probes, wasm.__wbindgen_export_0);
-            const len1 = WASM_VECTOR_LEN;
-            wasm.plsmodel_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, percentile, ptr1, len1, probe_rows);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            if (r1) {
-                throw takeObject(r0);
-            }
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
      * latentDiagnostics with the reference rows `x` and the test and
      * validation cohorts (0 rows: none); `components` counts (empty:
      * every valid one).
@@ -12452,6 +12491,37 @@ export class PlsModel {
                 throw takeObject(r1);
             }
             return Diagnostics.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Give `program` the limits of the calibration rows `x` and
+     * the verification columns of `probes` (both model input); T2
+     * and Q as `percentile` of those rows, or else the limits of a
+     * new sample.
+     * @param {ExportProgram} program
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} confidence
+     * @param {boolean} percentile
+     * @param {Float64Array} probes
+     * @param {number} probe_rows
+     */
+    exportDomain(program, x, rows, confidence, percentile, probes, probe_rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(program, ExportProgram);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(probes, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.plsmodel_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, percentile, ptr1, len1, probe_rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -14481,8 +14551,9 @@ export class ScreenRun {
      * @param {Float64Array} nuisance
      * @param {Uint32Array} shapes
      * @param {Uint32Array} splits
+     * @param {string} algorithm
      */
-    constructor(pipelines_json, x, y, rows, cols, axis, fold_ids, components, scale, weights, groups, nuisance, shapes, splits) {
+    constructor(pipelines_json, x, y, rows, cols, axis, fold_ids, components, scale, weights, groups, nuisance, shapes, splits, algorithm) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(pipelines_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -14507,7 +14578,9 @@ export class ScreenRun {
             const len9 = WASM_VECTOR_LEN;
             const ptr10 = passArray32ToWasm0(splits, wasm.__wbindgen_export_0);
             const len10 = WASM_VECTOR_LEN;
-            wasm.screenrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, scale, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10);
+            const ptr11 = passStringToWasm0(algorithm, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len11 = WASM_VECTOR_LEN;
+            wasm.screenrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, scale, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10, ptr11, len11);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -15629,6 +15702,55 @@ export class SupervisedPreprocessor {
         }
     }
     /**
+     * `Preprocessor.first`.
+     * @param {number} count
+     * @returns {SupervisedPreprocessor}
+     */
+    first(count) {
+        const ret = wasm.supervisedpreprocessor_first(this.__wbg_ptr, count);
+        return SupervisedPreprocessor.__wrap(ret);
+    }
+    /**
+     * `Preprocessor.notes`.
+     * @returns {string}
+     */
+    get notes() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.supervisedpreprocessor_notes(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * `Preprocessor.learned`.
+     * @returns {string}
+     */
+    get learned() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.supervisedpreprocessor_learned(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * After a step that computes features, the outputs as JSON: name,
      * branch, column and axis (null where an output has none). Undefined
      * otherwise: `kept` says it all.
@@ -16017,6 +16139,195 @@ export class ValidationOut {
             var v1 = getArrayF64FromWasm0(r0, r1).slice();
             wasm.__wbindgen_export_1(r0, r1 * 8, 8);
             return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
+const WhittakerFitFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_whittakerfit_free(ptr >>> 0, 1));
+/**
+ * A fitted WhittakerFilter, for the lambda it chooses (PATworks
+ * `FittedLambda` and `selectLambda`): the members of `SmootherFit` that
+ * `pw.fitStep` reads.
+ */
+export class WhittakerFit {
+
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(WhittakerFit.prototype);
+        obj.__wbg_ptr = ptr;
+        WhittakerFitFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WhittakerFitFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_whittakerfit_free(ptr, 0);
+    }
+    /**
+     * `FittedLambda`: null when it is chosen for each spectrum.
+     * @returns {string}
+     */
+    get properties() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.whittakerfit_properties(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @param {string} step_json
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} cols
+     * @returns {WhittakerFit}
+     */
+    static fit(step_json, x, rows, cols) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(step_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.whittakerfit_fit(retptr, ptr0, len0, ptr1, len1, rows, cols);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WhittakerFit.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {Uint32Array}
+     */
+    get kept() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.whittakerfit_kept(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {string}
+     */
+    get step() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.whittakerfit_step(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * `selectLambda` as JSON: `Lambdas`, one per row, and `Criteria`, a list
+     * per row with a value for each of `LambdaGrid`; none for a numeric Lambda.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {string}
+     */
+    details(x, rows) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.whittakerfit_details(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            var ptr2 = r0;
+            var len2 = r1;
+            if (r3) {
+                ptr2 = 0; len2 = 0;
+                throw takeObject(r2);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * @returns {string}
+     */
+    get warnings() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.whittakerfit_warnings(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @returns {Float64Array}
+     */
+    transform(x, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.whittakerfit_transform(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v2;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }

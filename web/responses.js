@@ -185,6 +185,27 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
       return this.each[target - 1].sampleDiagnostics(X, rows, own(Y), others, otherRows, own(otherY), confidence, 1, ...given, Y);
     }
 
+    /** The models one after another, for an exported program of them all (`ExportProgram.ofMachine`). */
+    portable() {
+      const parts = this.each.map((model) => model.portable());
+      const all = new Float64Array(parts.reduce((count, part) => count + part.length, 0));
+      parts.reduce((at, part) => (all.set(part, at), at + part.length), 0);
+      return all;
+    }
+
+    exportProgram(stages, width) {
+      return xengine().ExportProgram.ofMachine(stages, width, this.portable(), "null");
+    }
+
+    /** Of pcr(): the limits are of the spectra alone, and those of any response's model. */
+    exportDomain(...given) {
+      this.each[0].exportDomain(...given);
+    }
+
+    exportCheck(program, X, raw, rows, abs, rel) {
+      program.check(X, raw, rows, this.predict(X, rows, this.each[0].numComponents), abs, rel);
+    }
+
     /** `details` of an lssvm(): what all share, and perResponse. */
     details() {
       const all = this.each.map((model) => JSON.parse(model.details()));
@@ -409,8 +430,8 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     return { method, definition, criticalValue, threshold, responseNames, perResponse: perResponse.map(({ response, ...one }) => ({ response, method, ...one })), refitFailures };
   }
 
-  // What else a fitted pipeline of one response has. These hold here as they are: what it tells of its steps, dispose(), what reads the spectra alone (transform(), latentDiagnostics() and modelContributions(): the scores, T² and Q are those of all responses together), and vip() and selectivityRatio(), which are of all of them as those of a plsda() are of all classes. A method that is not named says so for pls(); of pcr() and mlr() it reads the spectra alone.
-  const ALIKE = ["transform", "latentDiagnostics", "modelContributions", "vip", "selectivityRatio", "dispose"];
+  // What else a fitted pipeline of one response has. These hold here as they are: what it tells of its steps, dispose(), what reads the spectra alone (transform(), preprocessed(), latentDiagnostics() and modelContributions(): the scores, T² and Q are those of all responses together), and vip() and selectivityRatio(), which are of all of them as those of a plsda() are of all classes. A method that is not named says so for pls(); of pcr() and mlr() it reads the spectra alone.
+  const ALIKE = ["transform", "preprocessed", "latentDiagnostics", "modelContributions", "vip", "selectivityRatio", "dispose"];
   for (const [name, property] of Object.entries(Object.getOwnPropertyDescriptors(FittedPipeline.prototype))) {
     if (Object.hasOwn(FittedSeveralPipeline.prototype, name)) continue;
     const later = async function (...given) {

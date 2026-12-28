@@ -41,6 +41,7 @@ use crate::snv::{is_flat, undefined_slope};
 
 // ---- wave 7: scalers, row normalisers, fixed baselines (scalers.rs)
 pub mod normalization;
+pub mod notes;
 pub mod portable;
 pub mod scalers;
 // ---- end wave 7 scalers
@@ -1969,19 +1970,26 @@ impl Step {
             } => {
                 let mean = x.column_means();
                 let variance = column_variances(x, &mean);
+                let mut unscaled = Vec::new();
+                let mut j = 0;
                 let scale: Vec<f64> = variance
                     .iter()
                     .zip(constant_columns(x))
                     .map(|(v, constant)| {
                         let s = v.sqrt().powf(*power);
+                        j += 1;
                         // (1000.1 in every row has s about 3e-7 with P = 0.5.)
                         if s.abs() <= 1e-8 || (constant && *power > 0.0) {
+                            unscaled.push(axis.map_or((j - 1) as f64, |a| a[j - 1]));
                             1.0
                         } else {
                             s
                         }
                     })
                     .collect();
+                if !unscaled.is_empty() {
+                    notes::say(&[], &unscaled_text(&unscaled, axis.is_some()));
+                }
                 affine(if *with_mean { mean } else { vec![0.0; p] }, scale)?
             }
             Step::MeanCenter => affine(x.column_means(), vec![1.0; p])?,
@@ -2501,6 +2509,37 @@ impl Fitted {
         }
     }
 
+    /// What a column scaler, MSC, EMSC, PQN or a WhittakerFilter with one
+    /// lambda for all spectra learned at fit, by PATworks' names in camelCase;
+    /// nothing for other steps. `scale` is what the values are divided by, 1
+    /// for a variable without a scale (MinMaxScaler's is multiplied with).
+    pub fn learned(&self) -> Vec<(&'static str, Vec<f64>)> {
+        match &self.state {
+            State::Affine { center, scale } => {
+                let mut all = vec![("mean", center.clone())];
+                if !matches!(self.step, Step::MeanCenter) {
+                    all.push(("scale", scale.clone()));
+                }
+                all
+            }
+            State::Msc {
+                reference, weights, ..
+            }
+            | State::Emsc(EmscModel {
+                reference, weights, ..
+            }) => vec![
+                ("referenceSpectrum", reference.clone()),
+                ("fittedWeights", weights.clone()),
+            ],
+            State::Whittaker {
+                lambda: Some(lambda),
+                ..
+            } => vec![("fittedLambda", vec![*lambda])],
+            State::Scaler(fit) => fit.learned(),
+            _ => Vec::new(),
+        }
+    }
+
     // ---- wave 7 scalers
     /// What a step of [`scalers`] learned at fit.
     pub fn scaler_fit(&self) -> Option<&scalers::Fit> {
@@ -2596,9 +2635,16 @@ impl Fitted {
                 },
                 _,
             ) => {
+                // (PATworks warns at exactly 0, where rounding decides for a
+                // constant spectrum; here also at that rounding.)
+                let mut zero = Vec::new();
                 for i in 0..n {
-                    rnv(x.row(i), *percentile, *epsilon, out.row_mut(i));
+                    let spread = rnv(x.row(i), *percentile, *epsilon, out.row_mut(i));
+                    if near_zero(spread, x.row(i), 1.0) {
+                        zero.push(i);
+                    }
                 }
+                self.warn(zero, "the lower-tail spread is zero in {}; epsilon is added to it, which makes very large values", "ZeroRobustSpread");
             }
             (Step::RubberbandBaseline, _) => {
                 for i in 0..n {
@@ -2645,6 +2691,7 @@ impl Fitted {
                     _ => linspace(0.0, 1.0, k),
                 };
                 let mut band = vec![0.0; k];
+                let mut zero = Vec::new();
                 for i in 0..n {
                     let row = x.row(i);
                     for (b, j) in band.iter_mut().zip(indices) {
@@ -2672,6 +2719,7 @@ impl Fitted {
                         }
                     };
                     let factor = if near_zero(factor, row, span) {
+                        zero.push(i);
                         1.0
                     } else {
                         factor
@@ -2680,11 +2728,18 @@ impl Fitted {
                         *o = v / factor;
                     }
                 }
+                self.warn(
+                    zero,
+                    "the band factor is zero in {}; not scaled there",
+                    "ZeroBandFactor",
+                );
             }
             (Step::PeakNormalizer { .. }, State::Peak(index)) => {
+                let mut zero = Vec::new();
                 for i in 0..n {
                     let row = x.row(i);
                     let factor = if near_zero(row[*index], row, 1.0) {
+                        zero.push(i);
                         1.0
                     } else {
                         row[*index]
@@ -2693,10 +2748,27 @@ impl Fitted {
                         *o = v / factor;
                     }
                 }
+                self.warn(
+                    zero,
+                    "the value at the point is zero in {}; not scaled there",
+                    "ZeroPeakFactor",
+                );
             }
             _ => unreachable!("step and fitted state disagree"),
         }
         Ok(out)
+    }
+
+    /// PATworks' warning `id` of the rows `rows`, if any: `{}` in `text` is
+    /// their place.
+    fn warn(&self, rows: Vec<usize>, text: &str, id: &str) {
+        if !rows.is_empty() {
+            let name = self.step.name();
+            notes::say(
+                &rows,
+                &format!("{name}: {text}. (patworks:preprocessing:{id})"),
+            );
+        }
     }
 
     pub fn transform(&self, x: &Mat) -> Result<Mat> {
@@ -2898,6 +2970,18 @@ impl Fitted {
             }
             (Step::IntensityConverter { input, output }, _) => {
                 use IntensityUnit::*;
+                if let Some((unit, limit)) = physical(*input) {
+                    let mut rows = Vec::new();
+                    for i in 0..n {
+                        for v in x.row(i) {
+                            let below = *v < 0.0 || (*v == 0.0 && *input != KubelkaMunk);
+                            if below && rows.last() != Some(&i) {
+                                rows.push(i);
+                            }
+                        }
+                    }
+                    self.warn(rows, &format!("{unit} {limit} in {{}}, which no spectrum has; what became of it means nothing"), "NonPhysicalInput");
+                }
                 out.data.iter_mut().for_each(|v| {
                     *v = match (input, output) {
                         (Absorbance, Transmittance) | (Pseudoabsorbance, Reflectance) => {
@@ -2926,6 +3010,37 @@ impl Fitted {
             _ => unreachable!("step and fitted state disagree"),
         }
         Ok(out)
+    }
+}
+
+/// PATworks' `ConstantFeatures` of ParetoScaler, naming the variables: their
+/// axis values, or counted from 0.
+fn unscaled_text(variables: &[f64], axis: bool) -> String {
+    let count = variables.len();
+    let plural = if count == 1 { "" } else { "s" };
+    let mut text = format!("ParetoScaler: the scale is zero for {count} variable{plural}, constant or almost so in the calibration rows and left unscaled");
+    if !axis {
+        text.push_str(" (counted from 0)");
+    }
+    for (k, v) in variables.iter().take(5).enumerate() {
+        text.push_str(if k == 0 { ": " } else { ", " });
+        text.push_str(&v.to_string());
+    }
+    if count > 5 {
+        text.push_str(&format!(" and {} more", count - 5));
+    }
+    text.push_str(". (patworks:preprocessing:ConstantFeatures)");
+    text
+}
+
+/// What a unit is called, and the values that PATworks' IntensityConverter
+/// warns of; `None` for a unit that may have any value.
+pub(crate) fn physical(unit: IntensityUnit) -> Option<(&'static str, &'static str)> {
+    match unit {
+        IntensityUnit::Transmittance => Some(("transmittance", "at or below 0")),
+        IntensityUnit::Reflectance => Some(("reflectance", "at or below 0")),
+        IntensityUnit::KubelkaMunk => Some(("Kubelka-Munk values", "below 0")),
+        _ => None,
     }
 }
 
@@ -3106,7 +3221,13 @@ fn vector_norm(row: &[f64], l_norm: u32) -> (f64, f64) {
             .map(|v| (v / peak).abs().powi(l_norm as i32))
             .sum()
     };
-    let root = |sum: f64| if l_norm == 1 { sum } else { sum.powf(1.0 / l_norm as f64) };
+    let root = |sum: f64| {
+        if l_norm == 1 {
+            sum
+        } else {
+            sum.powf(1.0 / l_norm as f64)
+        }
+    };
     let sum = powers(1.0);
     if sum.is_finite() && sum >= f64::MIN_POSITIVE {
         return (1.0, root(sum));

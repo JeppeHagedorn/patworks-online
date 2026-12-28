@@ -106,10 +106,7 @@ impl SupervisedPreprocessor {
         let x = matrix_of(x, rows, self.fitted.columns_in as f64)?;
         let codes: Option<Vec<usize>> =
             (!groups.is_empty()).then(|| groups.iter().map(|g| *g as usize).collect());
-        self.fitted
-            .transform_grouped(&x, codes.as_deref())
-            .map(|m| m.data)
-            .map_err(js_error)
+        self.applied(|| self.fitted.transform_grouped(&x, codes.as_deref()))
     }
 
     /// What the chain's GroupCenter, FittedImputer, VIPSelector and

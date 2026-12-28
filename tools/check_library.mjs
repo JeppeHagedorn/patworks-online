@@ -109,7 +109,7 @@ const DIFFERS = {
   "FoldPLSSelector.threshold": "filled in for the method, which PATworks does later",
   "MCUVESelector.threshold": "filled in, which PATworks does later",
   "FoldPLSSelector.supportModel": "the model PATworks makes when none is given",
-  "IntervalPLSSelector.modelOptions": "the one option that is taken, at its default",
+  "IntervalPLSSelector.modelOptions": "{ scale }, at its default",
   "estimateDetectorNoise.saturationLevel": "none stands for no such level, as Inf there",
   "removeCosmicRays.saturationLevel": "none stands for no such level, as Inf there",
   "checkMetadataFunction.metadata": "no values, an empty struct there",
@@ -2137,9 +2137,12 @@ const SAYS = {
     },
   },
   BandNormalizer: {
-    says: /as after SNV or in a derivative, gives huge values without meaning, and nothing warns you/,
-    was: ["gives huge values without meaning, and nothing warns you", "cannot be divided by"],
-    shown: async () => largest(await after(all.beer.role("calibration"), pw.snv(), pw.bandNormalize({ start: 1100, end: 1500 }))) > 1000,
+    says: /as after SNV or in a derivative, gives huge values without meaning; only one that is zero is named in warnings/,
+    was: ["gives huge values without meaning; only one that is zero is named in warnings", "cannot be divided by"],
+    shown: async () => {
+      const { transformed, warnings } = await pw.fitSteps([pw.snv(), pw.bandNormalize({ start: 1100, end: 1500 })], all.beer.role("calibration"));
+      return largest(transformed) > 1000 && !warnings.length;
+    },
   },
   PQN: {
     says: /Derivatives and SNV spectra give factors without meaning, and nothing warns you/,

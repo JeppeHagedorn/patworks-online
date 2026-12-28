@@ -48,6 +48,7 @@ use crate::matrix::Mat;
 use crate::orthogonal::{filter_name, Filter, FittedFilter};
 use crate::pipeline::{check_axis, remap_row, FittedPreprocessing, Preprocessing};
 use crate::pls2::Algorithm;
+use crate::pls_algorithms::PlsAlgorithm;
 use crate::preprocess::Step;
 use crate::variable_selection::{
     validate_number, CarsSelector, McuveSelector, SpaSelector, Validator, SEED_RULES,
@@ -388,7 +389,7 @@ impl Selector {
                     "NumFolds",
                     "ModelOptions",
                 ])?;
-                let mut scale = false;
+                let (mut scale, mut algorithm) = (false, PlsAlgorithm::default());
                 if let Some(m) = o.get("ModelOptions") {
                     let mo = Opts {
                         value: m,
@@ -400,8 +401,12 @@ impl Selector {
                             "Give the LV counts in Components, not ModelOptions.",
                         ));
                     }
-                    mo.only(&["Scale"])?;
+                    mo.only(&["Scale", "Algorithm"])?;
                     scale = mo.flag("Scale", false)?;
+                    algorithm = match mo.get("Algorithm") {
+                        Some(Value::Number(v)) => PlsAlgorithm::from_number(*v)?,
+                        _ => PlsAlgorithm::parse(&mo.text("Algorithm", "ikpls1")?)?,
+                    };
                 }
                 let d = IntervalPlsSelector::default();
                 IntervalPlsSelector {
@@ -413,6 +418,7 @@ impl Selector {
                     components: o.wholes("Components", 1)?.unwrap_or(d.components),
                     num_folds: o.whole("NumFolds", 2)?.unwrap_or(d.num_folds),
                     scale,
+                    algorithm,
                 }
                 .new()
                 .map(Selector::IntervalPls)
@@ -462,7 +468,16 @@ impl Selector {
                 ("NumFolds".to_string(), num(i.num_folds)),
                 (
                     "ModelOptions".to_string(),
-                    Value::Object(vec![("Scale".to_string(), Value::Bool(i.scale))]),
+                    Value::Object(
+                        [("Scale".to_string(), Value::Bool(i.scale))]
+                            .into_iter()
+                            .chain(
+                                // (named only where it is not the default, as pls() does)
+                                (i.algorithm != PlsAlgorithm::default())
+                                    .then(|| ("Algorithm".to_string(), s(i.algorithm.name()))),
+                            )
+                            .collect(),
+                    ),
                 ),
             ]),
             Selector::Cars(c) => Value::Object(vec![
@@ -896,6 +911,8 @@ pub struct FittedChain {
     /// Every selector and filter, those of branches at their place.
     pub selectors: Vec<SelectorFit>,
     pub filters: Vec<FilterFit>,
+    /// The columns that reach each item.
+    before: Vec<Layout>,
 }
 
 /// Sum of squares of `x` about its column means.
@@ -1334,8 +1351,10 @@ impl Chain {
         let mut items = Vec::with_capacity(self.items.len());
         let mut selectors = Vec::new();
         let mut filters: Vec<FilterFit> = Vec::new();
+        let mut before = Vec::with_capacity(self.items.len());
         for item in &self.items {
             let input = current.as_ref().unwrap_or(x);
+            before.push(state.layout.clone());
             match item {
                 ChainItem::Filter(filter) => {
                     let filter = state.cut_filter(filter)?;
@@ -1488,6 +1507,7 @@ impl Chain {
                 layout: state.layout,
                 selectors,
                 filters,
+                before,
             },
             out,
         ))
@@ -1571,7 +1591,7 @@ impl FittedChain {
     /// (the inverse transforms of [`crate::prep_completions`]), else `None`.
     pub fn single_step(&self) -> Option<&crate::preprocess::Fitted> {
         match self.items.as_slice() {
-            [FittedItem::Steps(p)] if p.fitted.len() == 1 => p.fitted.first(),
+            [FittedItem::Steps(p)] if p.fitted.len() == 1 => p.fitted.first().map(|f| &**f),
             _ => None,
         }
     }
@@ -1585,6 +1605,52 @@ impl FittedChain {
             Some(FittedItem::Pca(model)) => Some((before, *model)),
             _ => None,
         }
+    }
+
+    /// The first `count` steps, fitted as they are here, with the columns that
+    /// come out of them, for `transform` (PATworks `transformThrough`).
+    pub fn first(&self, count: usize) -> FittedChain {
+        let mut out = FittedChain {
+            items: Vec::new(),
+            ..self.clone()
+        };
+        let mut left = count;
+        for (item, before) in self.items.iter().zip(&self.before) {
+            if left == 0 {
+                out.layout = before.clone();
+                break;
+            }
+            match item {
+                FittedItem::Steps(f) if f.fitted.len() > left => {
+                    let part = f.first(left);
+                    out.layout = before.select(&part.kept);
+                    out.layout.axis = part.axis.clone();
+                    out.items.push(FittedItem::Steps(part));
+                    break;
+                }
+                FittedItem::Steps(f) => left -= f.fitted.len(),
+                _ => left -= 1,
+            }
+            out.items.push(item.clone());
+        }
+        out
+    }
+
+    /// What the plain steps learned ([`FittedPreprocessing::learned`]), with
+    /// their places in the chain; not those inside a composite.
+    pub fn learned(&self) -> String {
+        let mut all = String::new();
+        let mut at = 0;
+        for item in &self.items {
+            at += match item {
+                FittedItem::Steps(f) => {
+                    all.push_str(&f.learned(at));
+                    f.fitted.len()
+                }
+                _ => 1,
+            };
+        }
+        all
     }
 
     /// Every item as stages of an exported model (PATworks
@@ -1992,6 +2058,23 @@ mod tests {
         assert_eq!(
             Chain::from_json(&bad).unwrap_err().id,
             "patworks:featureSelection:InvalidModelOptions"
+        );
+        // The algorithm of its searches: a number or a name, told where it is not the default.
+        let of = |algorithm: &str| {
+            let json = format!(
+                r#"[{{"step":"IntervalPLSSelector","ModelOptions":{{"Algorithm":{algorithm}}}}}]"#
+            );
+            Chain::from_json(&Value::parse(&json).unwrap()).map(|c| (c.to_json().to_json(), c))
+        };
+        let (told, simpls) = of(r#""SIMPLS""#).unwrap();
+        assert!(told.contains(r#""Algorithm":"simpls""#));
+        let read = Chain::from_json(&Value::parse(&told).unwrap()).unwrap();
+        assert_eq!(read, simpls);
+        assert!(of("2").unwrap().0.contains(r#""Algorithm":"ikpls2""#));
+        assert!(!of("1").unwrap().0.contains("Algorithm"));
+        assert_eq!(
+            of("3").unwrap_err().id,
+            "patworks:regression:InvalidAlgorithm"
         );
         assert!(has_selector(
             &Value::parse(r#"[{"op":"FoldPLSSelector"}]"#).unwrap()

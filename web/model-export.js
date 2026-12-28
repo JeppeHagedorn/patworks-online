@@ -3,8 +3,8 @@
 // file with the first call of one of them. No DOM.
 //
 // Port (first cut) of patworks.io.exportModel and patworks.io.exportBundle for
-// a fitted pls() (of one response or several), pcr(), mlr(), lssvm(), svr() or
-// svmda() pipeline, a fitted pca() and fitted steps that end in one. The source is generated in the
+// a fitted pls(), pcr(), mlr() or lssvm() (of one response or several), svr() or
+// svmda() pipeline, a fitted pca() and fitted steps, with or without one at their end. The source is generated in the
 // extras module (patworks_core::export_model) from the fitted numbers alone:
 // no name or label of the data reaches it, and the unit of the axis only when
 // the program is to check it, as hexadecimal digits, never as code; so are the
@@ -65,7 +65,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** writeModel's rules for the file name: a .py module name. */
   function exportFilename(filename) {
     if (typeof filename !== "string") throw new PatworksError("INVALID_OPTION", `filename must be text such as "beer_model.py"; got ${shown(filename)}.`);
-    if (/\.java$/.test(filename)) throw exportFail("UnsupportedExport", "Java source is not ported: choose a .py file.");
+    if (/\.java$/.test(filename)) throw exportFail("UnsupportedExport", "Programs are written in Python alone, which runs where these are used: choose a .py file.");
     if (!filename.endsWith(".py")) throw exportFail("ExportExtension", "Choose a .py file.");
     const name = filename.slice(0, -3);
     if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) || PYTHON_RESERVED.includes(name) || ["math", "numbers"].includes(name.toLowerCase())) {
@@ -79,7 +79,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   function exportOptions(what, options, more) {
     onlyOptions(what, options, [...EXPORT_OPTIONS, ...more], ["allowTrainingData", "allowNonconvergedEM"]);
     const { language = "python", confidence = 0.95, limitMethod = "parametric", allowTrainingData = false, allowNonconvergedEM = false, calibration, alignment = "positional", axisTolerance = 0 } = options;
-    if (typeof language === "string" && language.toLowerCase() === "java") throw exportFail("UnsupportedExport", "Java source is not ported: language is \"python\".");
+    if (typeof language === "string" && language.toLowerCase() === "java") throw exportFail("UnsupportedExport", "Programs are written in Python alone, which runs where these are used: language is \"python\".");
     if (typeof language !== "string" || language.toLowerCase() !== "python") throw new PatworksError("INVALID_OPTION", `language must be "python"; got ${shown(language)}.`);
     checkConfidence(confidence);
     if (limitMethod !== "parametric" && limitMethod !== "percentile") throw new PatworksError("INVALID_OPTION", `limitMethod must be "parametric" or "percentile"; got ${shown(limitMethod)}.`);
@@ -155,7 +155,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       this.unfinished = fitted.doubts?.[0];
       const { kernel } = steps[steps.length - 1];
       const linear = kernel === "linear";
-      Object.assign(this, { steps, axis, axisUnit, trainIds, modelType, preprocessor, model, classes, outputs: classes?.length ?? 1, em: [], stopped: [] });
+      const { responseNames } = fitted; // (of an lssvm() of several)
+      Object.assign(this, { steps, axis, axisUnit, trainIds, modelType, preprocessor, model, classes, responseNames, outputs: (classes ?? responseNames)?.length ?? 1, em: [], stopped: [] });
       /** PATworks' SVM of the report and the manifest. */
       this.svm = {
         kernel,
@@ -193,25 +194,56 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     }
   }
 
+  /**
+   * fitSteps() without a PCA at their end, as the functions below read a
+   * pipeline: the spectra that leave the last step are what it predicts
+   * (exportPlan.m: a Pipeline or a transformer without a model, `transform`).
+   */
+  class FittedSpectra {
+    constructor(held) {
+      const { fitted, preprocessor } = held;
+      const { steps, axis, axisUnit, trainIds, outputAxis, features } = fitted;
+      exportRows.set(this, exportRows.get(held));
+      Object.assign(this, { steps, axis, axisUnit, trainIds, preprocessor, model: true, modelType: "steps", outputs: outputAxis.length, em: [], stopped: [] });
+      /** What the outputs are the values at; null for computed features. */
+      this.outputAxis = features ? null : Array.from(outputAxis);
+      this.machine = {
+        exportProgram: (stages, width) => xengine().ExportProgram.ofSteps(stages, width),
+        exportCheck: (program, X, raw, rows, abs, rel) => program.check(X, raw, rows, X, abs, rel),
+      };
+    }
+
+    async predict(dataset) {
+      return { values: modelInput(this, dataset, "The export", { missing: true }) };
+    }
+  }
+
+  /** The steps before the model of `fitted`, or all of them where there is none. */
+  const stepsOf = (fitted) => (fitted instanceof FittedSpectra ? fitted.steps : fitted.steps.slice(0, -1));
+
   /** What an export was given: patworks.js hands over what is no FittedPipeline in parts. */
   function asPipeline(given) {
     if (!given || typeof given !== "object" || !exportRows.get(given)?.parts) return given;
     const { fitted, model } = given;
-    if (isSeveral(fitted)) return Object.assign(Object.create(Object.getPrototypeOf(fitted)), fitted, { model }); // (an lssvm() of several responses, which exportStages refuses)
+    if (!model) return new FittedSpectra(given);
     return fitted.modelType ? new FittedMachine(given) : new FittedScores(given);
   }
 
-  /** Whether `fitted` is a pipeline of several responses (responses.js), and how many outputs its program has: one for each, in their order, or one for each component. */
+  /** Whether `fitted` is a pipeline of several responses (responses.js; an lssvm() of them is a FittedMachine by now), and how many outputs its program has: one for each, in their order, or one for each component. */
   const isSeveral = (fitted) => Boolean(severalPart.now?.isFitted(fitted));
   const outputsOf = (fitted) => (isSeveral(fitted) ? fitted.responseNames.length : fitted.outputs ?? 1);
-  const operationOf = (fitted) => (fitted instanceof FittedScores ? "transform" : fitted instanceof FittedMachine && fitted.classes ? "decision" : "predict");
+  const operationOf = (fitted) => (fitted instanceof FittedScores || fitted instanceof FittedSpectra ? "transform" : fitted instanceof FittedMachine && fitted.classes ? "decision" : "predict");
   /** What the output `k` of an operation is, for a message. */
-  const outputName = (fitted, k) => (outputsOf(fitted) === 1 ? "the prediction of" : `${{ transform: "component", decision: "class" }[operationOf(fitted)] ?? "response"} ${k} (0-based) of`);
+  const outputName = (fitted, k) => (outputsOf(fitted) === 1 ? "the prediction of" : `${fitted instanceof FittedSpectra ? "variable" : { transform: "component", decision: "class" }[operationOf(fitted)] ?? "response"} ${k} (0-based) of`);
 
   /** Whether the steps of `fitted` are the start module's, which does not know the stages of a program: they are fitted again (refitStages). */
   const isRefitted = ({ preprocessor }) => Boolean(preprocessor) && typeof preprocessor.portable !== "function";
 
-  const notExported = (what, name) => exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); ${name} cannot be exported.`);
+  /** One step that was fitted by a function of its own, which keeps no spectra to check a program on. */
+  const alone = " Fit the step with pw.fitSteps([step], dataset), and export that. One that learns from the reference values is exported with the model behind it.";
+  const ALONE = { FittedStep: alone, FittedGroupCenter: " Only its mode \"centroid\" can be: fit pw.fitSteps([pw.groupCenterStep({ mode: \"centroid\" })], dataset), and export that.", FittedImputerModel: alone };
+
+  const notExported = (what, name) => exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, a fitted pca() or fitSteps(); ${name} cannot be exported.${ALONE[name] ?? ""}`);
 
   /**
    * exportPlan, requireDisclosure and exportEMCheck: the numbers of the fitted
@@ -222,16 +254,14 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     if (fitted instanceof Pipeline || (fitted && typeof fitted === "object" && (Array.isArray(fitted.steps) || fitted.op === "PCA") && typeof fitted.fit === "function" && typeof fitted.predict !== "function")) {
       throw exportFail("UnfittedExport", "Fit the model before exporting it.");
     }
-    if (!(fitted instanceof FittedPipeline || fitted instanceof FittedScores || fitted instanceof FittedMachine || isSeveral(fitted))) {
+    if ([fitted].flat().some((step) => typeof step?.op === "string" && !("trainIds" in step))) throw exportFail("UnfittedExport", "Fit the steps before exporting them: pw.fitSteps([...], dataset).");
+    if (!(fitted instanceof FittedPipeline || fitted instanceof FittedScores || fitted instanceof FittedSpectra || fitted instanceof FittedMachine || isSeveral(fitted))) {
       const last = Array.isArray(fitted?.steps) ? fitted.steps[fitted.steps.length - 1] : null;
       const name = !fitted || typeof fitted !== "object" ? shown(fitted) : typeof last?.op === "string" ? `a ${last.op} pipeline` : fitted.constructor?.name ?? "this object";
       throw notExported(what, name);
     }
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (isSeveral(fitted) && fitted.modelType !== "pls1") {
-      if (["knnRegression", "KernelPLS", "LocallyWeightedPLS"].includes(fitted.modelType)) throw notExported(what, `a ${fitted.modelType} pipeline`); // (of one response neither)
-      throw exportFail("UnsupportedExport", `${what} writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response(${JSON.stringify(fitted.responseNames[0])})), and export these.`);
-    }
+    if (isSeveral(fitted) && !["pls1", "pcr", "mlr"].includes(fitted.modelType)) throw notExported(what, `a ${fitted.modelType} pipeline`); // (of one response neither)
     if (fitted instanceof FittedMachine) fitted.checked(allowTrainingData);
     let stages = isRefitted(fitted) ? null : new Float64Array(0);
     try {
@@ -273,7 +303,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    * nothing from the others: one is enough, and a refusal of a slow one is quick.
    */
   function refitStages(fitted, { X, rows: all }) {
-    const [json, none, cols] = [engineSteps(fitted.steps.slice(0, -1)), new Uint32Array(0), fitted.axis.length];
+    const [json, none, cols] = [engineSteps(stepsOf(fitted)), new Uint32Array(0), fitted.axis.length];
     const rows = engine.rowwiseSteps(json).every(Boolean) ? 1 : all;
     const steps = xengine().SupervisedPreprocessor.fitGrouped(json, X.subarray(0, rows * cols), new Float64Array(rows).fill(NaN), rows, cols, Float64Array.from(fitted.axis), none, new Float64Array(0), none);
     try {
@@ -315,7 +345,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
 
   /** The calibration rows, unprocessed and as model input (exportDomain's checks of the raw rows). */
   function exportCalibration(fitted, calibration) {
-    if (fitted.modelType === "mlr" || fitted instanceof FittedMachine) throw exportFail("ExportDomain", "Domain checks require terminal PLS, PCR or PCA.");
+    if (fitted.modelType === "mlr" || fitted instanceof FittedMachine || fitted instanceof FittedSpectra) throw exportFail("ExportDomain", "Domain checks require terminal PLS, PCR or PCA.");
     if (!sameAxis(calibration.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "The calibration rows are not on the model's axis.");
     const left = fitted.numOmittedRows;
     if (left && calibration.rows !== fitted.calibration.rows) throw exportFail("ExportCalibration", `The model left out ${left} of the ${fitted.trainIds.length} rows it was fitted on, for want of a reference value (fitted.omittedIds), and its limits come from the others: give those alone as calibration, data.whereReferences().`);
@@ -379,7 +409,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       operation: operationOf(fitted),
       numFeaturesIn: fitted.axis.length,
       numOutputs: outputsOf(fitted),
-      ...(isSeveral(fitted) ? { responseNames: fitted.responseNames.slice() } : {}), // (here alone: the source and the manifest hold no name)
+      ...(fitted.outputAxis && fitted instanceof FittedSpectra ? { outputAxis: fitted.outputAxis.slice() } : {}),
+      ...(fitted.responseNames ? { responseNames: fitted.responseNames.slice() } : {}), // (here alone: the source and the manifest hold no name)
       sourceVersion: engine.version(),
       svm: fitted.svm ? { ...fitted.svm } : null,
       domain: domain && Object.fromEntries(Object.entries(domain).map(([key, value]) => [key[0].toLowerCase() + key.slice(1), value])),
@@ -392,7 +423,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** How closely (absolute and relative) the exported arithmetic has to follow the engine on the calibration rows, whatever tolerance verify.py is given. */
   const EXPORT_TOLERANCE = 1e-10;
 
-  /** `use` the model of `fitted` as the extras module has it: one of several responses, and a PCA, is there already, and a machine has what stands for it. */
+  /** `use` the model of `fitted` as the extras module has it: one of several responses (those of pcr() and mlr() as one: ModelPerResponse), and a PCA, is there already, and a machine has what stands for it. */
   function withModel(fitted, use) {
     if (fitted instanceof FittedPipeline && !isSeveral(fitted)) return withExtrasModel(fitted, use);
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
@@ -425,7 +456,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
 
   /**
    * patworks.io.exportModel (first cut): a fitted pls(), pcr(), mlr(), lssvm(),
-   * svr() or svmda() pipeline, or a fitted pca(), as one standalone Python 3 module, returned as text. Options:
+   * svr() or svmda() pipeline, a fitted pca() or fitSteps(), as one standalone Python 3 module, returned as text. Options:
    * filename (default "Calibration.py": a Python module name, checked),
    * language "python", calibration (the rows of the fit, unprocessed and in
    * fit order: adds assess() with T², Q and leverage limits; pls(), pcr() and pca()
@@ -472,6 +503,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    * A fitted pca(), and fitSteps() that end in pca(), give transform(row) and
    * transform_many(rows), the scores (whitened with whiten: true), in place of
    * predict(); assess() has the T² and Q of the scores that are not whitened.
+   * Other fitSteps() give the spectrum as the steps leave it, a value for each
+   * of report.outputAxis (which computed features do not have); no limits.
    *
    * An lssvm(), svr() or svmda() with the linear kernel is exported as weights.
    * With any other the source holds every calibration spectrum as the model
@@ -483,8 +516,9 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
    * the names are in the source as hexadecimal digits. Probabilities are not
    * exported.
    *
-   * A pls() of several responses gives predict() a number for each, in the
-   * order of report.responseNames; neither the source nor a bundle names them.
+   * A pls(), pcr(), mlr() or lssvm() of several responses gives predict() a
+   * number for each, in the order of report.responseNames; neither the source
+   * nor a bundle names them.
    *
    * alignment "positional" (the default) gives predict(row), which takes the
    * values in the order of the calibration and knows no axis. "strict" gives
@@ -575,7 +609,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** exportBundle's instructions(): fixed text and numbers only. */
   function exportReadme(manifest) {
     const inputs = manifest.MissingInputs ? "inputs (finite, or NaN for a missing channel, which the fitted imputer fills)" : "finite inputs";
-    const scores = manifest.Operation === "transform";
+    const transforms = manifest.Operation === "transform";
+    const scores = transforms && manifest.Steps.at(-1) === EXPORT_CLASSES.pca;
     const outputs = manifest.NumOutputs === 1 ? "1 output" : `${manifest.NumOutputs} outputs`;
     const positional = manifest.Alignment === "positional";
     const unit = manifest.RequiredMetadata.includes("XAxisUnits");
@@ -583,6 +618,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       ? `This export contains ${manifest.SVM.DataIncluded}${manifest.SVM.ContainsFittedSpectra ? ": Calibration.py holds individual calibration rows" : ""}. Check sharing permissions.${manifest.SVM.Classes ? " Use classify for the winning text label and decision for the fitted class scores. The manifest lists the class order. Scores are not calibrated probabilities." : ""}`
       : manifest.Domain
       ? `Call Calibration.assess with the same raw input for the output and domain flags. Review high T2 or leverage for extrapolation and high Q for an unusual residual. Q uses the final estimator input after preprocessing and selection. ${EXPORT_LIMIT_NOTES[manifest.Domain.LimitMethod]} Accepted TSV rows append the diagnostic columns named in manifest.json.`
+      : transforms && !scores
+      ? "This is preprocessing alone: it has no domain limits, which are those of a latent model."
       : "This export has no domain limits. Export with calibration to enable assess on latent models.";
     return `${[
       "# PATworks calibration",
@@ -601,7 +638,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       "",
       `Call Calibration.${manifest.Operation} with ${manifest.NumFeaturesIn} ${inputs}${positional ? "" : " and their axis"} for ${outputs}.`,
       ...(positional ? [] : [`The axis is a dictionary: ${manifest.Operation}(row, {"XAxis": [the ${manifest.NumFeaturesIn} coordinates of the row]${unit ? ', "XAxisUnits": "their unit"' : ""}}), as FittedSchema in manifest.json has ${unit ? "them" : "it"}.`]),
-      ...(scores ? ["The outputs are the scores of a principal component analysis, the first component first."] : manifest.NumOutputs === 1 || manifest.SVM ? [] : ["The outputs are in the order of the responses of the model, which this folder does not name: ask the sender for it."]),
+      ...(scores ? ["The outputs are the scores of a principal component analysis, the first component first."] : transforms ? [`The outputs are the spectrum as the last step leaves it${manifest.OutputAxis ? ", one value for each of OutputAxis in manifest.json" : ", one value for each feature that it computes"}.`] : manifest.NumOutputs === 1 || manifest.SVM?.Classes ? [] : ["The outputs are in the order of the responses of the model, which this folder does not name: ask the sender for it."]),
       "See verify.py for a complete calling example. Preserve the fitted channel units.",
       positional
         ? "This positional model cannot check channel identity. Verify order and units upstream against Axis and AxisUnit in manifest.json."
@@ -755,6 +792,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
         Steps: steps,
         Axis: axis,
         AxisUnit: axisUnit,
+        ...(report.outputAxis ? { OutputAxis: report.outputAxis } : {}),
         Checks: checks,
       };
       files["manifest.json"] = `${JSON.stringify(manifest, null, 2)}\n`;

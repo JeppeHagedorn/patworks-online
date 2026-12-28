@@ -550,9 +550,22 @@ console.log("\nFrom a file of your own\n");
     check("glucose: both reference values of each mean, their rows in the file and their sets", JSON.stringify(d.source.averagedReferences) === JSON.stringify([{ id: "bio8001_20190227-1", rows: [1, 4], references: [1, 4], sets: [2, 1] }, { id: "Bio8125 ny_20200111-1", rows: [2, 6], references: [5, 5], sets: [3, 3] }]) ? "" : JSON.stringify(d.source.averagedReferences));
   }
   {
-    const corn = { X: [[1, 2], [3, 4]], y: [10, 11] };
-    const { code, message, details } = await inPlaceOf("corn", matFile({ study: corn }), () => refusal(() => pw.datasets.load("corn", { file: matFile({ study: corn }) })));
-    check("corn is no dataset yet: it has four responses, and the refusal says what gives its arrays", code === "SEVERAL_RESPONSES" && details.responses.length === 4 && message.includes("moisture, oil, protein and starch") && message.includes('await pw.datasets.loadStudy("corn", { file: files["corn.mat"] })') ? "" : `${code} ${message}`);
+    // By load.m, lines 97 to 106: the three instruments under each other, each with the four responses; no unit where the file says "dataset units".
+    const across = (...cells) => ({ cells, shape: [1, cells.length] });
+    const [m5, mp5, mp6] = [0, 10, 20].map((k) => [[1 + k, 2 + k], [4 + k, 5 + k]]);
+    const [d] = await opened("corn", {
+      X: m5, XAxis: [[1100, 1102]], XAxisUnits: "nm", Blocks: { m5, mp5, mp6 }, Responses: [[10, 3, 8, 64], [11, 4, 9, 65]], y: [10, 11], OriginalRows: [1, 2], SampleIDs: list("1", "2"),
+      ResponseNames: across("moisture", "oil", "protein", "starch"), ResponseUnits: across(...Array(4).fill("dataset units")),
+    });
+    const want = {
+      ids: ["1 m5", "2 m5", "1 mp5", "2 mp5", "1 mp6", "2 mp6"], X: [1, 2, 4, 5, 11, 12, 14, 15, 21, 22, 24, 25], Y: [1, 2, 3].flatMap(() => [10, 3, 8, 64, 11, 4, 9, 65]), axis: [1100, 1102], names: ["moisture", "oil", "protein", "starch"], units: ["", "", "", ""],
+      SampleID: ["1", "2", "1", "2", "1", "2"], Instrument: ["m5", "m5", "mp5", "mp5", "mp6", "mp6"], roles: Array(6).fill("calibration"), sourceRows: [0, 1, 0, 1, 0, 1], unit: "Wavelength nm", signal: "Absorbance",
+    };
+    const here = {
+      ids: d.ids, X: [...d.X], Y: [...d.Y], axis: [...d.axis], names: d.responseNames, units: d.responseUnits, SampleID: d.column("SampleID").values, Instrument: d.column("Instrument").values, roles: d.roles, sourceRows: [...d.sourceRows], unit: `${d.axisName} ${d.axisUnit}`, signal: d.source.signalLabel,
+    };
+    check("corn: the three instruments under each other, with the four responses", Object.keys(want).filter((key) => JSON.stringify(here[key]) !== JSON.stringify(want[key])).map((key) => `${key}: ${JSON.stringify(here[key])}`));
+    check("corn: one instrument, and one response, as its notes say", d.where("Instrument", "mp6").response("oil").y.join() === "3,4" && d.withGroups("SampleID").groupNames().length === 2 ? "" : "where(), response() or withGroups()");
   }
 
   // As arrays: a list for a row or a column, { data, shape } row by row for more, the names with a small first letter, and what the study is.

@@ -1152,6 +1152,7 @@ fn the_exported_assess_gives_the_reference_metrics() {
                 schema: None,
                 scores: false,
                 classes: None,
+                spectra: false,
             };
             for (i, row) in reference.iter().enumerate() {
                 let (output, own) = bare.assess(probes.row(i), &d).unwrap();
@@ -1220,6 +1221,82 @@ fn several_responses_are_exported_together() {
         let verify = exported.verifier(Some(&domain), 2, 0.0, 1e-10).unwrap();
         assert!(verify.contains(&format!("P, Q = {}, 13", x.cols)));
     }
+}
+
+/// Fitted preprocessing alone: the program gives the row that the chain gives.
+#[test]
+fn steps_without_a_model_are_exported() {
+    let (x, y, groups) = data();
+    for json in CHAINS.iter().filter(|json| **json != "[]") {
+        let (chain, z) = fit(json, &x, &y, &groups);
+        let program = Program::of_steps(x.cols, chain.portable_stages().unwrap()).unwrap();
+        assert_eq!(program.outputs(), z.cols, "{json}");
+        let check = |engine: &Mat| program.check(&x, engine, &engine.data, None, 1e-10, 1e-10);
+        check(&z).unwrap_or_else(|error| panic!("{json}: {}", error.message));
+        let mut moved = z.clone();
+        moved.data[5 * z.cols + 1] += 1e-3 * (1.0 + largest(z.column(1).into_iter()));
+        let refused = check(&moved).unwrap_err();
+        assert_eq!(refused.id, "patworks:io:UnsupportedExport");
+        assert!(
+            refused.message.contains("row 5 (0-based) and variable 1"),
+            "{}",
+            refused.message
+        );
+        let source = program.python(None);
+        assert!(source.contains("def transform(row):") && source.contains("def transform_many("));
+        let verify = program.verifier(None, 2, 0.0, 1e-10).unwrap();
+        assert!(verify.contains(&format!("P, Q = {}, {}", x.cols, z.cols)));
+    }
+    let model = Pls::fit(&x, &y, 2, true).unwrap();
+    let kernel = Lssvm::fit(&x, &y, &LssvmOptions::default()).unwrap();
+    assert!(Program::of_steps(40, model_stages(Final::Pls(&model)).unwrap().to_vec()).is_ok());
+    assert!(Program::of_steps(40, kernel.portable().unwrap()).is_err());
+    assert!(Program::new(40, vec![Stage::Snv]).is_err());
+}
+
+/// PCR, MLR and LS-SVM learn each response by itself: one program of them all.
+#[test]
+fn models_of_one_response_are_joined() {
+    let (x, y, _) = data();
+    let few: Vec<Vec<f64>> = (0..6).map(|j| x.column(6 * j)).collect();
+    let few = Mat::from_columns(x.rows, &few);
+    let other: Vec<f64> = (0..x.rows).map(|i| 1e3 * x.get(i, 12) + y[i]).collect();
+    let options = LssvmOptions::default();
+    let of = |y: &[f64]| {
+        let pcr = Pcr::fit(&few, y, 3, RegressionOptions::default()).unwrap();
+        let mlr = Mlr::fit(&few, y, RegressionOptions::default()).unwrap();
+        let kernel = Lssvm::fit(&few, y, &options).unwrap();
+        [
+            (
+                model_stages(Final::Pcr(&pcr)).unwrap().to_vec(),
+                pcr.predict(&few).unwrap(),
+            ),
+            (
+                model_stages(Final::Mlr(&mlr)).unwrap().to_vec(),
+                mlr.predict(&few).unwrap(),
+            ),
+            (kernel.portable().unwrap(), kernel.predict(&few).unwrap()),
+        ]
+    };
+    let mut firsts = vec![];
+    for ((one, a), (two, b)) in of(&y).into_iter().zip(of(&other)) {
+        let stages = joined(vec![one.clone(), two]).unwrap();
+        assert_eq!(stages.len(), 2);
+        let program = Program::new(6, stages).unwrap();
+        let engine: Vec<f64> = a.iter().zip(&b).flat_map(|(a, b)| [*a, *b]).collect();
+        program
+            .check(&few, &few, &engine, None, 1e-9, 1e-9)
+            .unwrap();
+        firsts.push(one);
+    }
+    // Models that see other rows, or of two kinds, are not one.
+    let mut away = firsts[0].clone();
+    if let Stage::Scale { center, .. } = &mut away[0] {
+        center[0] += 1.0;
+    }
+    assert!(joined(vec![firsts[0].clone(), away]).is_err());
+    assert!(joined(vec![firsts[0].clone(), firsts[2].clone()]).is_err());
+    assert!(joined(vec![]).is_err());
 }
 
 /// A calibration row that the engine takes and the program would not.

@@ -185,6 +185,8 @@ pub enum Fit {
     Columns { center: Vec<f64>, scale: Vec<f64> },
     /// `x * scale + offset` per variable (MinMaxScaler).
     MinMax {
+        /// The calibration minima and maxima (PATworks `DataMin`, `DataMax`).
+        data: [Vec<f64>; 2],
         scale: Vec<f64>,
         offset: Vec<f64>,
         low: f64,
@@ -210,6 +212,43 @@ pub enum Fit {
     Indices(Vec<usize>),
     /// ReferenceBaseline: the scaling variables (empty without ScaleReference).
     Reference(Vec<usize>),
+}
+
+impl Fit {
+    /// (These steps are fitted in the extras module only.)
+    #[cfg(not(feature = "scaler-steps"))]
+    pub(super) fn learned(&self) -> Vec<(&'static str, Vec<f64>)> {
+        Vec::new()
+    }
+
+    /// The members of [`super::Fitted::learned`].
+    #[cfg(feature = "scaler-steps")]
+    pub(super) fn learned(&self) -> Vec<(&'static str, Vec<f64>)> {
+        match self {
+            Fit::Columns { center, scale } => {
+                vec![("centerValues", center.clone()), ("scale", scale.clone())]
+            }
+            Fit::MinMax {
+                data: [min, max],
+                scale,
+                offset,
+                ..
+            } => vec![
+                ("dataMin", min.clone()),
+                ("dataMax", max.clone()),
+                ("scale", scale.clone()),
+                ("offset", offset.clone()),
+            ],
+            Fit::Pqn { reference, usable } => vec![
+                ("reference", reference.clone()),
+                (
+                    "usableVariables",
+                    usable.iter().map(|j| *j as f64).collect(),
+                ),
+            ],
+            _ => Vec::new(),
+        }
+    }
 }
 
 fn pick<T: Copy>(table: &[(&str, T)], text: &str) -> T {
@@ -677,6 +716,7 @@ impl Scaler {
                     offset[j] = low - min[j] * scale[j];
                 }
                 Fit::MinMax {
+                    data: [min, max],
                     scale,
                     offset,
                     low: *low,
@@ -976,6 +1016,7 @@ impl Scaler {
                     low,
                     high,
                     clip,
+                    ..
                 },
             ) => {
                 for i in 0..n {
@@ -1291,7 +1332,10 @@ pub(super) fn mean_and_sample_std(row: &[f64], indices: &[usize]) -> (f64, f64) 
     if is_flat_at(row, indices) {
         return (mean, 0.0);
     }
-    (mean, deviation(indices.iter().map(|&j| row[j]), mean, m - 1.0))
+    (
+        mean,
+        deviation(indices.iter().map(|&j| row[j]), mean, m - 1.0),
+    )
 }
 
 /// CenteredVectorNormalizer on one row, in place: centre on the mean at

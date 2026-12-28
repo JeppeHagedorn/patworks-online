@@ -4168,7 +4168,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       ids = dataset?.ids ?? plain.ids ?? Array.from({ length: rows }, (_, i) => String(i + 1));
     } else {
       cols = last.numComponents;
-      const own = map.embedding ?? map.stepDetails?.at(-1)?.embedding;
+      const own = map.embedding ?? map.stepDetails?.find(({ step }) => step === map.steps.length - 1)?.embedding;
       if (!own) throw refuse("STALE_HANDLE", `The map given to ${name} was disposed.`, id);
       const known = Float64Array.from(own);
       if (dataset) {

@@ -44,6 +44,7 @@ use crate::matrix::Mat;
 use crate::metrics;
 use crate::pipeline::remap_row;
 use crate::pls2::{prediction_path, Pls2Options};
+use crate::pls_algorithms::PlsAlgorithm;
 use crate::plsda::{validate_labels, Plsda};
 use crate::search::Folds;
 use crate::supervised_pipeline::{no_responses, Chain, Leading};
@@ -130,6 +131,7 @@ enum Task {
         /// n x q.
         y: Mat,
         scale: bool,
+        algorithm: PlsAlgorithm,
         outcomes: Vec<PipelineOutcome>,
     },
     Classes {
@@ -286,6 +288,7 @@ impl Screen {
         let task = Task::Regression {
             y,
             scale,
+            algorithm: PlsAlgorithm::default(),
             outcomes: Vec::new(),
         };
         Self::build(x, n, axis, folds, pipelines, components, weights, task)
@@ -425,6 +428,15 @@ impl Screen {
             next: 0,
             prefixes: Leading::default(),
         })
+    }
+
+    /// The PLS of a regression screen by another algorithm
+    /// (`ModelOptions.Algorithm`).
+    pub fn with_algorithm(mut self, by: PlsAlgorithm) -> Self {
+        if let Task::Regression { algorithm, .. } = &mut self.task {
+            *algorithm = by;
+        }
+        self
     }
 
     /// A group code per row, passed to the pipelines' chains (sliced to each
@@ -635,9 +647,16 @@ impl Screen {
     }
 
     fn evaluate(&self, p: Prepared) -> PipelineOutcome {
-        let Task::Regression { y, scale, .. } = &self.task else {
+        let Task::Regression {
+            y,
+            scale,
+            algorithm,
+            ..
+        } = &self.task
+        else {
             unreachable!()
         };
+        let (scale, algorithm) = (*scale, *algorithm);
         let (n, q) = (self.folds.places(), y.cols);
         let mut counts: Vec<CountOutcome> = self
             .components
@@ -654,12 +673,12 @@ impl Screen {
         };
         // Per count: the predictions of all rows, and of what is held out by place.
         let paths = (|| -> Result<(Vec<Mat>, Vec<Mat>)> {
-            let cal_path = prediction_path(&p.cal, y, max_req, *scale, &p.cal)?;
+            let cal_path = prediction_path(&p.cal, y, max_req, scale, algorithm, &p.cal)?;
             let mut oof = vec![Mat::zeros(n, q); max_req];
             for f in 0..self.folds.count() {
                 let y_train = y.select_rows(&self.folds.train[f]);
                 let path = self.in_fold(&p.folds, f, |train_x, test_x| {
-                    prediction_path(train_x, &y_train, max_req, *scale, test_x)
+                    prediction_path(train_x, &y_train, max_req, scale, algorithm, test_x)
                 })?;
                 for (held, own) in oof.iter_mut().zip(&path) {
                     for (t, &i) in self.places[f].iter().enumerate() {

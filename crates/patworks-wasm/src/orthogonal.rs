@@ -8,6 +8,7 @@ use crate::{js_error, matrix_of, regression_options, whole, CvOutput, JsError};
 use patworks_core as core;
 use patworks_core::json::Value;
 use patworks_core::orthogonal::{Filter, FittedFilter};
+use patworks_core::preprocess::notes;
 use patworks_core::supervised_pipeline::{cross_validate_chain_grouped, Chain};
 use patworks_core::Mat;
 use std::rc::Rc;
@@ -107,14 +108,16 @@ impl SupervisedPreprocessor {
         let codes = groups_of(groups);
         let x = matrix_of(x, rows, cols)?;
         let (axis, codes) = (axis_of(axis), codes.as_deref());
-        let (fitted, out) = match responses {
-            Some(q) => chain.fit_transform_several(&x, &matrix_of(y, rows, q)?, axis, codes),
+        let several = responses.map(|q| matrix_of(y, rows, q)).transpose()?;
+        let (made, said) = notes::heard(|| match &several {
+            Some(y) => chain.fit_transform_several(&x, y, axis, codes),
             None => chain.fit_transform_grouped(&x, y, axis, codes),
-        }
-        .map_err(js_error)?;
+        });
+        let (fitted, out) = made.map_err(js_error)?;
         Ok(SupervisedPreprocessor {
             fitted,
             transformed: out.data,
+            notes: said.into(),
         })
     }
 

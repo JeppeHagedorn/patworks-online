@@ -5,8 +5,8 @@
 //   - pw.datasets.readMAT() gives every array and text in them as SciPy reads
 //     it, and every string as it was looked up in Python
 //     (tools/make_own_studies_reference.py, from the same copy);
-//   - pw.datasets.load(name, { file }) of the tablets, barley, straw and glucose
-//     gives the rows, roles, columns and axis that the same script works out
+//   - pw.datasets.load(name, { file }) of the tablets, barley, straw, corn
+//     and glucose gives the rows, roles, columns and axis that the same script works out
 //     from PATworks' load.m, and what its tests say of them
 //     (SpectralDataTest.m, AxisAndBugFixesTest.m, PublicStudiesTest.m); a file
 //     of another study is refused by its name;
@@ -94,7 +94,7 @@ const own = (name, file = name) => pw.datasets.load(name, { file: { name: `${fil
 /** The parts of a dataset under the names of the reference, each as its size and hash. */
 const parts = (d, texts, numbers, labels, info) => ({
   X: known(d.X, [d.rows, d.cols]),
-  Y: known(d.y),
+  Y: known(d.Y),
   Axis: known(d.axis),
   Role: known(d.roles),
   ...Object.fromEntries([...texts, ...numbers].map((name) => [name, known(d.column(name).values)])),
@@ -143,6 +143,17 @@ for (const [name, assayed, others, axis, repeated] of [["barley", 308, 80, range
   const stored = samples.flatMap((id, i) => { const j = samples.indexOf(id, i + 1); return j > 0 && same(row(i), row(j)) ? [[i, j]] : []; });
   const note = /rows (\d+) and (\d+), is one spectrum stored twice, with two different reference values/.exec(d.source.notes[1]);
   check(`${name}: which spectra are stored twice, as a note says`, JSON.stringify(stored.map(([i, j]) => [i + 1, j + 1])) === JSON.stringify(note ? [[Number(note[1]), Number(note[2])]] : []) && stored.every(([i, j]) => cal.y[i] !== cal.y[j]) ? "" : `${stored.length} pairs`);
+}
+{
+  const d = await own("corn");
+  check(`corn: ${d.rows} rows of ${d.cols} channels, their four reference values, SampleID and Instrument`, differing(parts(d, ["SampleID", "Instrument"], [], [d.axisName, d.axisUnit, ...d.responseNames, ...d.responseUnits, d.source.signalLabel]), datasets.corn));
+  const [m5, mp5, mp6] = ["m5", "mp5", "mp6"].map((name) => d.where("Instrument", name));
+  check("corn: what PATworks' tests say", [
+    d.rows === 240 && d.cols === 700 && same(d.axis, range(1100, 2, 700)) ? "" : "the numbers of rows and channels, or the axis",
+    [[m5, 0.0444948], [mp5, -0.0124404], [mp6, -0.0227014]].every(([rows, value]) => rows.rows === 80 && Math.abs(rows.X[0] - value) < 1e-10) ? "" : "the first value of an instrument",
+    [m5, mp5, mp6].every((rows) => [10.448, 3.687, 8.746, 64.838].every((value, j) => Math.abs(rows.Y[j] - value) < 1e-10)) ? "" : "the reference values of the first sample",
+    d.withGroups("SampleID").groupNames().length === 80 && same(m5.column("SampleID").values, mp6.column("SampleID").values) ? "" : "one sample is one group",
+  ]);
 }
 {
   const d = await own("glucose");

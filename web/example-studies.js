@@ -22,9 +22,7 @@
 // A .mat file of the user's own opens as arrays, and those in ROWS as datasets.
 // It has to be PATworks' file, bit for bit (its SHA-256): with it, what is said
 // of a study here is true of what was read, and none of PATworks' checks of the
-// content can fail. Corn, with its four responses, is not in ROWS
-// yet: as a dataset with several, its rows are blocks.m5, mp5
-// and mp6 under each other, with `responses` three times (load.m, 97 to 106).
+// content can fail.
 //
 // The files are those of PATworks (commit 004e1f4); its catalog.json has the
 // sizes and hashes of the .mat files, tools/check_example_studies.mjs compares
@@ -252,6 +250,31 @@ export const ROWS = {
           WITHOUT_REFERENCE,
           '10 samples were measured twice, which gives two rows with one SampleID: validate by sample, with withGroups("SampleID").',
           'Only scripts know the role "unassayed": a CSV file and the page have calibration and test.',
+        ],
+      },
+    };
+  },
+  corn(study) {
+    const instruments = ["m5", "mp5", "mp6"];
+    const { data, shape: [rows, q] } = study.Responses;
+    const { y: _, ids: __, names, ...blocks } = stacked(instruments.map((name) => ({ X: study.Blocks[name], y: [], ids: textsOf(study.SampleIDs), role: "calibration" })));
+    const instrument = instruments.flatMap((name) => Array(rows).fill(name));
+    const Y = new Float64Array(instruments.length * rows * q);
+    instruments.forEach((_, k) => Y.set(data, k * rows * q));
+    return {
+      ...blocks,
+      ...axisOf(study),
+      Y,
+      responseNames: [...textsOf(study.ResponseNames)],
+      responseUnits: Array.from(textsOf(study.ResponseUnits), (unit) => (unit === "dataset units" ? "" : unit)),
+      ids: names.map((name, i) => `${name} ${instrument[i]}`),
+      samples: [{ name: "SampleID", values: names }, { name: "Instrument", values: instrument }],
+      source: {
+        split: "none in the file: the same 80 samples, in the same order, on the instruments m5, mp5 and mp6",
+        signalLabel: "Absorbance",
+        notes: [
+          'Each sample has three rows, one for each instrument, with the same reference values: take one instrument, with where("Instrument", "m5"), or validate by sample, with withGroups("SampleID").',
+          "The file gives no unit for the four responses; each is an amount of the same samples, and they differ in size.",
         ],
       },
     };
@@ -496,9 +519,6 @@ export function functions({ Dataset, PatworksError, WEB_PAGE, datasets, isPlainO
       return Object.fromEntries(Object.entries(study).map(([field, value]) => [field, value.data ? { ...value, data: Float64Array.from(value.data) } : value]));
     }
     if (!("file" in options) || (asked === "load" && STUDIES[name].multiway)) throw notHere(name, asked);
-    if (asked === "load" && name === "corn") {
-      throw new PatworksError("SEVERAL_RESPONSES", `The corn study has four responses (moisture, oil, protein and starch) on three instruments, and load() does not make one dataset of them yet. ${howToRead(name, asked)}: the spectra of the three instruments (blocks), and the responses in the columns of one array, from which you choose.`, { study: name, responses: ["moisture", "oil", "protein", "starch"] });
-    }
     return ownCopy(name, options.file, asked);
   }
 

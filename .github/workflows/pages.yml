@@ -167,6 +167,8 @@ jobs:
       # ---- wave 8: preprocessing completions
       - name: Inverse transforms, GroupCenter / FittedImputer / VIP / SR steps against their references
         run: node tools/check_prep.mjs
+      - name: What the steps say, learned and gave, the lambda of whittaker() and a range without a channel, against PATworks' tests and NumPy
+        run: node tools/check_prep_details.mjs
       # ---- end wave 8 preprocessing completions
       # ---- wave 8: model-selection completions
       - name: makeSplits designs, crossValidate of any design, path searches, nested inner designs and summarizeWorkflow against their references

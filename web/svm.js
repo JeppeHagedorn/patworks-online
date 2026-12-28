@@ -239,7 +239,7 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
     }
   }
   // It tells of its features and of what its steps learned as every fitted pipeline does.
-  for (const name of ["selectors", "filters", "features", "stepDetails"]) Object.defineProperty(FittedOneClassSvm.prototype, name, Object.getOwnPropertyDescriptor(FittedRegressor.prototype, name));
+  for (const name of ["selectors", "filters", "features", "stepDetails", "preprocessed"]) Object.defineProperty(FittedOneClassSvm.prototype, name, Object.getOwnPropertyDescriptor(FittedRegressor.prototype, name));
 
   return {
     codes,

@@ -11,8 +11,12 @@ use patworks_core::interval_pls::{
 };
 use patworks_core::json::Value;
 #[cfg(feature = "extra")]
+use patworks_core::preprocess::notes;
+#[cfg(feature = "extra")]
 use patworks_core::search::Folds;
 use patworks_core::supervised_pipeline::{Chain, FittedChain, Opts};
+#[cfg(feature = "extra")]
+use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
 fn invalid(message: impl Into<String>) -> JsError {
@@ -131,6 +135,20 @@ pub fn resolve_chain_steps(steps_json: &str) -> Result<String, JsError> {
 pub struct SupervisedPreprocessor {
     pub(crate) fitted: FittedChain,
     pub(crate) transformed: Vec<f64>,
+    pub(crate) notes: RefCell<String>,
+}
+
+#[cfg(feature = "extra")]
+impl SupervisedPreprocessor {
+    /// `run`, which applies the chain, keeping what the steps had to say.
+    pub(crate) fn applied(
+        &self,
+        run: impl FnOnce() -> core::Result<core::Mat>,
+    ) -> Result<Vec<f64>, JsError> {
+        let (out, said) = notes::heard(run);
+        *self.notes.borrow_mut() = said;
+        Ok(out.map_err(js_error)?.data)
+    }
 }
 
 #[cfg(feature = "extra")]
@@ -163,12 +181,34 @@ impl SupervisedPreprocessor {
         Some(SupervisedPreprocessor {
             fitted,
             transformed: vec![],
+            notes: RefCell::default(),
         })
     }
 
     pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {
         let x = matrix_of(x, rows, self.fitted.columns_in as f64)?;
-        Ok(self.fitted.transform(&x).map_err(js_error)?.data)
+        self.applied(|| self.fitted.transform(&x))
+    }
+
+    /// `Preprocessor.notes`.
+    #[wasm_bindgen(getter)]
+    pub fn notes(&self) -> String {
+        self.notes.borrow().clone()
+    }
+
+    /// `Preprocessor.first`.
+    pub fn first(&self, count: usize) -> SupervisedPreprocessor {
+        SupervisedPreprocessor {
+            fitted: self.fitted.first(count),
+            transformed: vec![],
+            notes: RefCell::default(),
+        }
+    }
+
+    /// `Preprocessor.learned`.
+    #[wasm_bindgen(getter)]
+    pub fn learned(&self) -> String {
+        self.fitted.learned()
     }
 
     #[wasm_bindgen(getter, js_name = outputColumns)]
@@ -378,6 +418,10 @@ fn path_options(o: &Opts) -> Result<PathOptions, JsError> {
     Ok(PathOptions {
         components,
         scale: o.flag("scale", false).map_err(js_error)?,
+        algorithm: o
+            .text("algorithm", "ikpls1")
+            .and_then(|name| core::pls_algorithms::PlsAlgorithm::parse(&name))
+            .map_err(js_error)?,
         scoring: o.text("scoring", "auto").map_err(js_error)?,
         direction,
         aggregation,

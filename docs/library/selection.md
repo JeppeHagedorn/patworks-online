@@ -454,7 +454,7 @@ else {
 | maxIntervals | Most intervals it keeps. Left out: 3, or all when there are fewer | intervals | leave out |
 | components | Numbers of components the inner search tries, as a list | components | from 1 to as many as your PLS model needs |
 | numFolds | Folds of the inner cross-validation, taken in turn along the rows | folds | 5 |
-| modelOptions | { scale: true } divides each wavelength by its SD in the inner models | | leave out |
+| modelOptions | { scale: true } divides each wavelength by its SD in the inner models; { algorithm: "simpls" } makes them another way, which gives other numbers only with several substances | | leave out |
 
 <!-- expect: PLS on all \d+ wavelengths: \d+\.\d{4} at best of \d+ numbers of components|a fold leaves 2 samples, too few to divide again -->
 <!-- expect: \d components?: all \d+\.\d{4}, intervals chosen in every fold \d+\.\d{4}|a fold leaves 2 samples, too few to divide again -->

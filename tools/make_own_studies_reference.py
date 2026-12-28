@@ -16,7 +16,7 @@ as well, and the strings are looked up in it here. Where the package mat-io is
 installed (PyPI, 1.0.2), what it reads is compared with that too, and the last
 line says so.
 
-`datasets`: the tablets, barley, straw and glucose as PATworks'
+`datasets`: the tablets, barley, straw, corn and glucose as PATworks'
 patworks.datasets.load gives them, written from load.m and not from the code of
 this repository. With the folder of the four files of the granules, which PATworks
 has not either, `granules`: what its loadBjerringGranules.m gives, likewise.
@@ -145,6 +145,22 @@ def assayed_or_not(s, text):
     return out
 
 
+def corn(s, text):
+    """load("corn"), lines 97-106: the blocks m5, mp5 and mp6 below each other, with the four responses three times."""
+    names = ["m5", "mp5", "mp6"]
+    blocks = [s["Blocks"][0, 0][name] for name in names]
+    n = len(s["X"])
+    return {
+        "X": of_numbers(np.vstack(blocks)),
+        "Y": of_numbers(np.vstack([s["Responses"]] * 3).ravel()),
+        "Axis": of_numbers(s["XAxis"].ravel()),
+        "SampleID": of_texts([str(cell.item()) if hasattr(cell, "item") else str(cell) for cell in s["SampleIDs"].ravel()] * 3),
+        "Role": of_texts(["calibration"] * (3 * n)),  # (load.m gives none; here every row has one)
+        "Instrument": of_texts(list(np.repeat(names, n))),
+        "labels": of_texts(["Wavelength", str(s["XAxisUnits"].item()), *[str(cell.item()) for cell in s["ResponseNames"].ravel()], *[str(cell.item()).replace("dataset units", "") for cell in s["ResponseUnits"].ravel()], "Absorbance"]),
+    }
+
+
 def glucose(s, text):
     """load("glucose"), lines 117-126 and 152-167: each SampleID once, at the place of its first row, with the mean of its references."""
     ids, y, sets = list(text("SampleIDs")), s["y"].ravel(), s["BatchID"].ravel().astype(float)
@@ -200,7 +216,7 @@ def granules(folder):
     } for state, spectra in [("ambient", a["X"]), ("controlled", b["X"])]}
 
 
-AS_DATASET = {"tablets": tablets, "barley": assayed_or_not, "straw": assayed_or_not, "glucose": glucose}
+AS_DATASET = {"tablets": tablets, "barley": assayed_or_not, "straw": assayed_or_not, "glucose": glucose, "corn": corn}
 files = {}
 datasets = {}
 matio = importlib.util.find_spec("matio") and __import__("matio")

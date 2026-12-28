@@ -855,26 +855,44 @@ def learning_steps(X, Y, XT):
     }
 
 
+class SIMPLS:
+    """De Jong's SIMPLS as simpls() above has it, for the searches: each direction free of the loadings before it."""
+
+    def __init__(self, X, Y, scale):
+        self.xm, self.ym, Z, F = X.mean(0), Y.mean(0), X - X.mean(0), Y - Y.mean(0)
+        assert not scale
+        R, P, Q, self.B = [], np.empty((X.shape[1], 0)), [], []
+        for _ in range(min(COMPONENTS, X.shape[1])):
+            r = np.linalg.svd((np.eye(X.shape[1]) - P @ np.linalg.pinv(P)) @ Z.T @ F, full_matrices=False)[0][:, 0]
+            r = r / np.linalg.norm(Z @ r)
+            P = np.column_stack([P, Z.T @ (Z @ r)])
+            R.append(r), Q.append(F.T @ (Z @ r))
+            self.B.append(np.array(R).T @ np.array(Q))
+
+    def path(self, X):
+        return [(X - self.xm) @ B + self.ym for B in self.B]
+
+
 def windows_of(X, width):
     return [list(range(start, min(start + width, X.shape[1]))) for start in range(0, X.shape[1], width)]
 
 
-def pooled_path(X, Y, channels, count, before=None):
+def pooled_path(X, Y, channels, count, before=None, pls=PLS2):
     """Held-out predictions in five venetian folds, 1 to count components, of these channels of the spectra after `before` (fitted on the training rows)."""
     folds = np.arange(len(X)) % 5
     out = np.empty((count, *Y.shape))
     for k in range(5):
         train, test = folds != k, folds == k
         apply = before(X[train]) if before else lambda Z: Z
-        out[:, test] = PLS2(apply(X[train])[:, channels], Y[train], False).path(apply(X[test])[:, channels])[:count]
+        out[:, test] = pls(apply(X[train])[:, channels], Y[train], False).path(apply(X[test])[:, channels])[:count]
     return out
 
 
-def windows(X, Y, metric):
+def windows(X, Y, metric, pls=PLS2):
     """The scores of every window, preprocessing and count; the best; and the combinations of windows."""
     ones, better = np.ones(len(X)), (min if metric == "rmse" else max)
     cut = windows_of(X, 8)
-    of = lambda channels, before: [mean_of_responses(metric)(Y, P, ones) for P in pooled_path(X, Y, channels, min(3, len(channels)), before)]
+    of = lambda channels, before: [mean_of_responses(metric)(Y, P, ones) for P in pooled_path(X, Y, channels, min(3, len(channels)), before, pls)]
     table = [[of(channels, before) for before in (None, scaler)] for channels in cut]
     every = [(score, w, r, a + 1) for w, rows in enumerate(table) for r, row in enumerate(rows) for a, score in enumerate(row)]
     top = better(every, key=lambda row: row[0])
@@ -916,15 +934,15 @@ def line_of(y, p):
     return slope, np.sqrt(((p - at - slope * y) ** 2).sum() / (len(y) - 2))
 
 
-def screened(X, Y, weights):
+def screened(X, Y, weights, pls=PLS2):
     """Four pipelines with 1 to 4 components: the statistics of all rows and of those held out."""
     folds, rows = np.arange(len(X)) % 5, []
     w = np.ones(len(X)) if weights is None else weights
     differs = np.ptp(Y, axis=0) > 0
     for scale in (None, scaler):
         for Z in (X, snv(X)):
-            calibration = PLS2(scale(Z)(Z) if scale else Z, Y, False).path(scale(Z)(Z) if scale else Z)
-            for a, P in enumerate(pooled_path(Z, Y, list(range(Z.shape[1])), 4, scale)):
+            calibration = pls(scale(Z)(Z) if scale else Z, Y, False).path(scale(Z)(Z) if scale else Z)
+            for a, P in enumerate(pooled_path(Z, Y, list(range(Z.shape[1])), 4, scale, pls)):
                 E = P - Y
                 rmsec, rmsecv = METRICS["rmse"](Y, calibration[a], w).mean(), METRICS["rmse"](Y, P, w).mean()
                 row = {"components": a + 1, "rmsec": rmsec, "rmsecv": rmsecv, "ratio": rmsecv / rmsec, "biasCV": (w @ E / w.sum()).mean(), "r2Cal": r2(Y, calibration[a], w)[differs].mean(), "r2CV": r2(Y, P, w)[differs].mean()}
@@ -940,6 +958,7 @@ def screened(X, Y, weights):
 def searches(X, Y, XT):
     known = windows(X, Y, "rmse")
     kept = [j for w in known["forward"]["windows"] for j in windows_of(X, 8)[w]]
+    other = windows(X, Y, "rmse", SIMPLS)
     constant = Y.copy()
     constant[:, 1] = 0.02
     weights = np.arange(len(X)) % 4 + 0.5
@@ -948,6 +967,7 @@ def searches(X, Y, XT):
         "selector": {"kept": kept, "predictions": PLS2(X[:, kept], Y, False).path(XT[:, kept])[1].ravel().tolist()},
         "weights": weights.tolist(),
         "screens": {"plain": screened(X, Y, None), "weighted": screened(X, Y, weights), "constant": screened(X, constant, None)},
+        "simpls": {"windows": other, "screen": screened(X, Y, None, SIMPLS)},
     }
 
 
