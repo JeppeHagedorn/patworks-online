@@ -4001,7 +4001,8 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
   folds are stratified on the classes: five, or as many as the smallest class
   has rows; `folds` and `splitSeed` change their number and the draw.
   `method: "venetian"` or another, `blockSize` or `foldIds` gives other folds
-  (a class that is then missing from a training set fails the model); `groups`
+  (a class that is then missing from a training set fails the model); `splits`
+  gives any design, as in `screenPLS`; `groups`
   gives venetian folds of whole groups, stratified ones with
   `method: "stratified"`. The result records which folds it used: `method`,
   `folds`, `splitSeed` and `foldIds` (`seed` is that of the random draw, as in
@@ -4018,6 +4019,11 @@ shows that a held-out row moves no other prediction of its fold.
 the same step without the branch, bit for bit. `tools/check_screen_plsda.mjs`
 compares three screens of 25 models with NumPy (a fourth has no model to rank,
 in both), and each of the 48 models of another screen with `crossValidate`.
+On `splits` (repeats, hold-outs, time windows, own lists) `tools/check_searches.mjs`
+holds both screens to NumPy (every statistic, with weights too, the ranks, the
+sweet spot by one standard error, each row's last prediction: limit 10⁻¹¹), to
+`gridSearch` (10⁻¹²) and `screenPLS` to PATworks' `AuditModelFixesTest`, each of its two
+responses by itself.
 
 What it costs on beer (40 × 926, 5 folds, Node on a shared 4-core machine
 under load, so rough): MSC and a derivative on two regions 14 ms, against
@@ -9676,8 +9682,12 @@ Rows, variables, pipelines, models and clusters are 0-based; ranks are
   pipeline refitted on all rows; `elitePool` keeps the `topK` (25) ranked
   and the Pareto models with their out-of-fold predictions and the variables
   each kept. A selector that keeps nothing fails its pipelines
-  (`patworks:modelSelection:NoVariablesSelected`). Options: the split
-  (`method`, `folds`, `blockSize`, `splitSeed`), `exclude`, `labels`, `choose`,
+  (`patworks:modelSelection:NoVariablesSelected`). `splits` takes any design in
+  place of the folds, as `gridSearch` does: every held-out appearance of a row
+  counts in RMSECV and the other statistics, `"1se"` is over all splits, and
+  `elitePool` has for each row its last prediction, NaN where it was never held
+  out. Options: the split
+  (`method`, `folds`, `blockSize`, `splitSeed`, or `splits`), `groups`, `exclude`, `labels`, `choose`,
   `rmsecvTolerance`, `maxRatio`, `topK`, `mode` ("grid" or "random"),
   `maxPipelines` (250000), `numPipelines` (500), `seed` (2300, the random draw;
   the result has it as `seed` and the folds' as `splitSeed`), `modelOptions`
@@ -11449,8 +11459,7 @@ identifiers. Indices and fold numbers are 0-based.
   "error"` evaluates every candidate before it throws the error of the first
   failing one. Not ported: `Scoring="model"`, `Metadata`, `NJobs`; at most
   1000 candidates. Without `groups` a design that cuts the dataset's groups
-  gives crossValidate's warning. `screenPLS` takes
-  fold ids only (`foldIds`, or a makeSplits partition's). `nestedValidate` takes its
+  gives crossValidate's warning. `nestedValidate` takes its
   outer folds from the split options, `foldIds` or `splits`; with groups its default inner design
   is leave one group out (PATworks: three-fold group k-fold), the dataset's
   groups are always kept together (PATworks: with its `Groups` option), the
@@ -12270,11 +12279,10 @@ identifiers. Indices and fold numbers are 0-based.
     0 (PATworks' resolveSplits: from 1), coded by sorted value as there.
   - Designs that are not partitions (holdout, repeats, time windows) are
     taken as `splits` by `crossValidate`, `gridSearch`, `randomSearch`, `plsPathSearch`,
-    `plsdaPathSearch`, the interval searches, `permutationTest`'s `cv` and `nestedValidate` (outer and inner) only; `screenPLS`
-    and `pairedModelComparison` refuse them. `gridSearch` refuses
+    `plsdaPathSearch`, the interval searches, `screenPLS`, `screenPLSDA`, `permutationTest`'s `cv` and `nestedValidate` (outer and inner) only;
+    `pairedModelComparison` refuses them. `gridSearch` refuses
     a design that cuts one of its `groups` before it fits anything (PATworks:
-    every candidate fails). `screenPLS` has no
-    repeated designs.
+    every candidate fails).
   - `crossValidate` without `groups` warns of the dataset's groups that a
     design cuts, which PATworks cannot know of; a class that a split tests and
     did not learn is a warning too. It has no Metadata, ReturnModels or per-fold seeds; `plsdaPathSearch`,
@@ -12319,8 +12327,8 @@ identifiers. Indices and fold numbers are 0-based.
     happens to equal the number of variables.
   - `pca()` with `missingX: "em"` or solver "randomized" is no step yet, and
     composites are refused in the views of `sport()`.
-- **screenPLSDA** takes the folds of `screenPLS` and stratified ones (every row
-  held out once: no repeated designs) and no `Metadata`, `NJobs`, inspector or plots. A step
+- **screenPLSDA** takes the folds of `screenPLS` and stratified ones, or
+  `splits`, and no `Metadata`, `NJobs`, inspector or plots. A step
   that learns from a numeric response stops the screen before the first fit, also
   with numeric labels; PATworks records those pipelines as failed, or fits the
   steps on the class codes. Its summary advises a separate test set, since

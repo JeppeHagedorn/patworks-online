@@ -16,6 +16,7 @@ use patworks_core::plsda::Plsda;
 use patworks_core::screening::{
     rank_classes, ClassChoose, ClassMetrics, ClassRankInput, ErrorTolerance, Screen,
 };
+use patworks_core::search::Folds;
 use patworks_core::Mat;
 use serde_json::Value;
 
@@ -97,7 +98,7 @@ fn screens_match_numpy() {
             x.clone(),
             labels(&f["labels"]),
             None,
-            &(0..x.rows).map(|i| i % folds).collect::<Vec<_>>(),
+            Folds::new(&(0..x.rows).map(|i| i % folds).collect::<Vec<_>>()).unwrap(),
             f["pipelines"]
                 .as_array()
                 .unwrap()
@@ -195,7 +196,7 @@ fn every_model_is_its_pipeline_cross_validated() {
         x.clone(),
         truth.clone(),
         None,
-        &folds,
+        Folds::new(&folds).unwrap(),
         recipes.iter().map(|r| chain(r)).collect(),
         vec![1, 3, 4],
         Pls2Options::default(),
@@ -246,7 +247,7 @@ fn invalid_inputs_are_rejected() {
             x.clone(),
             labels,
             None,
-            &folds,
+            Folds::new(&folds).unwrap(),
             vec![chain(steps)],
             vec![1, 2, 60],
             Pls2Options::default(),

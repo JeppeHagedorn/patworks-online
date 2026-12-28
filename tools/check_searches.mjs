@@ -1523,6 +1523,128 @@ console.log("\nThe interval searches on splits\n");
   }
 }
 
+console.log("\nThe screens on splits\n");
+{
+  const stages = { scatter: [null, pw.snv(), pw.msc()] };
+  const kinds = {
+    values: [pw.screenPLS, ["rmsec", "rmsecv", "ratio", "r2Cal", "r2CV", "biasCV", "sepCV", "slopeCV", "syxCV"], "rmsecv", { rmsecvTolerance: "1se" }, "lowest-rmsecv", "rmsecvLimit"],
+    classes: [pw.screenPLSDA, ["rmsec", "rmsecv", "ratio", "errorRateCal", "errorRateCV", "balancedErrorCV"], "balancedErrorCV", { errorTolerance: "1se" }, "lowest-error", "errorLimit"],
+  };
+
+  // PATworks' test: two repeats of three folds, each response by itself.
+  const t = upstream.screen;
+  for (const [k, y] of t.Y.entries()) {
+    const d = small(t.X, { y: Float64Array.from(y) });
+    const r = await pw.screenPLS({ a: [null, pw.meanCenter()] }, t.components, d, { splits: t.splits, refit: false });
+    // As many components as variables: least squares with an intercept on every training set.
+    const line = (rows) => {
+      const A = rows.map((i) => [1, ...t.X[i]]);
+      const M = A[0].map((_, a) => [...A[0].map((_, b) => A.reduce((sum, row) => sum + row[a] * row[b], 0)), A.reduce((sum, row, j) => sum + row[a] * y[rows[j]], 0)]);
+      for (let a = 0; a < 4; a++) {
+        const top = M.slice(a).reduce((best, _, j) => (Math.abs(M[a + j][a]) > Math.abs(M[best][a]) ? a + j : best), a);
+        [M[a], M[top]] = [M[top], M[a]];
+        for (let b = 0; b < 4; b++) if (b !== a) M[b] = ((f) => M[b].map((v, c) => v - f * M[a][c]))(M[b][a] / M[a][a]);
+      }
+      return (i) => [1, ...t.X[i]].reduce((sum, v, a) => sum + (v * M[a][4]) / M[a][a], 0);
+    };
+    const held = t.splits.flatMap(({ trainIndices, testIndices }) => testIndices.map(line(trainIndices)));
+    const order = t.splits.flatMap((s) => s.testIndices);
+    const expected = Math.sqrt(mean2(order.map((i) => y[i]), held));
+    const own = Math.sqrt(mean2(y, y.map((_, i) => i).map(line(y.map((_, i) => i)))));
+    const full = r.models.filter((m) => m.numComponents === 3);
+    within(`screenPLSPoolsEveryRepeatOfARepeatedDesign, response ${k + 1}: RMSECV over all 24, RMSEC`, Math.max(...full.map((m) => Math.max(Math.abs(m.rmsecv / expected - 1), Math.abs(m.rmsec / own - 1)))), t.relativeWithin);
+    const last = Array(12).fill(NaN);
+    order.slice(12).forEach((row, j) => (last[row] = held[12 + j]));
+    within("... and in the elite pool each row's last prediction", apart(r.elitePool.outOfFoldPredictions[r.elitePool.modelIds.indexOf(full[0].modelId)], last), t.relativeWithin);
+  }
+
+  for (const [name, { splits, testCounts, screens }] of Object.entries(reference.designs)) {
+    for (const [kind, [screen, columns, , oneSE, lowest, limitKey]] of Object.entries(kinds)) {
+      const e = screens[kind];
+      const run = (options) => screen(stages, reference.components, study, { splits, topK: 12, refit: false, ...options });
+      const plain = await run(oneSE);
+      let worst = 0;
+      for (const [r, expected] of [[plain, e.models], [await run({ weights: reference.weights }), e.weighted]]) {
+        for (const [i, m] of r.models.entries()) for (const key of columns) if (key in expected[i]) worst = Math.max(worst, Math.abs(m[key] - expected[i][key]) / Math.max(1, Math.abs(expected[i][key])));
+      }
+      within(`${name}, ${screen.name}(): ${2 * 12 * columns.length} statistics in NumPy, with weights too`, worst, 1e-11);
+      let same = true;
+      for (const [r, expected] of [[plain, e.oneSE], [await run({ ...oneSE, weights: reference.weights }), e.weightedOneSE], [await run({ choose: lowest }), e.lowest]]) {
+        same &&= alike(r.models.map((m) => m.rank), expected.rank) && Math.abs(r.thresholds[limitKey] - expected.limit) < 1e-11 && alike(r.models.flatMap((m) => (m.inSweetSpot ? [m.modelId] : [])), [...expected.sweet].sort((a, b) => a - b));
+      }
+      check(`${name}, ${screen.name}(): the ranks and the sweet spot, by one standard error of the splits too`, same);
+      let off = 0;
+      for (const [at, id] of plain.elitePool.modelIds.entries()) {
+        const [got, wanted] = [Array.from(plain.elitePool.outOfFoldPredictions[at]), e.models[id].held];
+        off = Math.max(off, kind === "values" ? apart(got, wanted.map((v) => v ?? NaN)) : Number(!alike(got, wanted)));
+      }
+      check(`${name}, ${screen.name}(): what every row was given last, and nothing for a row that was not held out`, off <= 1e-11 && plain.elitePool.modelIds.length === 12, `${off}`);
+      check(`${name}, ${screen.name}(): the design in the result`, plain.method === "splits" && plain.foldIds === null && plain.numSplits === splits.length && alike(plain.testCounts, testCounts) && !plain.isPartition && plain.splits.length === splits.length);
+
+      // The grid of the same candidates, which fits each with its own number of components, and the search over components.
+      const factory = ({ step, k }) => P(...(stages.scatter[step] ? [stages.scatter[step]] : []), kind === "values" ? pw.pls({ components: k }) : pw.plsda({ components: k }));
+      const grid = await pw.gridSearch(factory, [0, 1, 2].flatMap((step) => reference.components.map((k) => ({ step, k }))), study, { splits, refit: false, scoring: kind === "values" ? "rmse" : "balancedAccuracy" });
+      within(`${name}, ${screen.name}(): the scores of gridSearch()`, apart(plain.models.map((m) => (kind === "values" ? m.rmsecv : 1 - m.balancedErrorCV)), grid.results.map((r) => r.score)), 1e-12);
+    }
+  }
+
+  for (const [kind, [screen, , score, oneSE]] of Object.entries(kinds)) {
+    const name = `${screen.name}()`;
+    const run = (options, d = study, given = stages) => screen(given, [1, 2, 3], d, { topK: 9, refit: false, ...options });
+    // Folds given as splits.
+    const design = await pw.makeSplits(study, { method: "stratified", numFolds: 4, seed: 11, labels: study.classes });
+    const [ids, { splits: _s, testCounts, isPartition, numSplits, ...list }] = [await run({ foldIds: design.foldIds }), await run({ splits: design })];
+    check(`${name}: folds given as splits give what their fold ids give, bit for bit`, textOf(list) === textOf(ids) && isPartition && numSplits === 4 && testCounts.every((c) => c === 1));
+    // Each repeat by itself, and steps that learn from the references or read groups.
+    const twice = await pw.makeSplits(study, { method: "kfold", numFolds: 4, numRepeats: 2, seed: 5 });
+    const steps = { a: kind === "values" ? [null, pw.msc(), pw.foldPLSSelector({ method: "vip", threshold: 0.8 }), pw.osc({ numComponents: 1 })] : [null, pw.msc(), pw.spaSelector({ numVariables: 12 })] };
+    const both = await run({ splits: twice }, study, steps);
+    const halves = [await run({ splits: twice.splits.slice(0, 4) }, study, steps), await run({ splits: twice.splits.slice(4) }, study, steps)];
+    const together = (i) => (kind === "values" ? Math.sqrt(halves.reduce((sum, h) => sum + h.models[i].rmsecv ** 2, 0) / 2) : halves.reduce((sum, h) => sum + h.models[i].balancedErrorCV, 0) / 2);
+    within(`${name}: two repeats are both of them together`, apart(both.models.map((m) => m[score]), both.models.map((_, i) => together(i))), 1e-12);
+    const at = (r, id) => r.elitePool.outOfFoldPredictions[r.elitePool.modelIds.indexOf(id)];
+    const seen = both.elitePool.modelIds.filter((id) => halves[1].elitePool.modelIds.includes(id));
+    check(`${name}: ... and the elite pool has the second, bit for bit`, seen.length > 3 && seen.every((id) => alike(Array.from(at(both, id)), Array.from(at(halves[1], id)))));
+    // Rows outside a split do not reach it.
+    const early = [{ trainIndices: all.slice(3, 27), testIndices: [30, 28] }];
+    const other = new pw.Dataset({ ...study, y: study.y.map((v, i) => (i < 27 && i > 2 ? v : v + 5)), classes: study.classes.map((c, i) => (i < 27 && i > 2 ? c : "a")) });
+    const [one, moved] = [await run({ splits: early }, study, steps), await run({ splits: early }, other, steps)];
+    const shared = one.elitePool.modelIds.filter((id) => moved.elitePool.modelIds.includes(id));
+    check(`${name}: one split is enough, and the references of the others do not reach it`, one.numSplits === 1 && shared.length > 1 && shared.every((id) => alike(Array.from(at(one, id)), Array.from(at(moved, id)))) && one.models[0].status === "passed");
+    // More fitted rows than are kept: the steps are fitted a second time.
+    const long = { splits: Array.from({ length: 200 }, (_, k) => ({ trainIndices: all.filter((i) => i !== k % n), testIndices: [k % n] })) };
+    const wide = new pw.Dataset({ ...study, axis: Float64Array.from({ length: 61 * p }, (_, j) => j), X: Float64Array.from({ length: 61 * p * n }, (_, at) => study.X[Math.floor(at / (61 * p)) * p + (at % p)]) });
+    const many = (count) => run({ splits: long.splits.slice(0, count) }, wide, { a: [pw.msc()] });
+    const [little, much] = [await many(180), await many(200)];
+    const held = (r) => Array.from(at(r, r.models[0].modelId));
+    check(`${name}: beyond 2^24 fitted values the same numbers (${200 * n * 61 * p} of them)`, 180 * n * 61 * p < 2 ** 24 && 200 * n * 61 * p > 2 ** 24 && alike(held(much), held(little)) && much.models.every((m) => m.status === "passed"));
+    // Groups, time and what is refused.
+    const whole = await pw.makeSplits(grouped, { method: "group", numFolds: 3, groups: true, numRepeats: 2 });
+    check(`${name}: whole groups held out twice: taken, without a warning`, !(await run({ splits: whole, groups: true }, grouped)).warnings.length);
+    check(`${name}: splits that cut the dataset's groups, not asked for: a warning`, (await run({ splits: DESIGNS["hold-outs"] }, grouped)).warnings.some((text) => /^3 of 3 splits put rows of one Lot/.test(text)));
+    const short = [{ trainIndices: [0, 1, 2, 5, 6, 9], testIndices: [7, 8] }, { trainIndices: all.slice(0, 30), testIndices: [31, 33, 35] }];
+    const few = await screen({ a: [null] }, [2, 7], study, { splits: short, refit: false });
+    check(`${name}: a count above the shortest training list fails alone`, few.models[0].status === "passed" && few.models[1].errorId === "patworks:regression:TooManyComponents");
+    const refused = {
+      "splits and folds": [{ splits: DESIGNS.time, folds: 5 }, "INVALID_SPLIT patworks:modelSelection:AmbiguousSplits: "],
+      "splits and splitSeed": [{ splits: DESIGNS.time, splitSeed: 5 }, "INVALID_SPLIT patworks:modelSelection:AmbiguousSplits: Supply Splits or FoldIDs and the split options (splitSeed)"],
+      "a row on both sides": [{ splits: [{ trainIndices: [0, 1, 2], testIndices: [2] }] }, "INVALID_SPLIT patworks:modelSelection:InvalidSplits: "],
+      "groups cut by splits": [{ splits: DESIGNS.time, groups: all.map((i) => i % 5) }, "GROUP_LEAKAGE patworks:modelSelection:GroupLeakage: Split 1 "],
+      "a standard error of one split": [{ splits: early, ...oneSE }, "INVALID_SPLIT patworks:modelSelection:TooFewFolds: "],
+    };
+    for (const [what, [options, words]] of Object.entries(refused)) {
+      const said = await refusal(() => run(options));
+      check(`${name}, ${what}: refused`, said.startsWith(words), said);
+    }
+    const nested = await pw.nestedValidate((train, options) => screen({ a: [null, pw.snv()] }, [1, 2], train, options), study, { ...folds, inner: { method: "holdout", numRepeats: 3 } });
+    check(`${name}: chosen again in every outer fold, on hold-outs inside`, Number.isFinite(nested.score) && nested.outerFolds.every((fold) => fold.search.numSplits === 3));
+  }
+  // A window in time that lacks a class.
+  const byClass = all.slice().sort((a, b) => study.classes[a].localeCompare(study.classes[b]));
+  const lacks = await refusal(() => pw.screenPLSDA(stages, [1], study, { splits: [{ trainIndices: byClass.slice(0, 20), testIndices: byClass.slice(20, 28) }], errorAction: "error" }));
+  check("screenPLSDA(): a training list without one of the classes fails, and says which split", /^SCREEN_FAILED patworks:modelSelection:MissingTrainingClass: .*[Ss]plit 1 of 1: A training set lacks 1 of the 3 classes/.test(lacks), lacks);
+}
+
 console.log("\nthe fit on all rows, and what is said of these functions\n");
 {
   // A flat spectrum in no list stops no candidate, but the fit on all rows.

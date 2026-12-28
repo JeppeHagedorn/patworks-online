@@ -997,7 +997,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     return viaExtras(run, this, args);
   }
 
-  const SCREEN_OPTIONS = [...SPLIT_KEYS.filter((k) => k !== "seed"), "splitSeed", "groups", "exclude", "labels", "choose", "maxRatio", "topK", "mode", "maxPipelines", "numPipelines", "seed", "modelOptions", "refit", "errorAction", "weights", "onProgress"];
+  const SCREEN_OPTIONS = [...SPLIT_KEYS.filter((k) => k !== "seed"), "splitSeed", "splits", "groups", "exclude", "labels", "choose", "maxRatio", "topK", "mode", "maxPipelines", "numPipelines", "seed", "modelOptions", "refit", "errorAction", "weights", "onProgress"];
 
   /** Whether `stages` is a plan (rows from screeningPlan). */
   const isPlan = (stages) => Array.isArray(stages) && stages.length > 0 && stages.every((row) => isPlainObject(row) && isPlainObject(row.steps) && typeof row.recipe === "string");
@@ -1011,6 +1011,14 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   const screen = await pw.screenPLS(stages, [1, 2, 3, 4, 5, 6], cal);
    * options (PATworks' names in camelCase):
    *   method, folds, blockSize, splitSeed  the folds (default 5 venetian)
+   *   splits                in place of these or foldIds: any makeSplits result
+   *                         or list of { trainIndices, testIndices } (repeats,
+   *                         hold-outs, time windows); every held-out appearance
+   *                         of a row counts. Steps that learn are fitted twice
+   *                         where the rows of all splits exceed 2^24 values
+   *   groups                labels, the name of a column, or true: whole groups
+   *                         in the default folds, an error where given folds or
+   *                         splits cut one
    *   exclude, labels       as screeningPlan (stages only)
    *   choose                "fewest-components" (default: fewest LVs, then
    *                         lowest RMSECV) or "lowest-rmsecv"
@@ -1034,8 +1042,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * bestModelId, minRmsecvModelId, bestEstimator, elitePool, thresholds,
    * plan, stageNames, stageLabels, summary, bestScore, bestNumComponents,
    * seed (of the random draw) and the split (method, folds, blockSize,
-   * splitSeed, numFolds, foldIds). Steps that learn from the data (MSC, scaling, selectors) are
+   * splitSeed, numFolds, foldIds; with splits as gridSearch gives them). Steps that learn from the data (MSC, scaling, selectors) are
    * fitted in each training fold; leading row-wise steps once.
+   * elitePool.outOfFoldPredictions has one value per row: with repeats that of
+   * the last, NaN for a row that no split holds out.
    */
   function screenPLS(...args) {
     return viaCopies((...given) => runScreen(REGRESSION_SCREEN, ...given), this, args);
@@ -1170,7 +1180,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
 
     const splitOptions = { method: o.method, folds: o.folds, blockSize: o.blockSize, seed: o.splitSeed, foldIds: o.foldIds };
     // Groups (model-selection completions section): venetian folds on them by default, else checked.
-    const folds = await namingSplitSeed(() => task.folds(dataset, splitOptions, o.groups), o.splitSeed);
+    const loops = o.splits === undefined ? null : await refitPart.get();
+    const folds = await namingSplitSeed(() => (loops ? loops.searchPlan(dataset, { ...splitOptions, splits: o.splits, groups: o.groups }) : task.folds(dataset, splitOptions, o.groups)), o.splitSeed);
     const nComp = counts.length;
     // A groupField that names no column is a mistake of the call; without any groups each such pipeline fails, as in runScreen.
     const drawn = dataset.groups || dataset.samples ? selectorGroupCodes([...checked], dataset) : undefined;
@@ -1180,7 +1191,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       screen = task.engine(json, {
         dataset,
         axis: Float64Array.from(dataset.axis),
-        foldIds: folds.foldIds,
+        foldIds: folds.foldIds ?? new Uint32Array(0),
+        splits: folds.flat ?? new Uint32Array(0),
         counts: Float64Array.from(counts),
         model,
         weights: weights ?? new Float64Array(0),
@@ -1203,8 +1215,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           const { message, details } = missingPredictors(dataset, plan);
           for (const r of outcome.counts) Object.assign(r, { status: "failed", errorId: details.id, errorMessage: message.replace(` (${details.id})`, "") });
         }
+        if (folds.splits) for (const r of outcome.counts) if (r.errorMessage) r.errorMessage = r.errorMessage.replace(/^Training rows of fold (\d+) \(0-based\)/, (_, f) => `Split ${Number(f) + 1} of ${folds.numFolds}`);
         outcomes.push(outcome);
-        oof.push(counts.map((_, c) => (outcome.counts[c].status === "passed" ? screen.predictions(k, c) : null)));
+        oof.push(counts.map((_, c) => (outcome.counts[c].status === "passed" ? screen.predictions(k, c) : null))); // (one split after the other, or in row order)
         await report(onProgress, { stage: "pipeline", done: k + 1, total: pipes.length });
         // errorAction "error": PATworks rethrows the first failure as it
         // happens, so the screen stops at the first pipeline with one, and
@@ -1280,7 +1293,12 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     const elitePool = {
       modelIds: elite,
       supportMasks,
-      outOfFoldPredictions: elite.map((id) => task.predictions(oof[Math.floor(id / nComp)][id % nComp], classes)),
+      outOfFoldPredictions: elite.map((id) => {
+        const held = oof[Math.floor(id / nComp)][id % nComp];
+        const byRow = folds.rows ? new Float64Array(dataset.rows).fill(NaN) : held;
+        folds.rows?.forEach((row, place) => (byRow[row] = held[place])); // (of several the last, as runScreen)
+        return task.predictions(byRow, classes);
+      }),
       consensusFrequency: Float64Array.from({ length: p }, (_, j) => supportMasks.reduce((t, mask) => t + mask[j], 0) / supportMasks.length),
       axis: dataset.axis.slice(),
     };
@@ -1291,7 +1309,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       bestEstimator = await pipeline(...pipes[bestRow.pipelineId].steps, { ...model, components: bestRow.numComponents }).fit(dataset);
     }
     // `seed` is the draw's, as the option is; the folds' goes by its option too.
-    const { seed: splitSeed, ...split } = splitRecord(folds);
+    const { seed: splitSeed, ...split } = loops ? loops.planRecord(folds) : splitRecord(folds);
     const passedCount = models.filter((m) => m.status === "passed").length;
     const sweetCount = models.filter((m) => m.inSweetSpot).length;
     const summary = task.summary({ pipes, nComp, models, passedCount, sweetCount, best, bestRow, choose, classes });
@@ -1361,7 +1379,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     },
     input: (dataset) => ({ gapped: searchInput(dataset) }),
     folds: (dataset, options, groups) => screenFolds(dataset, options, groups),
-    engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance),
+    engine: (pipelines, { dataset, axis, foldIds, splits, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance, splits),
     predictions: (values) => values,
     rank: (models, ...rule) =>
       screenNumbers(
@@ -1430,8 +1448,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const design = await makeSplits(dataset, { method: "stratified", labels: true, numFolds, blockSize, seed, ...(grouped ? { groups } : {}) });
       return { ...workflowFolds(dataset, { foldIds: design.foldIds }), split: { method: "stratified", folds: numFolds, blockSize: 1, seed: design.seed } };
     },
-    engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups, nuisance }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups, ...nuisance),
-    predictions: (positions, classes) => Array.from(positions, (k) => classes[k]),
+    engine: (pipelines, { dataset, axis, foldIds, splits, counts, model, weights, groups, nuisance }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups, ...nuisance, splits),
+    predictions: (positions, classes) => Array.from(positions, (k) => classes[k] ?? null),
     rank: (models, ...rule) =>
       screenNumbers(
         xengine().rankClassScreen(
@@ -1472,7 +1490,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   errorTolerance   sweet spot: balanced error at most the lowest plus T, an
    *                    error rate (default 0.02), or "1se"
    *   modelOptions     { scale, algorithm } of plsda()
-   * A class must be in every training set, else that pipeline fails. A step
+   * A class must be in every training set, else that pipeline fails (the first
+   * windows in time may lack one). elitePool has null for a row never held out. A step
    * that learns from reference values (OSC, EISC, a selector other than
    * spaSelector, in a branch too) is refused before the first fit: there are none.
    * Returns what screenPLS returns, with the columns errorRateCal, errorRateCV,

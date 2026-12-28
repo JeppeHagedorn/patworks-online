@@ -7,6 +7,7 @@
 //! The numbers of designs against other programs are in
 //! `tools/check_searches.mjs`.
 
+use patworks_core::class_metrics::Labels;
 use patworks_core::cv::CvModel;
 use patworks_core::interval_pls::{
     interval_pls_search, multi_interval_pls_search, HeldOut, MultiOptions, PathOptions, PathRow,
@@ -15,6 +16,8 @@ use patworks_core::interval_pls::{
 use patworks_core::json::Value;
 use patworks_core::mt19937::Mt19937;
 use patworks_core::pipeline::Preprocessing;
+use patworks_core::pls2::Pls2Options;
+use patworks_core::screening::Screen;
 use patworks_core::search::{cv_score, Aggregation, Candidate, Folds, GridSearch, PreparedCv};
 use patworks_core::supervised_pipeline::Chain;
 use patworks_core::{Mat, RegressionOptions};
@@ -425,4 +428,64 @@ fn fitted_rows_of_long_lists_are_refused_and_those_of_folds_are_not() {
     );
     // What learns nothing keeps nothing.
     assert!(run(23_302, &recipes()[1]).is_ok());
+}
+
+// ------------------------------------------------------------------ the screens
+
+/// The held-out predictions of a partition as splits are those of its fold
+/// ids, to the bit; the statistics add them up in another order.
+#[test]
+fn screens_on_a_partition_as_splits_predict_the_bits_of_its_fold_ids() {
+    let (x, y) = data();
+    let ids: Vec<usize> = (0..24).map(|i| (i * 7) % 5).collect();
+    let folds = || Folds::of_splits(splits_of(&ids), 24).unwrap();
+    let rows = folds().rows;
+    let labels = Labels::Text(
+        y.iter()
+            .map(|v| if *v < 0.5 { "low" } else { "high" }.to_string())
+            .collect(),
+    );
+    let weights: Vec<f64> = (0..24).map(|i| (i % 3) as f64).collect();
+    let near = |a: f64, b: f64| assert!((a - b).abs() <= 1e-14 || a.is_nan() && b.is_nan());
+    for weights in [None, Some(weights)] {
+        let values = |folds| {
+            let (x, y, w) = (x.clone(), y.clone(), weights.clone());
+            let mut s = Screen::new(x, y, None, folds, recipes(), vec![1, 3, 7], false, w).unwrap();
+            while s.step() {}
+            s
+        };
+        let classes = |folds| {
+            let (x, l, w) = (x.clone(), labels.clone(), weights.clone());
+            let o = Pls2Options::default();
+            let mut s = Screen::classes(x, l, None, folds, recipes(), vec![1, 3], o, w).unwrap();
+            while s.step() {}
+            s
+        };
+        let (a, b) = (values(Folds::new(&ids).unwrap()), values(folds()));
+        let (c, d) = (classes(Folds::new(&ids).unwrap()), classes(folds()));
+        for k in 0..recipes().len() {
+            let pairs = a.outcome(k).unwrap().counts.iter();
+            for (a, b) in pairs.zip(&b.outcome(k).unwrap().counts) {
+                let by_row = a.oof.as_ref().unwrap();
+                let by_place: Vec<f64> = rows.iter().map(|&i| by_row[i]).collect();
+                assert_eq!(bits(&by_place), bits(b.oof.as_ref().unwrap()));
+                assert_eq!(bits(&a.fold_rmse), bits(&b.fold_rmse));
+                let (a, b) = (a.result.as_ref().unwrap(), b.result.as_ref().unwrap());
+                assert_eq!(a.rmsec.to_bits(), b.rmsec.to_bits());
+                near(a.rmsecv, b.rmsecv);
+                near(a.r2_cv, b.r2_cv);
+                near(a.slope_cv, b.slope_cv);
+            }
+            let pairs = c.class_outcome(k).unwrap().counts.iter();
+            for (a, b) in pairs.zip(&d.class_outcome(k).unwrap().counts) {
+                let by_row = a.oof.as_ref().unwrap();
+                let by_place: Vec<usize> = rows.iter().map(|&i| by_row[i]).collect();
+                assert_eq!(&by_place, b.oof.as_ref().unwrap());
+                assert_eq!(bits(&a.fold_errors), bits(&b.fold_errors));
+                let (a, b) = (a.result.as_ref().unwrap(), b.result.as_ref().unwrap());
+                near(a.balanced_error_cv, b.balanced_error_cv);
+                near(a.rmsecv, b.rmsecv);
+            }
+        }
+    }
 }

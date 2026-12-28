@@ -18,6 +18,7 @@ use patworks_core::cv::{CvModel, CvResult};
 use patworks_core::linear::RegressionOptions;
 use patworks_core::pls2::Pls2Options;
 use patworks_core::screening::Screen;
+use patworks_core::search::Folds;
 use patworks_core::supervised_pipeline::{cross_validate_chain, Chain};
 use patworks_core::{Mat, Pls};
 
@@ -365,7 +366,7 @@ fn nuisance_spectra_follow_the_columns_or_are_refused() {
         b.x.clone(),
         b.y.clone(),
         Some(b.axis.clone()),
-        &b.folds,
+        Folds::new(&b.folds).unwrap(),
         vec![
             composed,
             chain_with(&format!("[{range},{epo}]"), &[&external]).unwrap(),
@@ -792,7 +793,7 @@ fn class_screens_take_no_step_that_learns_from_responses() {
                 b.x.clone(),
                 labels.clone(),
                 None,
-                &b.folds,
+                Folds::new(&b.folds).unwrap(),
                 vec![chain("[]"), chain(&steps)],
                 vec![1],
                 Pls2Options::default(),

@@ -29,6 +29,19 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
               and the mean of the splits' RMSE; the predictions of the lowest
               pooled RMSE; and of each one or two windows together the lowest
               pooled RMSE and the lowest weighted one
+  screens     screenPLS and screenPLSDA of the spectra as they are, after SNV
+              and after MSC, with 1 to 4 components: the formulas above, and
+              for the classes PLS of their 0/1 columns with the leading left
+              singular vector of X'Y as weights and the nearest mean of the
+              scores. Of all rows fitted together RMSEC and R2; of all held-out
+              appearances RMSECV, R2, bias, SEP, slope and residual SD of the
+              line of the predictions on the references, and for the classes
+              the error rate, the balanced error (1 - the mean recall of the
+              classes held out) and the RMSE of the 0/1 columns, with and
+              without row weights; the rank by runScreen's rules with the
+              limit of one standard error of the splits' errors; and what each
+              row was given by the last split that held it out. A training set
+              that lacks a class has no PLS-DA (null).
   genetic     searchGenetic and fillPopulation of multiIntervalPLSSearch.m
               written from the .m file, on NumPy's RandomState (the generator
               of MATLAB's mt19937ar stream): rand its doubles, randi one of
@@ -159,7 +172,8 @@ def pls1(X, y, count):
     return fits
 
 
-CLASSES = np.array(["a", "b", "c"])[np.minimum(2, 3 * np.array([np.sum(Y < v) for v in Y]) // N)]
+NAMES = np.array(["a", "b", "c"])
+CLASSES = NAMES[np.minimum(2, 3 * np.array([np.sum(Y < v) for v in Y]) // N)]
 
 
 def knn(X, c, seen, neighbors=5):
@@ -242,6 +256,109 @@ def intervals(splits, width=10, components=(1, 2, 3)):
         pools = [np.concatenate(parts) for step in STEPS for parts in held(windows, step)]
         together.append({"intervals": list(windows), "rmse": min(rmse(Y[order], p) for p in pools), "weighted": min(rmse(Y[order], p, WEIGHTS[order]) for p in pools)})
     return {"width": width, "components": list(components), "rows": rows, "predictions": best[1].tolist(), "subsets": together}
+
+
+def plsda_path(X, c, seen, count):
+    """The classes and the values of the 0/1 columns of 1..count components."""
+    group = (c[:, None] == NAMES).astype(float)
+    mean, level = X.mean(axis=0), group.mean(axis=0)
+    E, F, G = X - mean, group - level, seen - mean
+    values, own, new, out = np.tile(level, (len(seen), 1)), [], [], []
+    for _ in range(count):
+        w = np.linalg.svd(E.T @ F, full_matrices=False)[0][:, 0]
+        t, s = E @ w, G @ w
+        p, q = E.T @ t / (t @ t), F.T @ t / (t @ t)
+        E, F, G = E - np.outer(t, p), F - np.outer(t, q), G - np.outer(s, p)
+        values = values + np.outer(s, q)
+        own.append(t), new.append(s)
+        T, S = np.array(own).T, np.array(new).T
+        means = np.array([T[c == k].mean(axis=0) for k in NAMES])
+        out.append((np.argmin(np.linalg.norm(S[:, None] - means, axis=2), axis=1), values))
+    return out
+
+
+def ranked(models, error, tolerance_of, choose_error):
+    """The place of each model (null: none) by runScreen's rules, and the limit."""
+    rows = [i for i, m in enumerate(models) if m is not None]
+    clipped = {i: max(1.0, models[i]["ratio"]) for i in rows}
+    lowest = min(rows, key=lambda i: (models[i][error], i))
+    limit = models[lowest][error] + tolerance_of(models[lowest])
+    front, best = [], np.inf
+    for i in sorted(rows, key=lambda i: (models[i][error], clipped[i], models[i]["components"], i)):
+        if clipped[i] < best - 1e-12:
+            front.append(i)
+            best = clipped[i]
+    slack = 1e-12 if error == "balancedErrorCV" else 0
+    sweet = [i for i in rows if models[i][error] <= limit + slack and models[i]["ratio"] <= 1.25]
+    sweet = sweet or [i for i in front if models[i][error] <= limit + slack]
+    keys = (lambda i: (models[i][error], clipped[i], models[i]["components"])) if choose_error else (lambda i: (models[i]["components"], models[i][error], clipped[i]))
+    order = sorted(rows, key=lambda i: (i not in sweet, *keys(i), i))
+    return {"rank": [order.index(i) + 1 if i in order else None for i in range(len(models))], "sweet": sweet, "limit": limit}
+
+
+def screens(splits):
+    order = np.concatenate([test for _, test in splits])
+    last = {int(row): k for k, row in enumerate(order)}
+    deviation = lambda values: float(np.std(values, ddof=1) / np.sqrt(len(values))) if len(values) > 1 else 0.0
+    out = {}
+    for name in ("values", "classes"):
+        models = {None: [], "weighted": []}
+        for make in (None, SNV, MSC):
+            step = make() if make else None
+            fit = lambda rows: step.fit(X[rows]) if step else None
+            at = lambda rows: step.transform(X[rows]) if step else X[rows]
+            fit(np.arange(N))
+            everything = at(np.arange(N))
+            if name == "values":
+                own = [(everything - xm) @ b + ym for b, xm, ym in pls1(everything, Y, 4)]
+            else:
+                own = plsda_path(everything, CLASSES, everything, 4)
+            parts, whole = [], True
+            for train, test in splits:
+                fit(train)
+                a, b = at(train), at(test)
+                if name == "values":
+                    parts.append([(b - xm) @ c + ym for c, xm, ym in pls1(a, Y[train], 4)])
+                elif len(np.unique(CLASSES[train])) < len(NAMES):
+                    whole = False
+                else:
+                    parts.append(plsda_path(a, CLASSES[train], b, 4))
+            for count in range(1, 5):
+                for key, w in ((None, None), ("weighted", WEIGHTS)):
+                    if not whole:
+                        models[key].append(None)
+                        continue
+                    held = None if w is None else w[order]
+                    if name == "values":
+                        p, cal = np.concatenate([part[count - 1] for part in parts]), own[count - 1]
+                        y = Y[order]
+                        m = {"rmsec": rmse(Y, cal, w), "rmsecv": rmse(y, p, held), "r2Cal": r2(Y, cal, w), "r2CV": r2(y, p, held)}
+                        if w is None:
+                            slope, start = np.polyfit(y, p, 1)
+                            m |= {"biasCV": float(np.mean(p - y)), "sepCV": float(np.std(p - y, ddof=1)), "slopeCV": float(slope), "syxCV": float(np.sqrt(np.sum((p - start - slope * y) ** 2) / (len(y) - 2)))}
+                        errors = [rmse(Y[test], part[count - 1], None if w is None else w[test]) for (_, test), part in zip(splits, parts) if w is None or w[test].sum() > 0]
+                    else:
+                        codes = np.searchsorted(NAMES, CLASSES)
+                        p, values = np.concatenate([part[count - 1][0] for part in parts]), np.vstack([part[count - 1][1] for part in parts])
+                        cal, fitted = own[count - 1]
+                        v, held = (np.ones(N), np.ones(len(order))) if w is None else (w, held)
+                        columns = (codes[:, None] == np.arange(len(NAMES))).astype(float)
+                        recall = lambda rows, p: float(np.mean([np.average(p[codes[rows] == k] == k, weights=v[rows][codes[rows] == k]) for k in np.unique(codes[rows]) if v[rows][codes[rows] == k].sum() > 0]))
+                        spread = lambda rows, values: float(np.mean(np.sqrt(np.average((values - columns[rows]) ** 2, axis=0, weights=v[rows]))))
+                        m = {"errorRateCal": float(np.average(cal != codes, weights=v)), "errorRateCV": float(np.average(p != codes[order], weights=held)), "balancedErrorCV": 1 - recall(order, p), "rmsec": spread(np.arange(N), fitted), "rmsecv": spread(order, values)}
+                        errors = [1 - recall(test, part[count - 1][0]) for (_, test), part in zip(splits, parts) if v[test].sum() > 0]
+                    m |= {"components": count, "ratio": m["rmsec"] and m["rmsecv"] / m["rmsec"], "standardError": deviation(errors)}
+                    if w is None:
+                        m["held"] = [None if i not in last else float(p[last[i]]) if name == "values" else str(NAMES[p[last[i]]]) for i in range(N)]
+                    models[key].append(m)
+        error = "rmsecv" if name == "values" else "balancedErrorCV"
+        entry = {"models": models[None], "weighted": models["weighted"]}
+        if any(models[None]):
+            entry["oneSE"] = ranked(models[None], error, lambda m: m["standardError"], False)
+            entry["weightedOneSE"] = ranked(models["weighted"], error, lambda m: m["standardError"], False)
+            entry["lowest"] = ranked(models[None], error, lambda m: 0.05 * m[error] if name == "values" else 0.02, True)
+        out[name] = entry
+    return out
 
 
 def genetic(score, count, least, most, budget=200, size=12, generations=8, mutation=None, seed=2300, maximize=False):
@@ -400,6 +517,7 @@ def main():
         ).fit(X, Y)
         entry["gridSearchCV"] = {"mean": (-search.cv_results_["mean_test_score"]).tolist(), "bestIndex": int(np.argmax(search.cv_results_["mean_test_score"]))}
         entry["intervals"] = intervals(splits)
+        entry["screens"] = screens(splits)
         entry["classifiers"] = {}
         entry["classifierGrids"] = {}
         for how, settings in SETTINGS.items():

@@ -46,6 +46,8 @@ Sources in the PATworks repository (tests/):
                          not cut a specimen.
   MultiIntervalSearchTest.m  the genetic search: the same twice, and within its
                          limits.
+  AuditModelFixesTest.m  screenPLS on two repeats of three folds: least squares
+                         on each training set, every held-out row counted.
   ParallelPathSearchTest.m  splits that overlap and leave rows out. (The test
                          gives them to plsPathSearch: its counts are used.)
   PairedModelComparisonTest.m  a nested validation and a cross-validation on
@@ -139,6 +141,26 @@ def nested(root):
                           "t.verifyEqual(comparison.Summary.DeltaRMSE,0,AbsTol=1e-12);"),
             "X": np.column_stack([x, np.cos(x), np.sin(x / 2)]).tolist(), "y": (x + np.cos(x)).tolist(), "design": {"method": "venetian", "numFolds": 4}, "within": 1e-12,
         },
+    }
+
+
+def screen(root):
+    """screenPLS on two repeats of three folds."""
+    name, t = "AuditModelFixesTest.m", np.arange(1, 13)
+    X = np.column_stack([np.sin(0.9 * t), np.cos(1.7 * t), np.sin(2.3 * t + 1)])
+    blocks = [[*range(4)], [*range(4, 8)], [*range(8, 12)], [*range(0, 12, 3)], [*range(1, 12, 3)], [*range(2, 12, 3)]]
+    return {
+        "source": [
+            pin(root, name, "function screenPLSPoolsEveryRepeatOfARepeatedDesign", "Y = [X*[1; -2; 0.5] + 0.3*sin(5.1*t), 10*(X*[0.2; 1; -1]) + 2*cos(3.3*t)];", "blocks = {1:4, 5:8, 9:12, 1:3:12, 2:3:12, 3:3:12};",
+                "splits(k).TrainIndices = setdiff((1:n).', blocks{k}.');", "stages = {{[]}, {[], patworks.preprocessing.MeanCenter()}};", "result = patworks.modelSelection.screenPLS(stages, [1 3], X, Y, ...",
+                "testCase.verifyEqual(raw.RMSECV, expectedRMSECV, RelTol=1e-9);", "testCase.verifyEqual(centred.RMSECV, expectedRMSECV, RelTol=1e-9);", "testCase.verifyEqual(raw.RMSEC, expectedRMSEC, RelTol=1e-9);",
+                "testCase.verifyEqual(outOfFold, lastRepeat, AbsTol=1e-9);"),
+            pin(root, name, "function X = wavePredictors(n)", "X = [sin(0.9*t), cos(1.7*t), sin(2.3*t + 1)];"),
+            pin(root, name, "function [prediction, truth] = olsHeldOut(X, Y, splits)", "coefficients = [ones(numel(trainRows), 1), X(trainRows, :)] \\ Y(trainRows, :);"),
+        ],
+        "note": "Of each response by itself, as the screen here takes one.",
+        "X": X.tolist(), "Y": np.column_stack([X @ [1, -2, 0.5] + 0.3 * np.sin(5.1 * t), 10 * (X @ [0.2, 1, -1]) + 2 * np.cos(3.3 * t)]).T.tolist(),
+        "splits": [{"trainIndices": [i for i in range(12) if i not in block], "testIndices": block} for block in blocks], "components": [1, 3], "relativeWithin": 1e-9,
     }
 
 
@@ -270,6 +292,7 @@ def main():
         },
         "nested": nested(root),
         "intervals": interval_searches(root),
+        "screen": screen(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/searches_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")
