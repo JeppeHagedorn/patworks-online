@@ -10941,6 +10941,40 @@ export class Pls2Model {
         return ret >>> 0;
     }
     /**
+     * The most independent rows that `coef` can have.
+     * @returns {number}
+     */
+    get coefficientRank() {
+        const ret = wasm.pls2model_coefficientRank(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * `PlsModel.selectivityRatio`, on the coefficients of all responses
+     * together.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} threshold
+     * @param {boolean} center
+     * @returns {FeatureScores}
+     */
+    selectivityRatio(x, rows, threshold, center) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.pls2model_selectivityRatio(retptr, this.__wbg_ptr, ptr0, len0, rows, threshold, center);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return FeatureScores.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * Components extracted before the PATworks stopping rule fired.
      * @returns {number}
      */
@@ -10976,6 +11010,26 @@ export class Pls2Model {
                 throw takeObject(r1);
             }
             return Pls2Model.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `PlsModel.vip`, pooled over the responses.
+     * @param {number} threshold
+     * @returns {FeatureScores}
+     */
+    vip(threshold) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pls2model_vip(retptr, this.__wbg_ptr, threshold);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return FeatureScores.__wrap(r0);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -11194,6 +11248,55 @@ export class Pls2Model {
             var v2 = getArrayF64FromWasm0(r0, r1).slice();
             wasm.__wbindgen_export_1(r0, r1 * 8, 8);
             return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * As `PlsModel.limitOfDetection`, a list with one result for each of
+     * `responses` (places from 0). `y`, `cv`, `test_y` and `test_pred` have
+     * a column for every response of the model, row by row; the option
+     * `responseVariance` is a number, or a list with one for each of them.
+     * @param {Float64Array} z
+     * @param {number} rows
+     * @param {Float64Array} y
+     * @param {Uint32Array} responses
+     * @param {string} options_json
+     * @param {Float64Array} blank
+     * @param {number} blank_rows
+     * @param {Float64Array} cv
+     * @param {Float64Array} test_y
+     * @param {Float64Array} test_pred
+     * @param {boolean} has_test
+     * @returns {Packed}
+     */
+    limitsOfDetection(z, rows, y, responses, options_json, blank, blank_rows, cv, test_y, test_pred, has_test) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(z, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArray32ToWasm0(responses, wasm.__wbindgen_export_0);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passStringToWasm0(options_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len3 = WASM_VECTOR_LEN;
+            const ptr4 = passArrayF64ToWasm0(blank, wasm.__wbindgen_export_0);
+            const len4 = WASM_VECTOR_LEN;
+            const ptr5 = passArrayF64ToWasm0(cv, wasm.__wbindgen_export_0);
+            const len5 = WASM_VECTOR_LEN;
+            const ptr6 = passArrayF64ToWasm0(test_y, wasm.__wbindgen_export_0);
+            const len6 = WASM_VECTOR_LEN;
+            const ptr7 = passArrayF64ToWasm0(test_pred, wasm.__wbindgen_export_0);
+            const len7 = WASM_VECTOR_LEN;
+            wasm.pls2model_limitsOfDetection(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, blank_rows, ptr5, len5, ptr6, len6, ptr7, len7, has_test);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return Packed.__wrap(r0);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }

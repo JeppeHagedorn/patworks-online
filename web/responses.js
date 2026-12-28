@@ -58,18 +58,17 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
   };
   const NOT_FINITE = "MATLAB:validators:mustBeFinite";
 
-  /** The references of `dataset` for `fitted`, row by row in the order of its responses, which are found by name. */
-  const referencesOf = (fitted, dataset, what) => {
+  /** The references of `dataset`, which the caller calls `called`, for `fitted`, row by row in the order of its responses, which are found by name. `some`: what to do with a few of them, written with the name of one. */
+  const referencesOf = (fitted, dataset, what, called = "data", some = (name) => `For some of them: pw.evaluate(data.response(${name}), predictions.response(${name})).`) => {
     checkModelData(fitted, dataset, what);
     const { responseNames: names } = fitted;
     const known = names.filter((name) => dataset.responseNames.some((other) => other.normalize("NFC") === name.normalize("NFC")));
     if (known.length < names.length) {
-      const some = JSON.stringify(known[0] ?? "...");
-      throw new PatworksError("UNKNOWN_RESPONSE", `${what} needs the references of all that the model predicts, ${countedResponses(names)}, and data has ${dataset.responseNames.filter(Boolean).map((name) => JSON.stringify(name)).join(", ") || "none"}. For some of them: pw.evaluate(data.response(${some}), predictions.response(${some})).`, { id: "patworks:data:UnknownResponse", responses: dataset.responseNames });
+      throw new PatworksError("UNKNOWN_RESPONSE", `${what} needs the references of all that the model predicts, ${countedResponses(names)}, and ${called} has ${dataset.responseNames.filter(Boolean).map((name) => JSON.stringify(name)).join(", ") || "none"}. ${some(JSON.stringify(known[0] ?? "..."))}`, { id: "patworks:data:UnknownResponse", responses: dataset.responseNames });
     }
     const at = responsePositions(dataset, names);
     const ids = lacking(dataset, names);
-    if (ids.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${ids.join(", ")}. Leave them out with data.whereReferences(${names.length < dataset.responseNames.length ? "model.responseNames" : ""}).`, { ids, id: NOT_FINITE });
+    if (ids.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${ids.join(", ")}. Leave them out with ${called}.whereReferences(${names.length < dataset.responseNames.length ? "model.responseNames" : ""}).`, { ids, id: NOT_FINITE });
     const { Y, rows, responseNames } = dataset;
     return Float64Array.from({ length: rows * names.length }, (_, k) => Y[Math.floor(k / names.length) * responseNames.length + at[k % names.length]]);
   };
@@ -188,13 +187,14 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     }
   }
 
-  // What else a fitted pipeline of one response has: what it tells of its steps, its scores and dispose() hold here too, the rest is still to come.
+  // What else a fitted pipeline of one response has. These hold here too: what it tells of its steps, its scores and dispose(), and vip() and selectivityRatio(), which are of all responses together as those of a plsda() are of all classes. The rest is still to come.
+  const ALIKE = ["transform", "vip", "selectivityRatio", "dispose"];
   for (const [name, property] of Object.entries(Object.getOwnPropertyDescriptors(FittedPipeline.prototype))) {
     if (Object.hasOwn(FittedSeveralPipeline.prototype, name)) continue;
     const later = async function () {
       throw new PatworksError("UNSUPPORTED_MODEL", `${name}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response(${JSON.stringify(this.responseNames[0])}) for it.`);
     };
-    Object.defineProperty(FittedSeveralPipeline.prototype, name, property.get || name === "transform" || name === "dispose" ? property : { ...property, value: later });
+    Object.defineProperty(FittedSeveralPipeline.prototype, name, property.get || ALIKE.includes(name) ? property : { ...property, value: later });
   }
 
   /**
@@ -637,5 +637,5 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     return [`${lacking.length} of ${splits.length} splits test samples of a class that is not among their training samples (${lacking.slice(0, 5).join("; ")}${more}), which no model can predict.`];
   }
 
-  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, searchScores, sharedFits, together, unlearned, unscored };
+  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, referencesOf, searchScores, sharedFits, together, unlearned, unscored };
 }

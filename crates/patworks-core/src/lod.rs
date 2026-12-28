@@ -19,14 +19,19 @@
 //! numerical rank of the scores); the default `var_y` the calibration
 //! residual sum of squares over `n - r - 1`. The pseudounivariate limit is
 //! the classical univariate limit of the line of predicted on reference
-//! values. The model is one response here (PLS1, PCR or MLR); PATworks'
-//! `Response` option has nothing to choose.
+//! values.
+//!
+//! A model of several responses ([`LodModel::Pls2`]) has one geometry (scores,
+//! leverages, spectral variance) and limits for each response, from its own
+//! regression vector, fitted values and reference-error variance
+//! ([`limits_of_detection`]). [`limit_of_detection`] is that of one response.
 
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::mlr::Mlr;
 use crate::pcr::Pcr;
 use crate::pls::Pls;
+use crate::pls2::Pls2;
 use crate::svd::svd_econ;
 
 /// The model's final estimator (after the preprocessing, which the caller
@@ -34,6 +39,7 @@ use crate::svd::svd_econ;
 #[derive(Clone, Copy, Debug)]
 pub enum LodModel<'a> {
     Pls(&'a Pls),
+    Pls2(&'a Pls2),
     Pcr(&'a Pcr),
     Mlr(&'a Mlr),
 }
@@ -48,7 +54,9 @@ pub struct LodOptions {
     pub spectral_variance: Option<f64>,
     /// Blank spectra after the preprocessing.
     pub blank: Option<Mat>,
-    pub response_variance: Option<f64>,
+    /// One value for every response, or one for all.
+    pub response_variance: Option<Vec<f64>>,
+    /// Rows x responses, row by row, as the matrices of `test`.
     pub cv_predictions: Option<Vec<f64>>,
     /// Independent test set: reference values and the model's predictions.
     pub test: Option<(Vec<f64>, Vec<f64>)>,
@@ -72,7 +80,7 @@ impl Default for LodOptions {
     }
 }
 
-/// The result for the one response (PATworks' fields, scalars).
+/// The result for one response (PATworks' fields, scalars).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lod {
     pub lod_min: f64,
@@ -107,23 +115,33 @@ fn eps_of(x: f64) -> f64 {
     crate::linear::spacing(x)
 }
 
+/// `Z - inverseTransform(scores)` of a PLS.
+fn pls_residuals(z: &Mat, scores: &Mat, loadings: &Mat, mean: &[f64], std: &[f64]) -> Mat {
+    let mut e = z.clone();
+    for i in 0..z.rows {
+        for j in 0..z.cols {
+            let mut s = 0.0;
+            for c in 0..scores.cols {
+                s += scores.get(i, c) * loadings.get(j, c);
+            }
+            e.data[i * z.cols + j] = z.get(i, j) - (s * std[j] + mean[j]);
+        }
+    }
+    e
+}
+
 /// Scores spanning the model, X residuals (`None` for MLR) and whether the
 /// model has an intercept: `geometry` of limitOfDetection.m.
 fn geometry(model: LodModel, z: &Mat) -> Result<(Mat, Option<Mat>, bool)> {
     match model {
-        LodModel::Pls(pls) => {
-            let scores = pls.transform(z)?;
-            let a = scores.cols;
-            let mut e = z.clone();
-            for i in 0..z.rows {
-                for j in 0..z.cols {
-                    let mut s = 0.0;
-                    for c in 0..a {
-                        s += scores.get(i, c) * pls.x_loadings.get(j, c);
-                    }
-                    e.data[i * z.cols + j] = z.get(i, j) - (s * pls.x_std[j] + pls.x_mean[j]);
-                }
-            }
+        LodModel::Pls(m) => {
+            let scores = m.transform(z)?;
+            let e = pls_residuals(z, &scores, &m.x_loadings, &m.x_mean, &m.x_std);
+            Ok((scores, Some(e), true))
+        }
+        LodModel::Pls2(m) => {
+            let scores = m.transform(z)?;
+            let e = pls_residuals(z, &scores, &m.x_loadings, &m.x_mean, &m.x_std);
             Ok((scores, Some(e), true))
         }
         LodModel::Pcr(pcr) => {
@@ -159,19 +177,24 @@ fn geometry(model: LodModel, z: &Mat) -> Result<(Mat, Option<Mat>, bool)> {
     }
 }
 
-fn predict(model: LodModel, z: &Mat) -> Result<Vec<f64>> {
-    match model {
+/// Rows x responses.
+fn predict(model: LodModel, z: &Mat) -> Result<Mat> {
+    let one = match model {
+        LodModel::Pls2(m) => return m.predict(z),
         LodModel::Pls(m) => m.predict(z),
         LodModel::Pcr(m) => m.predict(z),
         LodModel::Mlr(m) => m.predict(z),
-    }
+    }?;
+    Mat::new(z.rows, 1, one)
 }
 
-fn coef(model: LodModel<'_>) -> &[f64] {
+/// The regression vector of each response.
+fn coefficients(model: LodModel<'_>) -> Vec<&[f64]> {
     match model {
-        LodModel::Pls(m) => &m.coef,
-        LodModel::Pcr(m) => &m.coef,
-        LodModel::Mlr(m) => &m.coef,
+        LodModel::Pls2(m) => (0..m.coef.rows).map(|k| m.coef.row(k)).collect(),
+        LodModel::Pls(m) => vec![&m.coef],
+        LodModel::Pcr(m) => vec![&m.coef],
+        LodModel::Mlr(m) => vec![&m.coef],
     }
 }
 
@@ -237,24 +260,41 @@ fn error(id: &'static str, message: &str) -> Error {
     Error::new(id, message)
 }
 
-/// `limitOfDetection(model, Z, Y, ...)` with `z` the calibration spectra as
-/// the final estimator sees them (after the preprocessing) and `y` the
-/// reference values.
+/// [`limits_of_detection`] of a model of one response, whose reference values
+/// are `y`.
 pub fn limit_of_detection(
     model: LodModel,
     z: &Mat,
     y: &[f64],
     options: &LodOptions,
 ) -> Result<Lod> {
+    let y = Mat::new(y.len(), 1, y.to_vec())?;
+    Ok(limits_of_detection(model, z, &y, &[0], options)?.remove(0))
+}
+
+/// `limitOfDetection(model, Z, Y, ...)` with `z` the calibration spectra as
+/// the final estimator sees them (after the preprocessing) and `y` the
+/// reference values of all its responses, one column each. `responses`: the
+/// columns whose limits are asked for (PATworks' `Response`, from 0), each
+/// once.
+pub fn limits_of_detection(
+    model: LodModel,
+    z: &Mat,
+    y: &Mat,
+    responses: &[usize],
+    options: &LodOptions,
+) -> Result<Vec<Lod>> {
     let n = z.rows;
     let p = z.cols;
-    if n != y.len() || n < 3 {
+    let coef = coefficients(model);
+    let q = coef.len();
+    if n != y.rows || n < 3 || y.cols != q {
         return Err(error(
             "patworks:metrics:LODCalibration",
             "Supply matching calibration rows and all fitted response columns.",
         ));
     }
-    if !z.is_finite() || y.iter().any(|v| !v.is_finite()) {
+    if !z.is_finite() || !y.is_finite() {
         return Err(error(
             "MATLAB:validators:mustBeFinite",
             "X and Y must be finite.",
@@ -353,8 +393,33 @@ pub fn limit_of_detection(
         }
     };
 
-    let (vy, vy_source) = match options.response_variance {
-        Some(v) => (v, "value"),
+    let misfit = |m: &[f64], rows: usize| m.len() != rows * q;
+    if let Some((y_test, test_pred)) = &options.test {
+        if misfit(y_test, y_test.len() / q) || test_pred.len() != y_test.len() {
+            return Err(error(
+                "patworks:metrics:LODTestResponses",
+                "Supply one complete YTest matrix matching XTest.",
+            ));
+        }
+    }
+    // For each response the sum of the squared differences of two matrices.
+    let squares = |a: &[f64], b: &[f64]| -> Vec<f64> {
+        (0..q)
+            .map(|k| {
+                let of = |m: &[f64]| m.iter().skip(k).step_by(q).copied().collect::<Vec<_>>();
+                of(a).iter().zip(of(b)).map(|(a, b)| (a - b).powi(2)).sum()
+            })
+            .collect()
+    };
+    let (vy, vy_source) = match &options.response_variance {
+        Some(v) if v.len() == 1 => (vec![v[0]; q], "value"),
+        Some(v) if v.len() == q => (v.clone(), "value"),
+        Some(_) => {
+            return Err(error(
+                "patworks:metrics:LODResponseVariance",
+                "ResponseVariance must be scalar or one value per fitted response.",
+            ))
+        }
         None => {
             if options.legacy {
                 let Some((y_test, test_pred)) = &options.test else {
@@ -364,16 +429,20 @@ pub fn limit_of_detection(
                     ));
                 };
                 let d: Vec<f64> = y_test.iter().zip(test_pred).map(|(a, b)| a - b).collect();
-                (sample_variance(&d), "legacy-test-residual")
+                let d = Mat::new(d.len() / q, q, d)?;
+                (
+                    (0..q).map(|k| sample_variance(&d.column(k))).collect(),
+                    "legacy-test-residual",
+                )
             } else if let Some(cv) = &options.cv_predictions {
-                if cv.len() != n {
+                if misfit(cv, n) {
                     return Err(error(
                         "patworks:metrics:LODCVPredictions",
                         "CVPredictions must match calibration responses.",
                     ));
                 }
                 (
-                    y.iter().zip(cv).map(|(a, b)| (a - b).powi(2)).sum::<f64>() / n as f64,
+                    squares(&y.data, cv).iter().map(|s| s / n as f64).collect(),
                     "cv",
                 )
             } else {
@@ -385,19 +454,28 @@ pub fn limit_of_detection(
                     ));
                 }
                 (
-                    y.iter()
-                        .zip(&prediction)
-                        .map(|(a, b)| (a - b).powi(2))
-                        .sum::<f64>()
-                        / dof,
+                    squares(&y.data, &prediction.data)
+                        .iter()
+                        .map(|s| s / dof)
+                        .collect(),
                     "calibration-residual",
                 )
             }
         }
     };
 
+    if responses
+        .iter()
+        .enumerate()
+        .any(|(i, k)| *k >= q || responses[..i].contains(k))
+    {
+        return Err(error(
+            "patworks:metrics:LODResponseColumns",
+            "Response must contain unique fitted response indices.",
+        ));
+    }
     let nan = f64::NAN;
-    let mut out = Lod {
+    let shared = Lod {
         lod_min: nan,
         lod_max: nan,
         loq_min: nan,
@@ -412,7 +490,7 @@ pub fn limit_of_detection(
         sensitivity: nan,
         analytical_sensitivity: nan,
         spectral_variance: vx,
-        response_variance: vy,
+        response_variance: nan,
         pseudo_variance: nan,
         pseudo_slope: nan,
         defined: false,
@@ -421,13 +499,49 @@ pub fn limit_of_detection(
         num_model_variables: p,
         geometry_rank: r,
         multiplier,
-        leverage: leverage.clone(),
+        leverage,
         spectral_variance_source: vx_source,
         response_variance_source: vy_source,
     };
 
-    let yh = &prediction;
-    let normb = norm(coef(model));
+    Ok(responses
+        .iter()
+        .map(|&k| {
+            let test = options.test.as_ref().map(|(y_test, test_pred)| {
+                let of = |m: &[f64]| m.iter().skip(k).step_by(q).copied().collect::<Vec<_>>();
+                (of(y_test), of(test_pred))
+            });
+            let out = Lod {
+                response_variance: vy[k],
+                ..shared.clone()
+            };
+            of_response(
+                out,
+                &basis,
+                coef[k],
+                (&y.column(k), &prediction.column(k)),
+                test,
+                options,
+            )
+        })
+        .collect())
+}
+
+/// The limits of one response in `out`, which has the geometry of the model
+/// and the variances: from its regression vector `coef`, its reference and
+/// fitted values and those of a test set.
+fn of_response(
+    mut out: Lod,
+    basis: &[Vec<f64>],
+    coef: &[f64],
+    (y, yh): (&[f64], &[f64]),
+    test: Option<(Vec<f64>, Vec<f64>)>,
+    options: &LodOptions,
+) -> Lod {
+    let n = y.len();
+    let normb = norm(coef);
+    let leverage = &out.leverage;
+    let (multiplier, vx, vy) = (out.multiplier, out.spectral_variance, out.response_variance);
     let (location, yc, ynorm) = if options.legacy {
         let location = mean(y);
         let yc: Vec<f64> = y.iter().map(|v| v - location).collect();
@@ -447,11 +561,11 @@ pub fn limit_of_detection(
     };
     if ynorm == 0.0 || normb == 0.0 {
         out.reason = "constant-response-or-zero-sensitivity";
-        return Ok(out);
+        return out;
     }
     let low = (location / ynorm).powi(2);
     let high = if options.legacy {
-        low + mean(&leverage)
+        low + mean(leverage)
     } else {
         let worst = leverage
             .iter()
@@ -479,8 +593,8 @@ pub fn limit_of_detection(
     out.pseudo_variance = variance;
     out.pseudo_slope = slope;
     out.pseudo_h0 = pseudo_h0;
-    if let Some((y_test, test_pred)) = &options.test {
-        let [t, _, _, h] = pseudo(y_test, test_pred, multiplier, low, options.legacy);
+    if let Some((y_test, test_pred)) = test {
+        let [t, _, _, h] = pseudo(&y_test, &test_pred, multiplier, low, options.legacy);
         out.test_pseudounivariate_lod = t;
         out.test_pseudo_h0 = h;
     }
@@ -488,5 +602,5 @@ pub fn limit_of_detection(
     if !pu.is_finite() {
         out.reason = "pseudounivariate-slope-or-degrees-undefined";
     }
-    Ok(out)
+    out
 }

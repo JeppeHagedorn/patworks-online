@@ -10,7 +10,9 @@
 //! cols, pages]}` pages of such matrices and `{"?": [offset, rows, cols]}` a
 //! matrix of flags (0 or 1). `web/patworks.js` unpacks them.
 
-use crate::{js_error, matrix_of, parse_steps, whole, JsError, MlrModel, PcrModel, PlsModel};
+use crate::{
+    js_error, matrix_of, parse_steps, whole, JsError, MlrModel, PcrModel, Pls2Model, PlsModel,
+};
 use patworks_core as core;
 use patworks_core::bootstrap::{
     self, Alignment, BootstrapOptions, IntervalMethod, Jackknife, Kind, ProcrustesMode, Quantity,
@@ -18,7 +20,7 @@ use patworks_core::bootstrap::{
 };
 use patworks_core::conformal::{self, Calibration, Method};
 use patworks_core::json::Value;
-use patworks_core::lod::{self, LodModel, LodOptions};
+use patworks_core::lod::{self, Lod, LodModel, LodOptions};
 use patworks_core::paired_comparison::{self, Appearance};
 use patworks_core::Mat;
 use wasm_bindgen::prelude::*;
@@ -258,7 +260,10 @@ fn lod_options(json: &str) -> Result<LodOptions, JsError> {
         o.loq_factor = v;
     }
     o.spectral_variance = num("spectralVariance");
-    o.response_variance = num("responseVariance");
+    o.response_variance = match value.get_ci("responseVariance") {
+        Some(Value::Array(list)) => list.iter().map(Value::as_f64).collect(),
+        other => other.and_then(Value::as_f64).map(|v| vec![v]),
+    };
     o.legacy = value
         .get_ci("legacy")
         .and_then(Value::as_bool)
@@ -272,7 +277,8 @@ fn run_lod(
     z: &[f64],
     rows: f64,
     cols: f64,
-    y: &[f64],
+    y: &Mat,
+    responses: &[usize],
     options_json: &str,
     blank: &[f64],
     blank_rows: f64,
@@ -280,7 +286,7 @@ fn run_lod(
     test_y: &[f64],
     test_pred: &[f64],
     has_test: bool,
-) -> Result<Packed, JsError> {
+) -> Result<Vec<Lod>, JsError> {
     let z = matrix_of(z, rows, cols)?;
     let mut o = lod_options(options_json)?;
     let blank_rows = whole("blank rows", blank_rows, 0)?;
@@ -293,9 +299,11 @@ fn run_lod(
     if has_test {
         o.test = Some((test_y.to_vec(), test_pred.to_vec()));
     }
-    let r = lod::limit_of_detection(model, &z, y, &o).map_err(js_error)?;
-    let mut p = Packer::default();
-    let tree = obj(vec![
+    lod::limits_of_detection(model, &z, y, responses, &o).map_err(js_error)
+}
+
+fn lod_tree(r: &Lod, p: &mut Packer) -> Value {
+    obj(vec![
         ("lodMin", p.num(r.lod_min)),
         ("lodMax", p.num(r.lod_max)),
         ("loqMin", p.num(r.loq_min)),
@@ -331,8 +339,7 @@ fn run_lod(
         ("leverage", p.vector(&r.leverage)),
         ("spectralVarianceSource", text(r.spectral_variance_source)),
         ("responseVarianceSource", text(r.response_variance_source)),
-    ]);
-    Ok(p.finish(tree))
+    ])
 }
 
 macro_rules! lod_binding {
@@ -362,12 +369,13 @@ macro_rules! lod_binding {
                 test_pred: &[f64],
                 has_test: bool,
             ) -> Result<Packed, JsError> {
-                run_lod(
+                let limits = run_lod(
                     LodModel::$variant(&self.0),
                     z,
                     rows,
                     cols,
-                    y,
+                    &matrix_of(y, y.len() as f64, 1.0)?,
+                    &[0],
                     options_json,
                     blank,
                     blank_rows,
@@ -375,7 +383,10 @@ macro_rules! lod_binding {
                     test_y,
                     test_pred,
                     has_test,
-                )
+                )?;
+                let mut p = Packer::default();
+                let tree = lod_tree(&limits[0], &mut p);
+                Ok(p.finish(tree))
             }
         }
     };
@@ -384,6 +395,50 @@ macro_rules! lod_binding {
 lod_binding!(PlsModel, Pls);
 lod_binding!(PcrModel, Pcr);
 lod_binding!(MlrModel, Mlr);
+
+#[wasm_bindgen]
+impl Pls2Model {
+    /// As `PlsModel.limitOfDetection`, a list with one result for each of
+    /// `responses` (places from 0). `y`, `cv`, `test_y` and `test_pred` have
+    /// a column for every response of the model, row by row; the option
+    /// `responseVariance` is a number, or a list with one for each of them.
+    #[wasm_bindgen(js_name = limitsOfDetection)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn limits_of_detection(
+        &self,
+        z: &[f64],
+        rows: f64,
+        y: &[f64],
+        responses: &[u32],
+        options_json: &str,
+        blank: &[f64],
+        blank_rows: f64,
+        cv: &[f64],
+        test_y: &[f64],
+        test_pred: &[f64],
+        has_test: bool,
+    ) -> Result<Packed, JsError> {
+        let responses: Vec<usize> = responses.iter().map(|&k| k as usize).collect();
+        let limits = run_lod(
+            LodModel::Pls2(&self.0),
+            z,
+            rows,
+            self.0.num_features() as f64,
+            &matrix_of(y, rows, self.0.num_responses() as f64)?,
+            &responses,
+            options_json,
+            blank,
+            blank_rows,
+            cv,
+            test_y,
+            test_pred,
+            has_test,
+        )?;
+        let mut p = Packer::default();
+        let tree = Value::Array(limits.iter().map(|r| lod_tree(r, &mut p)).collect());
+        Ok(p.finish(tree))
+    }
+}
 
 // ------------------------------------------------------------------ paired comparison
 

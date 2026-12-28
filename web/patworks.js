@@ -3766,6 +3766,7 @@ class FittedPipeline {
    * features' names, here and in `selected`.
    * Of a plsda() it is of all classes together: which variables separate them,
    * not which class one speaks for; with a single class every score is NaN.
+   * Of a pls() of several responses it is of all of them together.
    * Other models are refused (UNSUPPORTED_MODEL).
    */
   async vip(options = {}) {
@@ -3780,8 +3781,8 @@ class FittedPipeline {
   /**
    * Selectivity ratio (patworks.featureSelection.SRSelector; Rajalahti et
    * al. 2009) of a fitted pls() or plsda() pipeline: target projection of the
-   * preprocessed calibration rows on the regression vector (of a plsda() on
-   * those of all classes together), explained over residual variance per
+   * preprocessed calibration rows on the regression vector (of a plsda() or of
+   * several responses on all of them together), explained over residual variance per
    * variable. `center` (default true) centres the
    * rows on their column means first. Variables above `threshold` (default
    * 1) are selected. Same result as vip(), with method "sr" and `center`.
@@ -7713,7 +7714,7 @@ export function checkMetadataFunction(func, input, { metadata = {}, preserveFeat
 
 // ------------------------------------------------------------ variogram
 
-const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, declaredModel, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, sameScore, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
+const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, declaredModel, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, predictedValues, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, responsePositions, rowsTogether, rowWeights, sameAxis, sameScore, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
 /** The variogram of a series measured at equal intervals, and Gy's sampling-error variances: (series, { maxLag: null, relative: true, mass: null, ... }). See studies.js. */
 export async function variogram(...args) {
   return viaPart(surveyPart, "variogram", args);
@@ -10584,7 +10585,7 @@ class FittedConformal {
 
 // ------------------------------------------------------------ limit of detection
 
-/** The detection and quantitation limits of a fitted pls(), pcr() or mlr() pipeline (Allegrini and Olivieri 2014): (fitted, calibration, { multiplier: 3.3, alpha, beta, loqFactor, blankSpectra, ... }). See studies.js. */
+/** The detection and quantitation limits of a fitted pls(), pcr() or mlr() pipeline (Allegrini and Olivieri 2014), of each response of several: (fitted, calibration, { multiplier: 3.3, alpha, beta, loqFactor, blankSpectra, ... }). See studies.js. */
 export async function limitOfDetection(...args) {
   return viaPart(surveyPart, "limitOfDetection", args);
 }
@@ -17881,11 +17882,10 @@ export function imputedCrossValidate(template, dataset, options = {}) {
 
 /** The fitted pls() or plsda() pipeline a selector step is built from (PATworks fittedPLS). */
 function fittedPls(model, what) {
-  oneResponseModel(model, what);
   const refuse = (message) => {
     throw new PatworksError("INVALID_OPTION", `${what} needs a ${message}. (patworks:featureSelection:InvalidModel)`, { id: "patworks:featureSelection:InvalidModel" });
   };
-  if (!(model instanceof FittedPipeline || model instanceof FittedClassifier)) refuse(`fitted pls() or plsda() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}`);
+  if (!(model instanceof FittedPipeline || model instanceof FittedClassifier || isSeveral(model))) refuse(`fitted pls() or plsda() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}`);
   if (!model.model) throw new PatworksError("STALE_HANDLE", `${what}: this fitted pipeline was disposed.`);
   if (model.modelType !== "pls1" && model.modelType !== "plsda") refuse(`pipeline ending with pls() or plsda(); this one ends with ${MODELS[model.modelType].name}`);
   return model;
@@ -17919,9 +17919,9 @@ export function vipSelector(model, options = {}) {
  * selectivity ratio of the rows reaching the step on the regression vector
  * of the fitted pls() pipeline `model` (kept in the step as `coef`), variables
  * with a ratio strictly above `threshold` (default 1) kept; `center` (default
- * true) centres those rows first. Of a plsda() `coef` is a list of vectors, one
- * per class, and `rank` how many of them are independent. Not refitted, so not cross-validated (as
- * vipSelector).
+ * true) centres those rows first. Of a plsda(), or of several responses, `coef`
+ * is a list of vectors, one per class or response, and `rank` how many of them
+ * can be independent. Not refitted, so not cross-validated (as vipSelector).
  */
 export function srSelector(model, options = {}) {
   onlyOptions("srSelector()", options, ["threshold", "center"], ["center"]);
@@ -17929,10 +17929,12 @@ export function srSelector(model, options = {}) {
   checkThreshold(threshold);
   const m = fittedPls(model, "srSelector()");
   const step = { op: "SRSelector", version: 1, threshold, center };
-  if (m.modelType === "pls1") return Object.freeze({ ...step, coef: Array.from(m.coef) });
-  const { coef, coefficientRank: rank } = m.model;
-  const p = coef.length / m.classes.length;
-  return Object.freeze({ ...step, coef: m.classes.map((_, k) => Array.from(coef.subarray(k * p, (k + 1) * p))), rank });
+  const of = m.classes ?? m.responseNames;
+  if (!of) return Object.freeze({ ...step, coef: Array.from(m.coef) });
+  const coef = m.coef ?? m.model.coef;
+  const rank = m.model.coefficientRank;
+  const p = coef.length / of.length;
+  return Object.freeze({ ...step, coef: of.map((_, k) => Array.from(coef.subarray(k * p, (k + 1) * p))), rank });
 }
 
 /** What a GroupCenter of the engine's chain learned, `names` those of its codes. */

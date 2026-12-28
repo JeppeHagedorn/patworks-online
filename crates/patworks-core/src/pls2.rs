@@ -416,6 +416,13 @@ impl Pls2 {
         self.x_mean.len()
     }
 
+    /// The most independent rows that `coef` can have: one for each response,
+    /// and one for each component. (Fewer where the responses depend on each
+    /// other.) For [`crate::feature_selection::pooled_selectivity_ratios`].
+    pub fn coefficient_rank(&self) -> usize {
+        self.max_stable_components.min(self.num_responses())
+    }
+
     /// Number of responses q (PATworks `NumResponses`).
     pub fn num_responses(&self) -> usize {
         self.y_mean.len()

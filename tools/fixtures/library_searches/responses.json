@@ -18,5 +18,7 @@
  "tune with missing reference values": ["gridSearch"],
  "compare preprocessing several responses": ["plsPathSearch"],
  "nested validation several responses": ["nestedValidate"],
- "permutation test several responses": ["permutationTest"]
+ "permutation test several responses": ["permutationTest"],
+ "vip several responses": ["VIPSelector"],
+ "wavelengths that matter for several responses": ["VIPSelector"]
 }

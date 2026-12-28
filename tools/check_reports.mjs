@@ -810,6 +810,7 @@ console.log("\nThe report of one of several responses\n");
   const blind = await Promise.all([test, other].map((d) => evidence(fit, cal, d, { response: "Moisture", crossValidation: cv, ...hidden })));
   check("held back: every response of the test set, its names and units too", asText(blind[0]) === asText(blind[1]) && !/7654\.3|fails/.test(asText(blind[1])) && !rowOf(blind[0], "RMSEP") && blind[0].samples.at(-1).predicted === moist.samples.at(-1).predicted);
   const page = await engine.report.calibration(fit, cal, test, { response: "Moisture" });
+  check("its interpretation has the VIP of the three, and says so", sectionOf(page.html, "Interpretation").includes("The VIP is of the 3 responses that the model predicts together, not of Moisture alone.") && sectionOf(page.html, "Interpretation").includes("ariable importance (VIP)"));
   check("the page says that the model predicts three, and which it is of", page.html.includes("<h1>Calibration report: Moisture</h1>") && sectionOf(page.html, "Summary").includes("Moisture (%); the model predicts 3 responses together, and this report is of this one"));
 }
 

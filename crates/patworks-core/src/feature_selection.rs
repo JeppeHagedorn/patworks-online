@@ -150,7 +150,8 @@ pub fn selectivity_ratios_of(coef: &[f64], x: &Mat, center: bool) -> Result<Vec<
 /// `explained_j = sum_c (u_c' x_j)^2`.
 ///
 /// `rank`: how many directions there can be, where that is known (PLS-DA:
-/// [`crate::plsda::Plsda::coefficient_rank`]); singular values beyond it are
+/// [`crate::plsda::Plsda::coefficient_rank`]; several responses:
+/// [`Pls2::coefficient_rank`]); singular values beyond it are
 /// rounding. PATworks' `numpyPinv` cuts at 1e-15 of the largest value, which
 /// rounding comes close to, and one direction too many changes the ratios
 /// altogether. The others are kept above `max(n, q) eps(largest)`, the rule of

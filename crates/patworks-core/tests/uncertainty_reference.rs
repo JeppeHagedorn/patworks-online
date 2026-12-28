@@ -26,10 +26,10 @@ use patworks_core::bootstrap::{
 };
 use patworks_core::conformal::{calibrate, holdout_split, Method};
 use patworks_core::json::Value as CoreValue;
-use patworks_core::lod::{limit_of_detection, LodModel, LodOptions};
+use patworks_core::lod::{limit_of_detection, limits_of_detection, LodModel, LodOptions};
 use patworks_core::paired_comparison::{group_summary, paired_intervals, Appearance};
 use patworks_core::pipeline::Preprocessing;
-use patworks_core::{snv, Mat, Mlr, Pcr, Pls, RegressionOptions};
+use patworks_core::{snv, Mat, Mlr, Pcr, Pls, Pls2, Pls2Options, RegressionOptions};
 use serde_json::Value;
 
 fn close(what: &str, actual: &[f64], expected: &[f64], tol: f64) {
@@ -197,7 +197,10 @@ fn lod_options(value: &Value) -> LodOptions {
         o.beta = v;
     }
     o.spectral_variance = value.get("spectralVariance").and_then(Value::as_f64);
-    o.response_variance = value.get("responseVariance").and_then(Value::as_f64);
+    o.response_variance = value
+        .get("responseVariance")
+        .and_then(Value::as_f64)
+        .map(|v| vec![v]);
     o
 }
 
@@ -248,6 +251,93 @@ fn lod_matches_patworks_tests() {
             }
         }
     }
+}
+
+#[test]
+fn lod_of_several_responses_is_that_of_each() {
+    // The numbers against NumPy: tools/check_responses.mjs. Here two routes: the
+    // same response twice, in two units, is one PLS1 (IKPLS deflates X'Y alone).
+    let (x, y, xt, yt) = beer();
+    let z = snv(&x).unwrap();
+    let pair = |v: &[f64]| {
+        let doubled = v.iter().flat_map(|v| [*v, 1000.0 * v]).collect();
+        Mat::new(v.len(), 2, doubled).unwrap()
+    };
+    let options = Pls2Options {
+        num_components: 4,
+        scale: true,
+        ..Pls2Options::default()
+    };
+    let two = Pls2::fit(&z, &pair(&y), &options).unwrap();
+    let one = Pls::fit(&z, &y, 4, true).unwrap();
+    let zt = snv(&xt).unwrap();
+    let of = |test: (Vec<f64>, Vec<f64>), cv: Vec<f64>| LodOptions {
+        test: Some(test),
+        cv_predictions: Some(cv),
+        ..LodOptions::default()
+    };
+    let cv: Vec<f64> = y.iter().map(|v| v * 1.01).collect();
+    let single = of((yt.clone(), one.predict(&zt).unwrap()), cv.clone());
+    let several = of(
+        (pair(&yt).data, two.predict(&zt).unwrap().data),
+        pair(&cv).data,
+    );
+    let expected = limit_of_detection(LodModel::Pls(&one), &z, &y, &single).unwrap();
+    let model = LodModel::Pls2(&two);
+    let both = limits_of_detection(model, &z, &pair(&y), &[1, 0], &several).unwrap();
+    for (r, unit) in both.iter().zip([1000.0, 1.0]) {
+        close(
+            "one response in two units",
+            &[
+                r.lod_min / unit,
+                r.lod_max / unit,
+                r.sensitivity * unit,
+                r.response_variance / (unit * unit),
+                r.test_pseudounivariate_lod / unit,
+                r.h0_max,
+            ],
+            &[
+                expected.lod_min,
+                expected.lod_max,
+                expected.sensitivity,
+                expected.response_variance,
+                expected.test_pseudounivariate_lod,
+                expected.h0_max,
+            ],
+            1e-10,
+        );
+    }
+    let refused = |responses: &[usize], options: &LodOptions| {
+        limits_of_detection(model, &z, &pair(&y), responses, options)
+            .unwrap_err()
+            .id
+    };
+    let given = |variances: Vec<f64>| LodOptions {
+        response_variance: Some(variances),
+        ..LodOptions::default()
+    };
+    for twice_or_absent in [[0, 0], [0, 2]] {
+        assert_eq!(
+            refused(&twice_or_absent, &several),
+            "patworks:metrics:LODResponseColumns"
+        );
+    }
+    assert_eq!(
+        refused(&[0], &given(vec![1.0; 3])),
+        "patworks:metrics:LODResponseVariance"
+    );
+    assert_eq!(
+        refused(&[0], &of((yt.clone(), yt.clone()), cv.clone())),
+        "patworks:metrics:LODCVPredictions"
+    );
+    let own = limits_of_detection(model, &z, &pair(&y), &[1], &given(vec![1.0, 4.0])).unwrap();
+    assert_eq!(own[0].response_variance, 4.0);
+    assert_eq!(
+        limit_of_detection(model, &z, &y, &LodOptions::default())
+            .unwrap_err()
+            .id,
+        "patworks:metrics:LODCalibration"
+    );
 }
 
 #[test]
