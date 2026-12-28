@@ -184,7 +184,7 @@ def _interval(x, columns, sample, zero):
 
 pub const QUOTIENT: &str = r#"
 def _quotient(x, columns, reference):
-    q = sorted(_checked([x[i]/r for i,r in zip(columns, reference)]))
+    q = sorted(x[i]/r for i,r in zip(columns, reference))
     half = len(q)//2
     factor = q[half] if len(q)%2 else q[half-1]/2+q[half]/2
     if factor <= 0:
