@@ -6897,6 +6897,7 @@ changed since, and refused where no weights can explain it; rows that lack a ref
 
 ```js
 const report = await pw.writeModelReport(model, cal, test, { provenance: { Source: "line 2" }, crossValidation: cv });  // model: a pls() pipeline; test: null for none
+save(report.name, report);               // model-report.html, with its pictures
 report.files["model-description.json"];  // means, coefficients, rotations, settings; its SHA-256 is on the page
 ```
 
@@ -6913,8 +6914,14 @@ test results are held back as above. The errors are held to NumPy and to their
 definitions, and a test predicts from the description alone, by its coefficients and by
 its rotations, for every algorithm of `pls()` with and without scaling: `Coef` and
 `Intercept` are for spectra as they reach the model, `XRotations` for spectra less
-`XMean` over `XScale`. PATworks' tests of this writer run but for their pictures and
-folders. Differences: no pictures; no `FeatureSchema`; the description has the intercept
+`XMean` over `XScale`. Its [pictures](#pictures-in-a-report) are
+PATworks': the predictions of each response, and the inner relation of the first six
+components (`maxPlotComponents`), each line through the calibration samples alone; where
+a step of the model looks at all samples of a call together, or `cal` has none of the
+rows of the fit, the test samples are not in that one. `includeValidationPlots` gives the
+page of the cross-validation its own; that page is a report by itself:
+`save("validation.html", report.validation)`. PATworks' tests of this writer run but for
+their folders. Differences: no inner relations of a model of several responses; no `FeatureSchema`; the description has the intercept
 and the settings too; of a model of several responses no rotations and loadings yet, nor
 the scales of a scaled one.
 

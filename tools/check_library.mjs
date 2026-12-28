@@ -256,6 +256,8 @@ const SHOWN_BY = {
   // The example prints what every start comes to.
   "MetadataFunctionTransformer.preserveFeatures": "const fitted = await pw.fitSteps([pw.metadataFunctionStep({ func: (spectra) => spectra })], cal); print(fitted.features ? `${fitted.features.length} computed features` : `the channels of ${fitted.axis[0]} to ${fitted.axis.at(-1)}`);",
   "PARAFAC.seed": "const fitted = await pw.parafac({ numComponents: 2, maxIterations: 3 }).fit({ data: Float64Array.from({ length: 120 }, (_, i) => Math.sin(i * i)), shape: [5, 6, 4] }); print(JSON.stringify(fitted.factors));",
+  // (The model of the example has one component.)
+  "writeModelReport.maxPlotComponents": "const report = await pw.writeModelReport(await pw.pipeline(pw.pls({ components: 9 })).fit(cal), cal, null, {}); print(`${report.figures[1].figure.panels.length} components`);",
   "estimateDetectorNoise.method": "await pw.estimateDetectorNoise(cal);",
   // The model of the example loses no channel in a shift, and gets no noise.
   "challengeModel.edgePolicy": 'await pw.challengeModel(await template.fit(cal), cal, "shift", [0, 1], { limit: 1 });',

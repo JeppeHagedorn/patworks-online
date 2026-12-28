@@ -129,8 +129,8 @@ else {
 
 - Title: Record of a finished PLS model
 - Stage: validate
-- Purpose: Writes the errors of a fitted PLS model, its coefficients and a description with a fingerprint, as one short page and as files.
-- Use it when: A PLS model goes into an archive or to someone who must recognise it later. The file model-description.json holds its means, scales, coefficients, rotations and settings; its SHA-256 is on the page, so that a changed number shows. Give provenance in your own words: where the spectra are from, how the test set was chosen. With crossValidation the evidence of every fold comes along as files.
+- Purpose: Writes the errors of a fitted PLS model, its coefficients and a description with a fingerprint, as one short page with two pictures and as files.
+- Use it when: A PLS model goes into an archive or to someone who must recognise it later. The file model-description.json holds its means, scales, coefficients, rotations and settings; its SHA-256 is on the page, so that a changed number shows. Give provenance in your own words: where the spectra are from, how the test set was chosen. The pictures are the predictions and the inner relation of each component. With crossValidation the evidence of every fold comes along as files.
 - Not when: Others must judge the model: calibration has the checks, the limits, every sample and any kind of model. This one takes pls() alone and needs a reference value for every sample. The description is no copy that can be opened: save a recipe for that. The errors on the calibration samples are too small, and no flag on the page says whether the model is good enough.
 - Also called: report, model report, pls report, model description, archive, record, fingerprint, sha256, hash, coefficients, export, html, json
 - Needs: response
@@ -148,6 +148,8 @@ else {
 | conditions | With crossValidation: the condition of each scan; needs specimenIds | | none | leave out |
 | batches | With crossValidation: the batch of each sample | | none | leave out |
 | splits | With crossValidation: what makeSplits gave for it | | none | leave out |
+| maxPlotComponents | Of how many components the picture shows the inner relation, 1 to 12 | | 6 | 6 |
+| includeValidationPlots | With crossValidation: puts the pictures of writeValidationReport into its page, which report.validation has, to be saved by itself | | false | leave out |
 
 <!-- expect: model-report\.html: RMSEC \d.*, fingerprint ([0-9a-f]{12}|not available) -->
 ```js
@@ -156,7 +158,7 @@ const recipe = pw.pipeline(pw.snv(), pw.pls({ components: 1 }));
 const crossValidation = await pw.crossValidate(recipe, cal, folds);
 const provenance = { Source: cal.name, Split: "no test set was used" };
 const report = await pw.writeModelReport(await recipe.fit(cal), cal, null, { title: `PLS for ${cal.name}`, provenance, crossValidation, ...(whole ? { groups: cal.groups } : {}) });
-save(report.name, report.html);
+save(report.name, report); // the page with its two pictures
 save("model-description.json", report.files["model-description.json"]); // the file that the fingerprint is of
 const { ModelDescriptionSHA256: sum } = JSON.parse(report.files["report.json"]);
 print(`${report.name}: RMSEC ${report.metrics[0].RMSE.toPrecision(3)} on ${report.metrics[0].N} samples, fingerprint ${sum ? sum.slice(0, 12) : "not available"}`);

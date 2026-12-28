@@ -1,5 +1,5 @@
 // The figures of the reports of a fitted model and of a validation: those that PATworks'
-// calibration.m, classification.m and validationDiagnostics.m put in, with their captions and their
+// calibration.m, classification.m, writeModelReport.m and validationDiagnostics.m put in, with their captions and their
 // widths, drawn by pw.plots from what the report has worked out already. The
 // predictions are those of its tables, so that no figure says another number than
 // the text, and of a test set that is held back nothing is here but what the
@@ -235,5 +235,35 @@ export function functions({ Dataset, PatworksError, capital, plots }) {
     return all;
   }
 
-  return { ofCalibration, ofClassification, ofValidation, timeColumn };
+  /**
+   * The figures of a finished pls() (writeModelReport.m): predicted against observed
+   * values of each response, and the X and Y scores of its first components. given: {
+   * fitted, text (what it is), cal, test (null where there is none, or its results are held
+   * back), names and units (of the responses), reference and predicted (a list per response, of the samples of
+   * cal and then of test), most (how many components) }.
+   */
+  async function ofModel({ fitted, text, cal, test, names, units, reference, predicted, most }, { notShown, guarded }) {
+    const { all, add, lost } = collecting(guarded);
+    const bare = { samples: null, groups: null, groupName: null };
+    for (const [j, name] of names.entries()) {
+      await add(`predicted ${name}`, "", `Observed and predicted ${name}`, 60, () => {
+        const both = together(setOf(cal, "calibration", bare), test && setOf(test, "test", bare), { y: reference[j], responseName: name, responseUnit: units[j] });
+        return plots.predicted({ ids: both.ids, values: predicted[j] }, both, { subtitle: text });
+      });
+    }
+    const components = Array.from({ length: Math.min(fitted.components, most) }, (_, k) => k + 1);
+    await add("relations", "", "Observed-response inner relations; lines fitted on calibration only", 100, async () => {
+      if (names.length > 1) throw new PatworksError("UNSUPPORTED_MODEL", "the scores of a model of several responses are not available yet; a model fitted on one of them has them");
+      const own = setOf(cal, "calibration", { y: reference[0].slice(0, cal.rows), responseName: fitted.responseName ?? "", responseUnit: units[0] });
+      const both = test && together(own, setOf(test, "test"), { y: reference[0] });
+      // (The line is through the samples of the fit: without two of these in cal it would be through the test samples too. A step that looks at all samples of a call together gives others for both sets at once.)
+      const trained = new Set(fitted.trainIds);
+      const alone = !both || cal.ids.filter((id) => trained.has(id)).length < 2 || (await fitted.predict(both)).values.some((v, i) => !(Math.abs(v - predicted[0][i]) <= 1e-6 * Math.max(1e-9, Math.abs(v))));
+      return plots.innerRelation(fitted, alone ? own : both, { components });
+    });
+    if (lost()) notShown.push(lostFigures(lost()));
+    return { all, components };
+  }
+
+  return { ofCalibration, ofClassification, ofModel, ofValidation, timeColumn };
 }

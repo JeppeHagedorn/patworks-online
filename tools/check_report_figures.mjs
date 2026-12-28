@@ -326,6 +326,49 @@ console.log("\nThe report of a validation\n");
   same("several responses: residuals of each", told(await writeValidationReport(await pw.crossValidate(template, both(cal), folds), both(cal), { includePlots: true })).slice(1), ["Scan residuals for Extract | 80", "Scan residuals for Water | 80"]);
 }
 
+console.log("\nThe report of a finished PLS model\n");
+{
+  const { writeModelReport } = pw;
+  const report = await writeModelReport(fitted, cal, test, { crossValidation, includeValidationPlots: true });
+  const [predicted, relations] = report.figures.map(({ figure }) => figure);
+  same("PATworks' figures with its captions: a response, and the inner relations", told(report), ["Observed and predicted Original extract | 60", "Observed-response inner relations; lines fitted on calibration only | 100"]);
+  same("... each in its section", headingsOf(report), ["Errors", "Model"]);
+  check("... which the page can draw, and nothing is missing", report.figures.every(({ figure }) => faultOf(figure) === null) && !report.notShown.length);
+  const [ofCal, ofTest] = [await fitted.predict(cal), await fitted.predict(test)];
+  check("the predictions are those of the model, set by set, and the errors those of metrics.csv", near(values(predicted, "Predicted"), [...ofCal.values, ...ofTest.values]) && near(values(predicted, "Reference"), [...cal.y, ...test.y]) && values(predicted, "Set").slice(39, 41).join() === "calibration,test" && near(values(predicted, "RMSE", 1), report.metrics.map(({ RMSE }) => RMSE)));
+  const scores = [await fitted.plsInnerRelations(cal, { components: [1, 2, 3, 4] }), await fitted.plsInnerRelations(test, { components: [1, 2, 3, 4] })];
+  check("the scores are those of plsInnerRelations(), and the line of each component goes through the calibration samples", [["xScores", "t"], ["yScores", "u"]].every(([key, name]) => [0, 1, 2, 3].every((c) => near(values(relations, `${name}${c + 1}`), scores.flatMap((relation) => relation[key].map((row) => row[c]))))) && relations.info.lineOf === "fitted", JSON.stringify(relations.tables.map(({ columns }) => columns.map(({ name }) => name))));
+  const json = JSON.parse(report.files["report.json"]);
+  same("report.json names the components, what a Y score is, and their numbers", [json.InnerRelationComponents, json.InnerRelationDefinition, json.FigureData], [[1, 2, 3, 4], scores[0].scoreDefinition, report.figures.map(({ dataFiles }) => dataFiles[0])]);
+  const { validation } = report;
+  check("includeValidationPlots: the page of the cross-validation has its own, to be saved with them", validation.figures.length === 2 && validation.html === report.files["validation.html"] && validation.figures.flatMap(({ dataFiles }) => dataFiles).every((name) => validation.files[name] === report.files[`validation-${name}`]) && !(await writeModelReport(fitted, cal, null, { crossValidation })).validation.figures.length);
+  const few = await writeModelReport(fitted, cal, null, { maxPlotComponents: 2 });
+  check("maxPlotComponents: so many of the first; without a test set the calibration alone", few.figures[1].figure.panels.length === 2 && values(few.figures[0].figure, "Set").every((one) => one === "calibration") && values(few.figures[1].figure, "Sample").length === 40 && !("validation" in few));
+  const six = await writeModelReport(await pipeline(snv(), pls({ components: 8 })).fit(cal), cal, null);
+  check("... six where nobody says", six.figures[1].figure.panels.length === 6);
+  const both = (d) => { const { y, responseName, responseUnit, ...rest } = d; return new Dataset({ ...rest, Y: Float64Array.from({ length: 2 * d.rows }, (_, k) => (k % 2 ? 60 - 2 * y[k >> 1] : y[k >> 1])), responseNames: ["Extract", "Water"], responseUnits: ["% Plato", "%"] }); };
+  const pair = await writeModelReport(await template.fit(both(cal)), both(cal), both(test));
+  check("several responses: a figure of each, in its unit, and why there are no inner relations", told(pair).join() === "Observed and predicted Extract | 60,Observed and predicted Water | 60" && near(values(pair.figures[1].figure, "Reference"), [...cal.y, ...test.y].map((v) => 60 - 2 * v)) && pair.figures[1].figure.panels[0].x.label.includes("Water (%)") && pair.notShown.length === 1 && pair.notShown[0].expected && /several responses/.test(pair.notShown[0].reason), JSON.stringify([told(pair), pair.notShown]));
+  const own = await writeModelReport(fitted, both(cal), both(test)).then(() => "taken", (error) => error.message);
+  check("a model of a response that the samples do not have is refused as before", /no response "Original extract"/.test(own), own);
+  const one = await writeModelReport(await template.fit(both(cal).response("Water")), both(cal), both(test));
+  check("... one of those they have: both figures, of that one", one.figures.length === 2 && near(values(one.figures[0].figure, "Reference").slice(0, 40), Array.from(cal.y, (v) => 60 - 2 * v)), JSON.stringify(one.notShown));
+  const others = await writeModelReport(fitted, test, cal.take([0, 1, 2, 3, 4]));
+  check("rows that the model was not fitted on, given as calibration: the line through these alone", values(others.figures[1].figure, "Sample").join() === test.ids.join(), values(others.figures[1].figure, "Sample").join());
+  const shifting = Object.assign(await template.fit(cal), { predict: async (d) => { const p = await fitted.predict(d); return { ...p, values: p.values.map((v) => v + d.rows / 1000) }; } });
+  check("a model that looks at all samples of a call together: the calibration samples alone", values((await writeModelReport(shifting, cal, test)).figures[1].figure, "Sample").length === 40);
+  const blind = await writeModelReport(fitted, cal, twins[1], hidden);
+  check("held back: the figures of the calibration samples, and no trace of the test set in them", told(blind).length === 2 && values(blind.figures[0].figure, "Sample").join() === cal.ids.join() && values(blind.figures[1].figure, "Sample").join() === cal.ids.join() && !(await leaksOf((twin) => writeModelReport(fitted, cal, twin, hidden))).length && (await leaksOf((twin) => writeModelReport(fitted, cal, twin, { confirmation: { testResultsShown: true } }))).length === 2);
+  for (const [what, options, words] of [
+    ["includeValidationPlots without a cross-validation", { includeValidationPlots: true }, /patworks:validation:ValidationEvidence.*includeValidationPlots/],
+    ["no component", { maxPlotComponents: 0 }, /INVALID_OPTION: maxPlotComponents/],
+    ["more components than a figure has panels", { maxPlotComponents: 13 }, /INVALID_OPTION: maxPlotComponents .*from 1 to 12/],
+  ]) {
+    const answer = await refusal(() => writeModelReport(fitted, cal, null, options));
+    check(`${what}: refused`, words.test(answer), answer);
+  }
+}
+
 console.log("\nFigures that a script adds\n");
 const figure = await pw.plots.spectra(cal, { colorBy: "response" });
 {
