@@ -168,7 +168,7 @@ async function renderFigure(box, figure, charts, save) {
   let draw;
   try {
     const { drawFigure } = await import("./figure.js");
-    draw = () => [drawFigure(figure, { charts, save })];
+    draw = () => [drawFigure(figure, { charts, save, width: box.clientWidth })];
   } catch (error) {
     draw = () => {
       const pre = document.createElement("pre");

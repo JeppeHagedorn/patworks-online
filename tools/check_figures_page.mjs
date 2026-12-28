@@ -29,6 +29,8 @@
 //     loads; without it the figure is a sentence and its numbers;
 //   - of 40 figures only those near what one sees hold a bitmap (Safari allows
 //     a page only so many); in other colours all are drawn again;
+//   - of several samples in one pixel the colours are mixed, and the axis says so;
+//     a name that was cut says which one it is; figures give their memory back;
 //   - what plot() refuses, and how; an example of the Library with figures.
 //
 //   NODE_PATH=$(npm root -g) node tools/check_figures_page.mjs [--browser=webkit] [--only=<words of a section>]
@@ -913,7 +915,7 @@ section("room for names and numbers", async () => {
     // Groups with long names, and what stands under the map begins where it does.
     const batches = `Array.from({ length: 40 }, (_, i) => \`batch of the \${["first", "second", "third", "fourth"][(i >> 2) % 4]} week in the pilot plant \${i >> 2}\`)`;
     const plan = await written(`return pw.plots.splits(await pw.makeSplits(40, { method: "kfold", numFolds: 5, numRepeats: 2 }), 40, { groupBy: ${batches} });`);
-    check(`${at}: long names of groups lie on the canvas and on the picture, and not over each other`, [plan.out, plan.over, plan.texts.filter(({ text }) => /plant \d$/.test(text)).length >= 2], [[], [], true]);
+    check(`${at}: long names of groups lie on the canvas and on the picture, and not over each other`, [plan.out, plan.over, plan.texts.filter(({ text }) => /(first|second|third|fourth).*\d$/.test(text)).length >= 2], [[], [], true]);
     const zero = await page.evaluate(() => [...document.querySelectorAll("#script-output canvas")].map((canvas) => {
       // Where the line under the panel begins: the lowest row that is half of its colour, and its first pixel after which it goes on.
       const { width, height } = canvas;
@@ -1098,7 +1100,10 @@ plot(await pw.plots.confusion({ classes, counts: classes.map((_, i) => classes.m
     await canvasOf(page);
     const { texts, upright } = await noted(page);
     const own = (list) => [...new Set(list.filter((text) => /(Alpha|Beta|Gamma|Delta).*202[45]$/.test(text)))];
-    check(`${at}: six classes with long names have six different ones on both axes, those under it upright`, [own(texts.map(({ text }) => text)).length, own(upright).length], [6, 6]);
+    // (In wide letters those under it lie, where they would say no more upright: then the last twelve that were written are both axes, six and six.)
+    const lying = texts.map(({ text }) => text).filter((text) => own([text]).length).slice(-12);
+    const onAxes = own(upright).length ? [own(texts.map(({ text }) => text)), own(upright)] : [lying.slice(0, 6), lying.slice(6)].map(own);
+    check(`${at}: six classes with long names have six different ones on both axes`, onAxes.map((names) => names.length), [6, 6]);
     await run(page, `const many = Array.from({ length: 30 }, (_, i) => "Raw material of supplier number " + (101 + i) + " in the warehouse, last season");
 plot(await pw.plots.confusion({ classes: many, counts: many.map((_, i) => many.map((_, j) => (i === j ? 9 : 0))) }));`);
     await canvasOf(page);
@@ -1439,6 +1444,75 @@ section("stopped, cleared, or without its file", async () => {
   const [said] = await errorTexts(without);
   check("without figure.js the figure is a sentence that says so, and its first numbers", [/^This figure cannot be drawn: figure\.js did not load; is the device offline\? \(.*\) Its first numbers:$/.test(said), await without.$eval("#script-output table", (table) => [...table.rows].map((row) => [...row.cells].slice(0, 5).map((cell) => cell.textContent))), await without.$eval("#script-output > :last-child", (line) => line.textContent)], [true, [["", "Sample", "height", "Missing", "0"], ["0", "F1", "1.5", "false", "1.5"], ["1", "F2", "2.5", "false", "2.5"]], "goes on"]);
   await without.context().close();
+});
+
+// ------------------------------- many samples in a pixel, names that tell, memory
+section("many samples in a pixel, names of groups, and memory", async () => {
+  for (const size of [SIZES[0], NARROW]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colours = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await listen(page);
+    const labelOf = async () => (await noted(page)).texts.map(({ text }) => text).findLast((text) => /^Sample/.test(text));
+    const maps = [];
+    for (const n of [12000, 30]) {
+      await noted(page);
+      await run(page, `plot(await pw.plots.splits(Array.from({ length: ${n} }, (_, i) => i % 5), ${n}));`);
+      const { 1: training, 3: tested } = await pixels(await canvasOf(page), { 1: colours[1], 3: colours[3] });
+      maps.push([training > 1000, tested > 1000, /(in a|per) pixel.*mixed$/.test(await labelOf())]);
+    }
+    check(`${at}: of 12000 samples a pixel has the mixed colour of those in it, not that of a test sample alone, and the axis says so; of 30 none is mixed`, maps, [[false, false, true], [true, true, false]]);
+
+    // Four groups of which the last is narrow, and eight with long names.
+    const groups = { narrow: [20, 20, 20, 3].flatMap((count, k) => Array(count).fill(`plant ${k + 1}`)), long: Array.from({ length: 80 }, (_, i) => `batch ${["fast", "slow"][Math.floor(i / 10) % 2]} week ${Math.floor(i / 20)}`) };
+    for (const [what, groupBy] of Object.entries(groups)) {
+      await noted(page);
+      await run(page, `plot(await pw.plots.splits(Array.from({ length: ${groupBy.length} }, (_, i) => i % 5), ${groupBy.length}, { groupBy: ${JSON.stringify(groupBy)} }));`);
+      await canvasOf(page);
+      const { texts, upright } = await noted(page);
+      const written = [...new Set([...texts.map(({ text }) => text), ...upright])].filter((text) => (what === "long" ? /\d$/.test(text) && /fast|slow/.test(text) : /^pl|^…/.test(text)));
+      const all = [...new Set(groupBy)];
+      if (what === "narrow") check(`${at}: the name of a narrow group is written so that it says which one it is, or not at all (${written.join(", ")})`, written.every((text) => all.includes(text) || /\d$/.test(text)) && written.length >= 3);
+      else check(`${at}: eight groups with long names have eight names (${written[0]})`, written.length, 8);
+    }
+
+    // Names that lie flat ask for no more height, and those that stand for theirs, also on a tablet that was turned.
+    const flatly = (names) => `const names = ${JSON.stringify(names)}; plot(await pw.plots.confusion({ classes: names, counts: names.map((_, i) => names.map((_, j) => (i === j ? 9 : 1))) }));`;
+    const height = async () => (await canvasOf(page)).evaluate((canvas) => canvas.clientHeight);
+    await run(page, flatly(["A", "B", "C"]));
+    const plain = await height();
+    await run(page, flatly(["wheat variety Alpha", "wheat variety Beta", "wheat variety Gamma"]));
+    const long = await height();
+    check(`${at}: long names add height where they stand upright, and none where they lie (${plain} and ${long} px)`, size.viewport.width > 700 ? long === plain : long > plain + 80);
+    const turned = size.viewport.width > 700 ? NARROW.viewport : SIZES[0].viewport;
+    await page.setViewportSize(turned);
+    await page.waitForTimeout(300);
+    const after = await height();
+    check(`${at}: ... and on a screen of ${turned.width} px what that one asks for (${after} px)`, turned.width > 700 ? after === plain : after > plain + 80);
+    await page.context().close();
+  }
+
+  if (browser.browserType().name() !== "chromium") return; // (the other browsers do not say what they hold)
+  const page = await go();
+  const session = await page.context().newCDPSession(page);
+  await session.send("Performance.enable");
+  const held = async () => {
+    for (let k = 0; k < 3; k++) await session.send("HeapProfiler.collectGarbage");
+    return (await session.send("Performance.getMetrics")).metrics.find(({ name }) => name === "JSHeapUsedSize").value / 1e6;
+  };
+  const before = await held();
+  const large = "const at = Array.from({ length: 60000 }, (_, i) => Math.sin(i)); const data = flat(at, { cols: 2 }); for (let k = 0; k < 4; k++) plot(await pw.plots.predicted({ ids: data.ids, values: data.y.map((v) => v + k) }, data));";
+  const runs = [];
+  for (let k = 0; k < 4; k++) {
+    await run(page, large);
+    await canvasOf(page);
+    runs.push(await held());
+  }
+  await run(page, "print(1);");
+  const end = await held();
+  const own = runs[0] - before;
+  check(`the memory of figures is given back when the next run replaces them (${[before, ...runs, end].map((v) => v.toFixed(0)).join(", ")} MB)`, own > 5 && runs[3] - runs[0] < 0.3 * own && end - before < 0.3 * own);
+  await page.context().close();
 });
 
 // --------------------------------------------------------- what is refused
