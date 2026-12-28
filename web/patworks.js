@@ -20808,5 +20808,6 @@ export const plots = Object.freeze({
   designSpace: (...args) => viaPart(plotPart, "designSpace", args, false),
   landscape: (...args) => viaPart(plotPart, "landscape", args, false),
   challenge: (...args) => viaPart(plotPart, "challenge", args, false),
+  spectralPrecision: (...args) => viaPart(plotPart, "spectralPrecision", args, false),
 });
 // ============================================================ end of plots

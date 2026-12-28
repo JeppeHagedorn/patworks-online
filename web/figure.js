@@ -24,7 +24,8 @@
 //            (x may be `whole`: an axis that counts, with whole numbers alone;
 //            either may have `categories`: names in place of numbers, the first
 //            at 1, the second at 2, ..., or `scale: "log"`: 1, 10 and 100 at
-//            even steps, for points, lines and rules)
+//            even steps, for points, lines and rules; `at`: the numbers to
+//            write, in place of round ones)
 //   table  { name, columns: [{ name, values, quiet }, ...],   quiet: a tap does not say it
 //            matrix: { columns, values } }   a wide part, flat by row; an array
 //                                 that a mark has too is sent only once
@@ -768,6 +769,7 @@ export function faultOf(figure) {
       const { categories } = panel[axis];
       if (categories !== undefined && !(Array.isArray(categories) && categories.length && categories.every((name) => typeof name === "string"))) return `the categories of the ${axis} axis of ${where} are a list of names`;
       if (!isDomain(panel[axis].domain) || panel[axis].domain[0] === panel[axis].domain[1]) return `the ${axis} axis of ${where} needs a domain of two different numbers`;
+      if (panel[axis].at !== undefined && !(Array.isArray(panel[axis].at) && panel[axis].at.length && panel[axis].at.every(Number.isFinite))) return `at of the ${axis} axis of ${where} is a list of numbers`;
       if (![undefined, "log"].includes(panel[axis].scale)) return `the scale of the ${axis} axis of ${where} is "log" or left out`;
       if (panel[axis].scale && (categories || !panel[axis].domain.every((end) => end > 0))) return `the ${axis} axis of ${where} is logarithmic, and needs a domain above 0 and no categories`;
     }
@@ -957,6 +959,12 @@ class Panel extends Chart {
     const [low, high] = this[which].slice().sort((a, b) => a - b);
     const across = which === "x";
     const room = across ? this.plot.w : this.plot.h;
+    if (this.panel[which].at) {
+      // Those that have room, from the first on.
+      const place = across ? (v) => this.sx(v) : (v) => this.sy(v);
+      let last = NaN;
+      return this.panel[which].at.filter((v) => v >= low && v <= high && !(Math.abs(place(v) - last) < (across ? 32 : 16)) && ((last = place(v)), true)).map((v) => ({ at: v, text: words(v) }));
+    }
     if (categories) {
       const every = Math.ceil((across ? 24 : 14) / (room / (high - low)));
       return categories.map((text, k) => ({ at: k + 1, text })).filter(({ at }, k) => k % every === 0 && at >= low && at <= high);

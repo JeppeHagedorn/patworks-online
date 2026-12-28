@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 256 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 13 page view, 22 page view in part, 16 no page view yet (of 385).
+Summary: 257 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 13 page view, 22 page view in part, 15 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -205,7 +205,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `assessMethodPerformance` | ported | high | moderate | JS `pw.assessMethodPerformance` (study as columns, rows or the text of a CSV file, decimal commas too; ColumnMap; every limit, table and refusal); a workbook is saved as CSV first; IDs of a file stay as written ("01" is not "1"; MATLAB's `readtable` may take such a column for numbers), and `warnings` points two such out, and a column that is not read because its name differs in a capital; the precision does not depend on the unit (PATworks' `lsqnonneg` has a fixed tolerance and finds no variance in results of about 1e-6 and below); the intervals of the precision come from mt19937ar `rand` through the inverse normal (other draws than MATLAB's `randn` for the same seed); no InterruptFcn, no Version in the options |
-| `assessSpectralPrecision` | ported | high | moderate | JS `pw.assessSpectralPrecision` (study as columns or rows, ColumnMap, join on dataset ids; a fitted pipeline or coefficients as Model; ByMaterial, SpectralIntervals); bootstrap normals as the inverse CDF of mt19937ar `rand` (other draws than MATLAB's `randn`); no study file names, Samples table or plotSpectralPrecision |
+| `assessSpectralPrecision` | ported | high | moderate | JS `pw.assessSpectralPrecision` (study as columns or rows, ColumnMap, join on dataset ids; a fitted pipeline or coefficients as Model; ByMaterial, SpectralIntervals); bootstrap normals as the inverse CDF of mt19937ar `rand` (other draws than MATLAB's `randn`); no study file names, no Samples table |
 | `challengeModel` | ported | high | easy | JS `pw.challengeModel` (any fitted pipeline or correction with predict; T² and Q alarms with the model's own calibration rows); noise from mt19937ar blocks instead of mrg32k3a substreams (other draws than PATworks); Metadata are the groups and the columns of the dataset |
 | `compareChallenges` | ported | medium | easy | JS `pw.compareChallenges` |
 | `propagateSpectralUncertainty` | ported | medium | easy | JS `pw.propagateSpectralUncertainty` (any model with predict); one mt19937ar stream instead of mrg32k3a substreams (other draws; independent of MaxBatchRows); Metadata are the groups and the columns of the dataset, of which every copy has those of its spectrum |
@@ -217,7 +217,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `methodPerformanceApp` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |
 | `plotChallenge` | ported | – | – | `pw.plots.challenge`: what `pw.challengeModel` judged at each size, with the limit, the range that passes, how the diagnostics saw each failure and where nothing was predicted; and the shares of failures and alarms |
 | `plotMethodPerformance` | no page view yet | – | – | the numbers: `pw.assessMethodPerformance` |
-| `plotSpectralPrecision` | no page view yet | – | – | the numbers: `pw.assessSpectralPrecision` |
+| `plotSpectralPrecision` | ported | – | – | `pw.plots.spectralPrecision`: of the result of `pw.assessSpectralPrecision`, the SD of each source along the axis, the SD of a result over the number of scans with its floor, intervals and target, and with several conditions the difference of the variances; of a model of several responses the one that `response` names (none: refused, where PATworks draws the first) |
 
 ## metrics
 

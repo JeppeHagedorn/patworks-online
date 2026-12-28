@@ -142,6 +142,15 @@ await runs("plots.predicted: 150,000 samples of two sets", () => pw.plots.predic
   await runs("plots.classScores: 150,000 samples", async () => pw.plots.classScores(await pw.pipeline(pw.plsda({ components: 1 })).fit(kinds), kinds), ({ tables }) => tables[0].columns[2].values.length === n);
   await runs("... of SIMCA, and plots.confusion", async () => { const simca = await pw.pipeline(pw.simca({ components: 1 })).fit(kinds); return [await pw.plots.classScores(simca, kinds), await pw.plots.confusion(simca, kinds)]; }, ([a, b]) => a.tables[0].columns[2].values.length === n && b.info.numSamples === n);
   await runs("plots.detectionPerformance: 150,000 rows", async () => pw.plots.detectionPerformance(await pw.detectionPerformance(all.map((i) => i % 2 === 0), y)), ({ tables }) => tables[2].columns[0].values.length === n);
+  for (const chart of ["ewma", "shewhart"]) await runs(`plots.trajectory: 150,000 samples, ${chart}`, () => pw.plots.trajectory(y, { chart }), ({ tables }) => tables[0].columns.at(-1).values.length === n);
+  await runs("... in 50,000 batches", () => pw.plots.trajectory(y, study.withSamples([{ name: "Batch", values: all.map((i) => `b${i % 50000}`) }]), { groupBy: "Batch", chart: "cusum" }), ({ info }) => info.groups.length === 50000);
+  await runs("plots.residualControlChart: 150,000 checks", () => pw.plots.residualControlChart(pw.residualControlChart().fit(y.slice(0, 50)).update(y)), ({ tables }) => tables[0].columns[2].values.length === n);
+  await runs("plots.transfer: 150,000 samples", async () => [await pw.plots.transfer(study, many), await pw.plots.transfer(study, many, many, { view: "spectra" })], ([a, b]) => a.info.numPairs === n && b.tables[0].columns[1].values.length === 3 * n);
+  const many2 = all.map((i) => ({ a: i % 7, b: i % 5 }));
+  const factors = pw.doe.factorSchema(["a", "b"], { bounds: [[0, 6], [0, 4]] });
+  await runs("plots.designSpace: 150,000 runs", async () => pw.plots.designSpace(many2, await pw.doe.fitResponseSurface(factors, many2, Array.from(y))), ({ tables, info }) => info.numPoints === 35 && tables[0].columns[0].values.length === n);
+  await runs("plots.landscape: 400 x 375 values, every other one marked", () => pw.plots.landscape({ X: y, rows: 400, cols: 375 }, { contours: 3, mask: Uint8Array.from(all, (i) => i % 2) }), ({ info }) => info.numMasked === n / 2);
+  await runs("plots.challenge: 150,000 sizes", () => pw.plots.challenge({ summary: all.map((i) => ({ severity: i - 75000, status: i % 2 ? "fail" : "pass", detection: ["detected", "silent"][(i >> 1) % 2], criterionValue: i, criterionMean: i, numAbstained: i % 3, numRepeats: 1, failureRate: 0, alarmRate: 0, t2AlarmRate: 0, qAlarmRate: 0, coverage: 1 })), design: { study: "challengeModel", criterion: "MaxRMSEP", limit: 1, disturbance: "gain", confidence: 0.95, numSamples: 1 }, passingRange: [0, 1], diagnosticsAvailable: true }), ({ info }) => info.numFailed === n / 2);
 }
 
 console.log("\nCalls with 150,000 variables");
@@ -325,6 +334,7 @@ const SHORT = {
     crossed: "the two sides of a square that a line crosses", lists: "the few lists of a range, not their values", "dataFirst(surface, options)": "the arguments of a call", "contourMarks(xs, ys, values, grid.levels)": "a mark for each of about eight lines",
     "(range ?? [0]).map(Math.abs)": "a range: two ends", range: "the same", edges: "the places of columns and of rows: two lists",
     "(rangeOf(judged, mean) ?? [])": "a range: two ends",
+    values: "a spectrum for each of six sources, not its values", sds: "the same", changes: "the same",
     "excluded.marks": "one mark", "excluded.legend": "one entry", colours: "nine groups, the others and the missing", "blocks.flatMap(({ explained, cumulative }) => [explained, cumulative])": "four lists, not their values",
     "(rangeOf(reference) ?? [0]).map(Math.abs)": "a range: two ends", "limits.map((value) => ({ mark: \"rule\", axis: \"y\", at: value, colour: \"limit\", dash: true }))": "two limits",
     "drawn.notes": "a few sentences", "drawn.notes.map((text) => `${wanted[k]}: ${text}`)": "a few sentences", "(limits ?? [])": "the two edges of a band",

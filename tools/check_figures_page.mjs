@@ -12,6 +12,7 @@
 //     none, names its rows, tells a tapped cell, and takes under 200 ms for
 //     786 x 1000 cells; one selected variable of many is seen; an arrow ends where its numbers say, with its name there;
 //     a logarithmic axis has its powers of ten at even steps; what is written in cells is seen on each;
+//     a hollow point lets through what is behind it; a line over a map stands out from its colours;
 //   - a tap 15 px beside a line or a point names its sample and its value, also
 //     for who listens; the picture has a name, and the numbers stand in a table;
 //   - the picture (PNG, with title, legend and note) and the numbers (CSV) that
@@ -823,6 +824,57 @@ plot(await pw.plots.detectionPerformance(await pw.detectionPerformance([0, 0, 1,
     check(`${at}: the observed score is one line from the axis to the top`, [observed.length, observed[0]?.h > 200], [1, true]);
     check(`${at}: a detection has three panels, each with a point at the threshold or for a row`, await page.$$eval("#script-output .figure", (all) => all.at(-1).querySelectorAll("canvas").length), 3);
     check(`${at}: nothing makes the page wider than the screen`, await sideways(page), 0);
+    await page.context().close();
+  }
+});
+
+section("processes and maps with lines", async () => {
+  for (const size of [...SIZES, { viewport: { width: 390, height: 800 }, colorScheme: "light" }]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const dark = size.colorScheme === "dark";
+    const colours = COLOURS[size.colorScheme];
+    const [ink, surface] = [dark ? "rgb(239,239,239)" : "rgb(25,25,25)", dark ? "rgb(25,25,25)" : "rgb(255,255,255)"];
+    const page = await go(size);
+    await listen(page);
+    await run(page, `const axes = (more) => ({ height: 260, x: { label: "x", domain: [0, 10] }, y: { label: "y", domain: [0, 10] }, ...more });
+const figure = (kind, panel) => plot({ figure: 1, kind, title: kind, says: "Made up.", tables: [], legend: [{ label: "hollow", colour: 3, shape: "circle", hollow: true }], panels: [panel] });
+figure("hollow", axes({ marks: [{ mark: "points", x: [2, 8], y: [2, 8], colour: [1, 2] }, { mark: "points", x: [5], y: [5], colour: 3, area: [4], hollow: true }] }));
+figure("line", axes({ scale: { map: "sequential", domain: [0, 1], label: "z" }, marks: [{ mark: "cells", x: [2.5, 7.5], y: [2.5, 7.5], values: [0.5, 0.5, 0.5, 0.5] }, { mark: "points", x: [2, 8], y: [2, 8], colour: [2, 3] }, { mark: "lines", x: [0, 10], y: [5, 5], count: 1, colour: "ink", quiet: true }] }));
+figure("places", axes({ x: { label: "scans", domain: [0.8, 10], scale: "log", at: [1, 2, 4, 8] }, y: { label: "row", domain: [0, 3], categories: ["a", "b"] }, marks: [{ mark: "points", x: [1, 8], y: [1, 2] }] }));
+plot(await pw.plots.trajectory([0, 1, 0, 1, 0, 1, 0, 5], { chart: "shewhart", chartReference: [1, 2, 3, 4, 5, 6] }));
+const place = Array.from({ length: 41 }, (_, k) => k / 10 - 2);
+plot(await pw.plots.landscape(place.map((y) => place.map((x) => Math.hypot(x, y))), { contours: [1], mask: place.map((y) => place.map((x) => x > 1.5 && y > 1.5)) }));
+const plan = await pw.doe.design(pw.doe.factorSchema(["a", "b"], { bounds: [[0, 1], [0, 1]] }), { family: "full-factorial", centerPoints: 2 });
+plot(await pw.plots.designSpace(plan, await pw.doe.fitResponseSurface(plan.schema, plan.physicalRuns, plan.physicalRuns.map(({ a, b }) => a + b))));`);
+    const hollow = await canvasOf(page);
+    const [[one], [two]] = await Promise.all([1, 2].map((k) => patches(hollow, colours[k])));
+    const [middleX, middleY] = [(one.x + two.x) / 2, (one.y + two.y) / 2];
+    const seen = async (canvas, x, y) => { const colour = await colourAt(canvas, x, y); return colour === "rgb(0,0,0)" ? surface : colour; }; // (nothing is drawn there: the page shows through)
+    const [ring] = await patches(hollow, colours[3], 20);
+    check(`${at}: a hollow point is a ring around its place, twice as wide as the others, and open`, [Math.abs(ring.x - middleX) < 1, Math.abs(ring.y - middleY) < 1, ring.w > 1.6 * one.w, apart(await seen(hollow, middleX, middleY), surface) < 40], [true, true, true, true]);
+    check(`${at}: ... and hollow in the legend`, await page.$eval("#script-output .key.hollow", (key) => [getComputedStyle(key).backgroundColor, getComputedStyle(key).borderTopStyle]), ["rgba(0, 0, 0, 0)", "solid"]);
+    const map = await canvasOf(page, 1);
+    const [[low], [high]] = await Promise.all([2, 3].map((k) => patches(map, colours[k])));
+    const [lineX, lineY] = [(low.x + high.x) / 2, (low.y + high.y) / 2];
+    const cell = rampColor(0.5, dark);
+    const column = await Promise.all([0, 1.5, 12].map((down) => colourAt(map, lineX, lineY + down)));
+    check(`${at}: a line over a map is ink, has the ground of the page beside it, and the map is as it was farther off`, [apart(column[0], ink) < 60, apart(column[1], surface) < apart(column[1], cell), apart(column[2], cell) < 4], [true, true, true]);
+    await canvasOf(page, 2);
+    const written = (await noted(page)).texts.map(({ text }) => text).join("|");
+    check(`${at}: an axis has the numbers it asks for, and no others`, /\|1\|2\|4\|8\|a\|b\|/.test(`|${written}|`));
+    const chart = await canvasOf(page, 3);
+    const points = await patches(chart, colours[1], 30);
+    const box = await chart.boundingBox();
+    const last = points.at(-1);
+    await page.touchscreen.tap(box.x + last.x, box.y + last.y + 6);
+    await page.waitForTimeout(60);
+    const told = (await tipOf(page)).at(-1);
+    check(`${at}: a tap on a sample outside the limits says that it raised an alarm`, [told[0], told[told.indexOf("Predicted") + 1], told[told.indexOf("Alarm") + 1]], ["8", "5", "yes"]);
+    const rings = await canvasOf(page, 4);
+    const inked = (await patches(rings, dark ? "#efefef" : "#191919", 60, 60)).sort((a, b) => b.w - a.w);
+    const side = await rings.evaluate((element) => Math.min(element.clientWidth, element.clientHeight));
+    check(`${at}: the line of equal value around a cone is a circle, half as wide as the map, and the marked corner a small shape`, [Math.abs(inked[0].w - inked[0].h) < 4, inked[0].w > 0.35 * side && inked[0].w < 0.55 * side, inked[1].w < 0.2 * side], [true, true, true]);
+    check(`${at}: all six figures are drawn, and the page is no wider than the screen`, [await page.$$eval("#script-output .figure canvas", (all) => all.length), await errorTexts(page), await sideways(page)], [6, [], 0]);
     await page.context().close();
   }
 });

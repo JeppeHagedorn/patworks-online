@@ -317,7 +317,7 @@ print("Every shuffle keeps the settings of the model. If you picked its number o
 - Not when: You have few preparations: from 4 in all, their SD can come out at a third of the true one or at nearly twice. Read lower and upper; the decision rests on the estimate alone. Every new preparation needs a label of its own, or its scatter counts as that of the scans, and you buy scans in vain. Scans of one preparation share its label. Days or instruments count only if several were measured, and need a scope of their own. It says nothing of bias.
 - Also called: repeatability, reproducibility, intermediate precision, variance components, how many scans, replicate, sampling error, gauge r&r, gage r&r, iso 5725, signal to noise, how many replicates
 - Needs: repeats
-- Compare with: propagateSpectralUncertainty, regressionStatistics, variogram
+- Compare with: propagateSpectralUncertainty, regressionStatistics, variogram, plotSpectralPrecision
 - Evidence: precision_patworks.json#precision; precision_reference.json#precision[beer replicate study, PLS model]
 
 | Option | What it does | Unit | Default | Start with |

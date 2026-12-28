@@ -45,5 +45,6 @@
  "figure alignment": ["plotSpectralRegistration"],
  "contour plot": ["designSpace+plotDesignSpace"],
  "heat map eem": ["landscape"],
- "robustness plot": ["plotChallenge"]
+ "robustness plot": ["plotChallenge"],
+ "repeatability plot": ["plotSpectralPrecision"]
 }

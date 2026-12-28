@@ -3602,6 +3602,55 @@ console.log("\nplots.challenge(): PATworks' own tests, of its studies\n");
   }), []);
 }
 
+const { spectralPrecision } = pw.plots;
+console.log("\nThe numbers that an axis asks for\n");
+{
+  const figureOf = (at) => ({ figure: 1, kind: "at", says: "s", panels: [{ x: { label: "x", domain: [1, 8], at }, y: { label: "y", domain: [0, 2] }, marks: [{ mark: "points", x: [1], y: [1] }] }] });
+  is("are a list of numbers", [[1, 2, 4], undefined, [], [NaN], "1"].map((at) => faultOf(figureOf(at)) === null), [true, true, false, false, false]);
+}
+console.log("\nplots.spectralPrecision(): PATworks' own tests\n");
+{
+  const { gain, model, targetSD, numSimulations, errors } = processes.precision;
+  const { nestedStudy: nested } = json(`${fixtures}precision_patworks.json`).precision;
+  const withCondition = (names) => Object.fromEntries([...Object.entries(nested.study).map(([key, list]) => [key, names.flatMap(() => list)]), ["Condition", names.flatMap((name) => nested.X.map(() => name))]]);
+  const result = await pw.assessSpectralPrecision([...nested.X, ...nested.X.map((row) => row.map((v) => gain * v))], withCondition(["static", "moving"]), { model: model.map(([v]) => v), targetSD, numSimulations });
+  const figure = await spectralPrecision(result, { condition: "moving" });
+  sound("two conditions", figure);
+  const mine = result.components.filter((row) => row.condition === "moving" && row.estimable);
+  is("three panels; the deviations of each source", [figure.panels.length, figure.tables[1].columns[0].values, Array.from(figure.tables[1].matrix.values)], [3, mine.map((row) => row.source), mine.flatMap((row) => row.sd)]);
+  // (The variances of nestedStudy are 2, 7, 28 and 112; what is 1.5 times as large scatters 1.5 times as much.)
+  within("PATworks' variances, times 1.5²", apart(Array.from({ length: 4 }, (_, k) => figure.tables[1].matrix.values[2 * k] ** 2), [2, 7, 28, 112].map((v) => gain ** 2 * v)), 1e-9);
+  within("and what they differ by from the other condition", apart(Array.from({ length: 4 }, (_, k) => figure.tables[2].matrix.values[2 * k]), [2, 7, 28, 112].map((v) => (gain ** 2 - 1) * v)), 1e-9);
+  const plan = result.planning.filter((row) => row.condition === "moving");
+  is("the plan is that of the result, with the numbers of scans on the axis", [Array.from(column(figure.tables[0], "SD (result units)")), figure.panels[1].x.at, figure.panels[1].x.scale], [plan.map((row) => row.sd), [1, 2, 4, 8], "log"]);
+  is("the floor and the target", marksOf(figure, "rule").filter(({ at }) => at).map(({ at, dash }) => [at, Boolean(dash)]), [[plan[0].floorSD, true], [targetSD, false]]);
+  is("a source has one colour in both panels", figure.panels.filter((_, k) => k !== 1).map(({ marks }) => marks.find(({ mark }) => mark === "lines").colour), [[1, 2, 3, 4], [1, 2, 3, 4]]);
+  const first = await spectralPrecision(result);
+  sound("the first condition", first);
+  is("without a word it is the first, and the note names the other", [first.info.condition, first.panels.length, first.note], ["static", 3, "This is the condition static; name another, moving, with condition."]);
+  const single = await spectralPrecision(await pw.assessSpectralPrecision(nested.X, nested.study, { numSimulations: 0 }));
+  sound("one condition, no model", single);
+  is("two panels, and no intervals", [single.panels.length, marksOf(single, "errors").length, single.panels[1].title], [2, 0, "RMS over channels, repeatability"]);
+
+  // Without two scans of one preparation the scan cannot be told apart: no floor, one line for the target.
+  const alone = nested.X.filter((_, i) => i % 2 === 0);
+  const columns = Object.fromEntries(Object.entries(nested.study).map(([key, list]) => [key, list.filter((_, i) => i % 2 === 0)]));
+  const floorless = await spectralPrecision(await pw.assessSpectralPrecision(alone, columns, { model: model.map(([v]) => v), scansPerResult: [1, 2, 4], targetSD: 1, numSimulations: 0 }));
+  sound("a plan without a floor", floorless);
+  is("the missing floor is left out", [marksOf(floorless, "rule").map(({ at }) => at), labels(floorless).some((one) => /Floor/.test(one))], [[1], false]);
+
+  const two = await pw.assessSpectralPrecision(nested.X, nested.study, { model: [[1, 0], [0, 1]], responseNames: ["Fat", "Water"], numSimulations: 0, preparationsPerResult: [1, 2] });
+  const water = await spectralPrecision(two, { response: "Water" });
+  sound("the second of two responses, two numbers of preparations", water);
+  is("its own plan, and a shape for each number of preparations", [water.info.quantity, water.panels[1].title, labels(water).slice(-3, -1)], ["Water", "Water, repeatability", ["1 preparation of a result", "2 preparations of a result"]]);
+  is("calls are refused, each with its reason", await unrefused(spectralPrecision, {
+    "another result": [[{ a: 1 }], new RegExp(`\\(${errors.result}\\)`)],
+    "a condition that is not there": [[result, { condition: "none" }], new RegExp(`"static" and "moving".*got "none".*\\(${errors.condition}\\)`)],
+    "two responses": [[two], /^SEVERAL_RESPONSES.*"Fat", "Water".*\{ response: "Fat" \}/],
+    "a response that is not there": [[two, { response: "Salt" }], /"Fat" and "Water"/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3727,6 +3776,7 @@ const surfaced = await pw.doe.fitResponseSurface(factorsOf, planned.physicalRuns
 const chances = await pw.doe.designSpaceMC(surfaced, [0.5, null], { gridSize: 7, numSimulations: 100 });
 const surface2 = { X: Float64Array.from({ length: 30 }, (_, i) => Math.sin(i)), rows: 5, cols: 6 };
 const challenged = await pw.challengeModel(ofBeer, beer.role("test"), "tilt", [-0.01, 0.01], { limit: 0.1, calibration: cal });
+const repeated = await pw.assessSpectralPrecision(Array.from({ length: 16 }, (_, i) => [Math.sin(i), Math.cos(3 * i)]), { Material: Array(16).fill("m"), Preparation: Array.from({ length: 16 }, (_, i) => `p${i >> 1}`), Condition: Array.from({ length: 16 }, (_, i) => ["x", "y"][i >> 3]) }, { numSimulations: 20 });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3819,8 +3869,9 @@ const challenged = await pw.challengeModel(ofBeer, beer.role("test"), "tilt", [-
     "designSpace(result)": () => pw.plots.designSpace(chances, { designRuns: planned.physicalRuns }),
     "landscape(Z)": () => pw.plots.landscape(surface2, { contours: 2, mask: { X: Uint8Array.from(surface2.X, (v) => v > 0.5), rows: 5, cols: 6 } }),
     "challenge(result)": () => pw.plots.challenge(challenged),
+    "spectralPrecision(result)": () => pw.plots.spectralPrecision(repeated),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted, anchored.referenceSpectrum, anchored.outputAxis, anchored.anchorNames, anchored.referencePositions, planned, surfaced, chances, surface2, challenged]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted, anchored.referenceSpectrum, anchored.outputAxis, anchored.anchorNames, anchored.referencePositions, planned, surfaced, chances, surface2, challenged, repeated]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

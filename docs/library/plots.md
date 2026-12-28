@@ -1340,3 +1340,50 @@ const figure = await pw.plots.challenge(result, {});
 plot(figure);
 print(`tilt: ${figure.info.numFailed} of ${sizes.length} sizes fail, ${figure.info.numSilent} of them without an alarm for every wrong prediction`);
 ```
+
+## plotSpectralPrecision
+
+- Title: figure of scan and preparation precision
+- Stage: validate
+- Purpose: Draws how much repeated spectra differ from scan to scan and from preparation to preparation, and what averaging gains.
+- Use it when: You have used assessSpectralPrecision() and must decide how often to scan. In the second panel follow a line to the right: where it is flat, more scans are time lost, and the dashed floor shows what they can never reach. If the floor lies above the target, prepare the sample again instead. The first panel says at which wavelengths they differ. With two conditions, such as at rest and moving, a third has what differs.
+- Not when: The upright lines, the intervals, are long: with few preparations the SD can be twice as large as drawn. The numbers of scans beyond those you made are projections, and hold only if scans are independent. A bias does not appear.
+- Also called: variance components plot, repeatability plot, number of scans, noise spectrum, figure, chart
+- Needs: repeats
+- Script name: plots.spectralPrecision
+- Compare with: assessSpectralPrecision, spectra+SpectraPlot
+- Evidence: plots_patworks.json#process.precision; precision_patworks.json#precision
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| condition | The condition to draw, when the study has several; without it the first | | none | the one you will use |
+| response | The name of the prediction that is planned; needed when the model has several responses | | none | leave out |
+
+<!-- expect: rest: one scan SD 0\.\d+ %, endless scans 0\.\d+ % -->
+<!-- expect: moving: one scan SD 0\.\d+ %, endless scans 0\.\d+ % -->
+```js
+// A made-up study: 6 preparations of one material, 4 scans of each, at rest and moving. Moving, more of the sample is seen, and preparations differ less.
+let state = 11;
+const noise = () => Array.from({ length: 12 }, () => (state = (state * 48271) % 2147483647) / 2147483647).reduce((a, b) => a + b, -6);
+const band = Array.from({ length: 60 }, (_, j) => Math.exp(-(((j - 30) / 8) ** 2)));
+const size = band.reduce((sum, v) => sum + v * v, 0);
+const X = [];
+const study = { Material: [], Preparation: [], Condition: [] };
+for (const [condition, between] of [["rest", 0.4], ["moving", 0.15]]) {
+  for (let cup = 1; cup <= 6; cup++) {
+    const packed = 10 + between * noise();
+    for (let scan = 0; scan < 4; scan++) {
+      X.push(band.map((v) => packed * v + 0.2 * Math.sqrt(size) * noise()));
+      study.Material.push("A"), study.Preparation.push(`${condition} ${cup}`), study.Condition.push(condition);
+    }
+  }
+}
+const model = band.map((v) => v / size); // the coefficients that read the content off such a spectrum
+const result = await pw.assessSpectralPrecision(X, study, { model, responseUnits: "%", targetSD: 0.25 });
+plot(await pw.plots.spectralPrecision(result, {}));
+for (const condition of ["rest", "moving"]) {
+  const { tables } = await pw.plots.spectralPrecision(result, { condition });
+  const [sd, floor] = ["SD (%)", "Floor"].map((name) => tables[0].columns.find((one) => one.name === name).values[0]);
+  print(`${condition}: one scan SD ${sd.toFixed(2)} %, endless scans ${floor.toFixed(2)} %`);
+}
+```

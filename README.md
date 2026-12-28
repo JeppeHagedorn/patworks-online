@@ -6171,6 +6171,7 @@ plot(await pw.plots.spectralRegistration(registration, raman, { row: "S1" }));
 plot(await pw.plots.designSpace(plan, surface));                               // of pw.doe; also of designSpaceMC()
 plot(await pw.plots.landscape(eem, { sample: 1, contours: 6 }));               // a matrix, or a sample of three-way data
 plot(await pw.plots.challenge(challenged));                                    // of pw.challengeModel()
+plot(await pw.plots.spectralPrecision(precision));                             // of pw.assessSpectralPrecision()
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6434,6 +6435,11 @@ What PATworks' tests state holds; the lines around a cone enclose πr² to 0.5 %
 
 `validation.plotChallenge` (`pw.plots.challenge`): the result of `challengeModel()`,
 tried on the studies of PATworks' own test.
+
+`validation.plotSpectralPrecision` (`pw.plots.spectralPrecision`): the result of
+`assessSpectralPrecision()`; the deviations are those that PATworks' test knows. What
+differs: of a model of several responses one has to be named. An axis may say itself
+which numbers are written along it (`at`).
 
 A figure holds at most 2.5 million values, and those of one run at most 120 MB.
 Only the figures near what is on screen hold a bitmap, as Safari allows a page

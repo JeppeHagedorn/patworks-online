@@ -5181,6 +5181,126 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  /**
+   * spectralPrecision(result, { condition, response, title, subtitle }): how
+   * much spectra of one material scatter from scan to scan, from preparation to
+   * preparation and so on, and what averaging scans gains
+   * (validation.plotSpectralPrecision). `result`: what assessSpectralPrecision()
+   * gives. The standard deviation of each source along the axis; that of a
+   * result over the scans of each preparation, with the floor that more scans
+   * do not get under and the target; and, with several conditions, the variance
+   * of each source minus that of the baseline. `condition`: the one that is
+   * drawn, the first if not said; `response`: the name of the prediction that is
+   * planned, needed of a model of several.
+   */
+  async function spectralPrecision(result, options) {
+    const name = "plots.spectralPrecision()";
+    options ??= {};
+    onlyOptions(name, options, ["condition", "response", "title", "subtitle"]);
+    const { condition: asked, response } = options;
+    const { components, planning, contrasts: all, axis, units, responseUnits, axisName, axisUnits, options: { targetSD } = {} } = result ?? {};
+    if (!Array.isArray(components) || !components.length || !Array.isArray(planning) || !Array.isArray(all) || !isList(axis) || typeof units !== "string") throw refuse("INVALID_OPTION", `${name} takes what pw.assessSpectralPrecision(X, study) gives; ${whatWas(result)}.`, "patworks:validation:PrecisionResult");
+    const conditions = [...new Set(components.map((row) => row.condition))];
+    const condition = asked ?? conditions[0];
+    if (!conditions.includes(condition)) throw refuse("INVALID_OPTION", `condition of ${name} is one of the study (${someOf(conditions.map(shown))}); got ${shown(asked)}.`, "patworks:validation:Condition");
+    const others = conditions.length > 1 ? conditions.filter((one) => one !== condition) : [];
+    const own = planning.filter((row) => row.condition === condition);
+    const quantities = [...new Set(own.map((row) => row.quantity))];
+    if (response !== undefined && response !== null && !quantities.includes(response)) throw refuse("INVALID_OPTION", `response of ${name} is the name of what the study plans for (${someOf(quantities.map(shown))}); got ${shown(response)}.`, "patworks:validation:PrecisionResult");
+    if ((response === undefined || response === null) && quantities.length > 1) throw refuse("SEVERAL_RESPONSES", `${name} draws the plan of one response, and this model predicts ${quantities.length} (${quantities.map(shown).join(", ")}): say which, as in { response: ${shown(quantities[0])} }.`, "patworks:validation:PrecisionResult");
+    const quantity = response ?? quantities[0];
+    const plan = own.filter((row) => row.quantity === quantity);
+    const unit = quantity === "RMS over channels" ? units : responseUnits;
+    const x = Float64Array.from(axis);
+    const cols = x.length;
+    const xAxis = { label: withUnit(capital(axisName || "Variable"), axisUnits), domain: cols > 1 && rising(x) ? [x[0], x[cols - 1]] : outerEnds(rangeOf(x)) };
+    const list = (values) => Float64Array.from(values, (v) => v ?? NaN);
+
+    const mine = components.filter((row) => row.condition === condition);
+    const sources = mine.filter((row) => row.estimable);
+    // A source has one colour in both panels that show it.
+    const colours = new Map([...new Set(components.map((row) => row.source))].map((source, k) => [source, (k % 7) + 1]));
+    const sds = sources.map((row) => list(row.sd));
+    const spectral = (rows, values, table) => (rows.length ? [{ mark: "lines", x, y: joined(...values), count: rows.length, colour: rows.map(({ source }) => colours.get(source)), names: rows.map(({ source }) => source), rows: rows.map((_, k) => k), table }] : []);
+    const panels = [{
+      title: "Scatter of one scan, by source",
+      height: 320,
+      x: xAxis,
+      y: { label: `SD (${units})`, domain: [0, 1.05 * (rangeOf(...sds)?.[1] || 1)] },
+      marks: sources.length ? spectral(sources, sds, 1) : [{ mark: "rule", axis: "y", at: 0 }],
+    }];
+
+    const preparations = [...new Set(plan.map((row) => row.preparations))].sort((a, b) => a - b);
+    const shapes = ["circle", "square", "triangle", "diamond"];
+    const [scans, sd, lower, upper, floor] = ["scans", "sd", "lower", "upper", "floorSD"].map((field) => numbersOf(plan, field));
+    const marks = [];
+    const floors = [];
+    for (const [k, count] of preparations.entries()) {
+      const rows = Array.from(plan.keys()).filter((i) => plan[i].preparations === count);
+      const pick = (values) => rows.map((i) => values[i]);
+      // (Side by side, or the intervals of one number of scans would lie on each other.)
+      const aside = (i) => scans[i] * 1.05 ** (k - (preparations.length - 1) / 2);
+      const bounded = rows.filter((i) => Number.isFinite(lower[i]) && Number.isFinite(upper[i]));
+      if (bounded.length) marks.push({ mark: "errors", x: bounded.map(aside), y: bounded.map((i) => sd[i]), low: bounded.map((i) => lower[i]), high: bounded.map((i) => upper[i]), colour: "muted", quiet: true });
+      marks.push({ mark: "lines", x: rows.map(aside), y: pick(sd), count: 1, colour: "ink", quiet: true }, { mark: "points", x: rows.map(aside), y: pick(sd), colour: "ink", shape: shapes[k % 4], names: rows.map((i) => `${counted(count, "preparation")}, ${counted(scans[i], "scan")} of each`), rows });
+      if (Number.isFinite(floor[rows[0]])) floors.push({ mark: "rule", axis: "y", at: floor[rows[0]], colour: "limit", dash: true });
+    }
+    const target = targetSD ?? NaN;
+    if (Number.isFinite(target)) marks.push({ mark: "rule", axis: "y", at: target, colour: "reference" });
+    const [fewest, most] = rangeOf(scans) ?? [1, 1];
+    panels.push({
+      title: `${quantity}, ${plan[0]?.scope ?? ""}`,
+      height: 320,
+      x: { label: "Scans of each preparation", domain: [fewest / 1.3, most * 1.3], scale: "log", at: [...new Set(scans)].sort((a, b) => a - b) },
+      y: { label: `SD of one result (${unit})`, domain: [0, 1.05 * (rangeOf(sd, upper, floor, [target])?.[1] || 1)] },
+      marks: [...floors, ...marks],
+    });
+
+    const against = all.some((row) => row.condition === condition) ? condition : all[0]?.condition;
+    const contrasts = all.filter((row) => row.condition === against);
+    const known = contrasts.filter((row) => row.estimable);
+    const changes = known.map((row) => list(row.signedDifference));
+    if (contrasts.length) {
+      panels.push({
+        title: `Variance: ${against} minus ${contrasts[0].baseline}`,
+        height: 320,
+        x: { ...xAxis, domain: xAxis.domain.slice() },
+        y: { label: `Difference of the variance (${units}²)`, domain: roomy(rangeOf(...changes, [0])) },
+        marks: [{ mark: "rule", axis: "y", at: 0 }, ...spectral(known, changes, 2)],
+      });
+    }
+    const drawn = [...new Set([...sources, ...known].map(({ source }) => source))];
+    const single = plan.find((row) => row.preparations === preparations[0] && row.scans === fewest);
+    const notes = [
+      ...(others.length ? [`This is the condition ${condition}; name another, ${someOf(others)}, with condition.`] : []),
+      ...(sources.length ? [] : ["The scatter of no source can be told from this study."]),
+      ...(mine.length > sources.length && sources.length ? [`Not to be told from this study: ${someOf(mine.filter((row) => !row.estimable).map(({ source }) => source))}.`] : []),
+    ];
+    const { title, subtitle } = headings(name, options, { title: "Spectral precision", subtitle: [...(conditions.length > 1 || condition !== "all" ? [condition] : []), counted(sources.length, "source"), unit === units ? "" : quantity].filter(Boolean).join("  ·  ") });
+    return {
+      figure: FORM,
+      kind: "spectralPrecision",
+      title,
+      subtitle,
+      panels,
+      legend: [
+        ...drawn.map((source) => ({ label: source, colour: colours.get(source), shape: "line" })),
+        ...preparations.map((count, k) => ({ label: `${counted(count, "preparation")} of a result`, colour: "ink", shape: shapes[k % 4] })),
+        ...(floors.length ? [{ label: floors.length > 1 ? "Floor of each: more scans do not get below it" : "Floor: more scans do not get below it", colour: "limit", shape: "dash" }] : []),
+        ...(Number.isFinite(target) ? [{ label: `Target ${numberText(target, unit)}`, colour: "reference", shape: "line" }] : []),
+      ],
+      ...(single && { card: [`One result of ${counted(preparations[0], "preparation")} with ${counted(fewest, "scan")}: SD ${numberText(single.sd ?? NaN, unit)}${Number.isFinite(single.floorSD ?? NaN) ? `, with endless scans ${numberText(single.floorSD, unit)}` : ""}`] }),
+      ...withNote(notes),
+      says: `The scatter of spectra of one material by its source (${someOf(sources.map(({ source }) => source)) || "none that can be told"}), and the SD of one result over the scans of each preparation${rangeOf(sd) ? `, from ${numberText(rangeOf(sd)[1])} down to ${numberText(rangeOf(sd)[0])}` : ""}${contrasts.length ? `; and how the variances of ${against} differ from those of ${contrasts[0].baseline}` : ""}.`,
+      tables: [
+        { name: "Plan", columns: [{ name: "Preparations", values: plan.map((row) => row.preparations), quiet: true }, { name: "Scans of each", values: scans, quiet: true }, { name: `SD (${unit})`, values: sd }, { name: "Lower", values: lower }, { name: "Upper", values: upper }, { name: "Floor", values: floor }] },
+        { name: "SD by source", columns: [{ name: "Source", values: sources.map(({ source }) => source) }, { name: "Share of the variance", values: numbersOf(sources, "share") }], matrix: { columns: x, values: joined(...sds) } },
+        ...(contrasts.length ? [{ name: "Difference of the variance", columns: [{ name: "Source", values: known.map(({ source }) => source) }], matrix: { columns: x, values: joined(...changes) } }] : []),
+      ],
+      info: { condition, conditions, quantity, sources: sources.map(({ source }) => source), preparations, targetSD: target, contrast: contrasts.length ? { condition: against, baseline: contrasts[0].baseline } : null },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -5189,6 +5309,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
     comparison, permutation, classScores, confusion, detectionPerformance,
-    trajectory, residualControlChart: residualChart, transfer, spectralRegistration, designSpace, landscape, challenge,
+    trajectory, residualControlChart: residualChart, transfer, spectralRegistration, designSpace, landscape, challenge, spectralPrecision,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }
