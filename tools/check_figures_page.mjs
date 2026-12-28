@@ -699,12 +699,12 @@ print("at", figure.info.total, ...figure.tables[0].columns[1].values);`);
     const regions = await canvasOf(page);
     // The shade: what is no ground, no line and no writing at the height where the mean spectrum is not.
     const shade = await regions.evaluate((element, surface) => {
-      const scale = element.width / element.clientWidth;
+      const scale = devicePixelRatio; // (clientWidth is rounded: not exactly the scale of the drawing)
       const { data } = element.getContext("2d").getImageData(0, Math.round(16 * scale), element.width, 1);
       const own = Array.from({ length: element.width }, (_, x) => x).filter((x) => data[4 * x + 3] > 0 && `#${[0, 1, 2].map((k) => data[4 * x + k].toString(16).padStart(2, "0")).join("")}` !== surface);
       return { width: own.length / scale, of: own.length ? (own.at(-1) - own[0] + 1) / scale : 0 };
     }, colour.surface);
-    check(`${at}: one variable of 501 is seen, as a line of 3 px`, shade.width >= 3 && shade.width <= 4 && shade.of === shade.width, true);
+    check(`${at}: one variable of 501 is seen, as a line of 3 px`, [shade.width, shade.of], [3, 3]);
     const [total, ...parts] = (await page.$eval("#script-output > :last-child", (line) => line.textContent)).split(" ").slice(1).map(Number);
     const contributions = await canvasOf(page, 1);
     const point = (await patches(contributions, colour[1])).find(({ shape }) => shape === "circle");

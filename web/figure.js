@@ -542,7 +542,10 @@ const MARKS = {
       Array.from(m.from).forEach((from, i) => {
         const [a, b] = [chart.sx(from), chart.sx(m.to[i])];
         const wide = Math.max(3, Math.abs(b - a)); // (one variable of many is to be seen too)
-        c.fillRect((a + b - wide) / 2, y, wide, h);
+        // (From one whole pixel to another: a pixel shaded in part is a blurred edge, and one of hardly any shade none.)
+        const whole = (v) => Math.round(v * chart.scale) / chart.scale;
+        const left = whole((a + b - wide) / 2);
+        c.fillRect(left, y, wide > 3 ? whole((a + b + wide) / 2) - left : whole(wide), h); // (so that two that touch have one edge)
       });
     },
   },
