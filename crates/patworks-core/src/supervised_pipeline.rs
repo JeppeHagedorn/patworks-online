@@ -34,7 +34,7 @@
 
 use crate::cv::{check_folds, run_folds, CvModel, CvResult};
 use crate::error::{Error, Result};
-use crate::fold_pls_selector::{FoldPlsMethod, FoldPlsSelector};
+use crate::fold_pls_selector::{FoldPlsMethod, FoldPlsSelector, Support};
 use crate::interval_pls::gather;
 use crate::interval_pls::{FeatureSpec, IntervalPlsSelector, SelectorStrategy};
 use crate::json::Value;
@@ -42,6 +42,7 @@ use crate::layout::{Layout, State};
 use crate::matrix::Mat;
 use crate::orthogonal::{filter_name, Filter, FittedFilter};
 use crate::pipeline::{check_axis, remap_row, FittedPreprocessing, Preprocessing};
+use crate::pls2::Algorithm;
 use crate::preprocess::Step;
 use crate::variable_selection::{
     validate_number, CarsSelector, McuveSelector, SpaSelector, Validator, SEED_RULES,
@@ -253,11 +254,12 @@ fn selector_name(value: &Value) -> Option<&'static str> {
     .find(|n| n.eq_ignore_ascii_case(name))
 }
 
-/// The supporting PLS of a FoldPLSSelector: `{ components | NumComponents,
-/// scale | Scale }` (a `pls()` step or PATworks' option names).
-fn support_model(value: Option<&Value>) -> Result<(usize, bool)> {
+/// The supporting model of a FoldPLSSelector: `{ components | NumComponents,
+/// scale | Scale }` (a `pls()` step or PATworks' option names), with
+/// `op: "plsda"` a PLS-DA, which has an `algorithm` too.
+fn support_model(value: Option<&Value>) -> Result<(usize, bool, Support)> {
     let Some(v) = value else {
-        return Ok((2, false));
+        return Ok((2, false, Support::Pls));
     };
     if v.members().is_empty() && !matches!(v, Value::Object(_)) {
         return Err(Error::new(
@@ -269,15 +271,30 @@ fn support_model(value: Option<&Value>) -> Result<(usize, bool)> {
         value: v,
         what: "SupportModel",
     };
-    if let Some(op) = o.get("op").and_then(Value::as_str) {
-        if op != "pls1" {
+    let support = match o.get("op").and_then(Value::as_str) {
+        None | Some("pls1") => {
+            o.only(&["components", "NumComponents", "scale", "center"])?;
+            Support::Pls
+        }
+        Some("plsda") => {
+            o.only(&["components", "NumComponents", "scale", "algorithm"])?;
+            Support::Plsda(match o.number("algorithm")? {
+                None | Some(1.0) => Algorithm::Ikpls1,
+                Some(2.0) => Algorithm::Ikpls2,
+                Some(v) => {
+                    return Err(option_error(format!(
+                        "SupportModel: Algorithm must be 1 or 2; got {v}."
+                    )))
+                }
+            })
+        }
+        Some(_) => {
             return Err(Error::new(
                 "patworks:featureSelection:InvalidSupportingModel",
-                "The supporting model (SupportModel) must be a PLS model, pls().",
-            ));
+                "The supporting model (SupportModel) must be a PLS model, pls() or plsda().",
+            ))
         }
-    }
-    o.only(&["components", "NumComponents", "scale", "center"])?;
+    };
     if o.get("center").is_some_and(|c| c.as_bool() != Some(true)) {
         return Err(option_error("SupportModel: PLS is always mean-centred."));
     }
@@ -290,7 +307,7 @@ fn support_model(value: Option<&Value>) -> Result<(usize, bool)> {
             ))
         }
     };
-    Ok((components, o.flag("scale", false)?))
+    Ok((components, o.flag("scale", false)?, support))
 }
 
 impl Selector {
@@ -306,10 +323,12 @@ impl Selector {
                 let method = FoldPlsMethod::parse(&o.text("Method", "vip")?)?;
                 let threshold = o.number("Threshold")?;
                 let top_k = o.whole("TopK", 1)?;
-                let (components, scale) = support_model(o.get("SupportModel"))?;
-                Ok(Selector::FoldPls(FoldPlsSelector::new(
-                    method, threshold, top_k, components, scale,
-                )?))
+                let (components, scale, support) = support_model(o.get("SupportModel"))?;
+                let selector = FoldPlsSelector::new(method, threshold, top_k, components, scale)?;
+                Ok(Selector::FoldPls(match support {
+                    Support::Pls => selector,
+                    Support::Plsda(algorithm) => selector.for_classes(algorithm)?,
+                }))
             }
             Some("CARSSelector") => cars_from_json(value).map(Selector::Cars),
             Some("MCUVESelector") => mcuve_from_json(value).map(Selector::Mcuve),
@@ -412,13 +431,16 @@ impl Selector {
                     Some(k) => members.push(("TopK".to_string(), num(k))),
                     None => members.push(("Threshold".to_string(), Value::Number(f.threshold))),
                 }
-                members.push((
-                    "SupportModel".to_string(),
-                    Value::Object(vec![
-                        ("NumComponents".to_string(), num(f.components)),
-                        ("Scale".to_string(), Value::Bool(f.scale)),
-                    ]),
-                ));
+                let mut model = vec![
+                    ("NumComponents".to_string(), num(f.components)),
+                    ("Scale".to_string(), Value::Bool(f.scale)),
+                ];
+                if let Support::Plsda(algorithm) = f.support {
+                    model.insert(0, ("op".to_string(), s("plsda")));
+                    let number = if algorithm == Algorithm::Ikpls2 { 2 } else { 1 };
+                    model.push(("Algorithm".to_string(), num(number)));
+                }
+                members.push(("SupportModel".to_string(), Value::Object(model)));
                 Value::Object(members)
             }
             Selector::IntervalPls(i) => Value::Object(vec![

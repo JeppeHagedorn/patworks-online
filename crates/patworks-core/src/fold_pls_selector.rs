@@ -1,6 +1,6 @@
 //! Variable selection by a PLS model fitted on the data it selects from.
 //! Port of `+patworks/+featureSelection/FoldPLSSelector.m` and
-//! `+internal/scoreSupportMask.m`, for one response.
+//! `+internal/scoreSupportMask.m`, for one response or for class labels.
 //!
 //! Unlike [`crate::feature_selection`]'s `VipSelector` and `SrSelector`,
 //! which score a model fitted beforehand, [`FoldPlsSelector::fit`] fits a
@@ -14,14 +14,26 @@
 //! refitted on every training fold (see [`crate::supervised_pipeline`]), so
 //! the selection never sees the held-out rows.
 //!
-//! Not ported: several responses, PLS-DA, RobustPLS and HuberPLS supporting
-//! models, and `ModelFactory` (a function handle); the supporting model is
-//! given by its component count and `Scale`, as `SupportModel`.
+//! With a PLS-DA as supporting model ([`FoldPlsSelector::for_classes`]) the
+//! responses are the rows' class codes, and the scores are those of all
+//! classes together ([`pooled_vip`], [`pooled_selectivity_ratios`]): the same
+//! numbers as `VIPSelector` and `SRSelector` of that model. PATworks refuses
+//! "coefficient" there.
+//!
+//! Not ported: several responses, RobustPLS and HuberPLS supporting models,
+//! and `ModelFactory` (a function handle); the supporting model is given by
+//! its component count, `Scale` and, of a PLS-DA, `Algorithm`, as
+//! `SupportModel`.
 
+use crate::class_metrics::Labels;
 use crate::error::{Error, Result};
-use crate::feature_selection::{selectivity_ratios, vip_scores};
+use crate::feature_selection::{
+    pooled_selectivity_ratios, pooled_vip, selectivity_ratios, vip_scores,
+};
 use crate::matrix::Mat;
 use crate::pls::Pls;
+use crate::pls2::{Algorithm, Pls2Options};
+use crate::plsda::Plsda;
 
 /// `Method` of FoldPLSSelector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +65,15 @@ impl FoldPlsMethod {
     }
 }
 
+/// The kind of the supporting model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Support {
+    /// PLS on the response.
+    Pls,
+    /// PLS-DA: the responses are class codes, a whole number per row.
+    Plsda(Algorithm),
+}
+
 /// An unfitted FoldPLSSelector.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FoldPlsSelector {
@@ -61,10 +82,11 @@ pub struct FoldPlsSelector {
     pub threshold: f64,
     /// Keep the `k` best instead.
     pub top_k: Option<usize>,
-    /// Latent variables of the supporting PLS model (2).
+    /// Latent variables of the supporting model (2).
     pub components: usize,
-    /// `Scale` of the supporting PLS model (false).
+    /// `Scale` of the supporting model (false).
     pub scale: bool,
+    pub support: Support,
 }
 
 impl FoldPlsSelector {
@@ -124,10 +146,26 @@ impl FoldPlsSelector {
             top_k,
             components,
             scale,
+            support: Support::Pls,
         })
     }
 
-    /// Fit the supporting model on `x`, `y` and select.
+    /// The same selector with a PLS-DA as supporting model.
+    pub fn for_classes(self, algorithm: Algorithm) -> Result<Self> {
+        if self.method == FoldPlsMethod::Coefficient {
+            return Err(Error::new(
+                "patworks:featureSelection:InvalidSupportingModel",
+                "Use a regression model for coefficient selection.",
+            ));
+        }
+        Ok(FoldPlsSelector {
+            support: Support::Plsda(algorithm),
+            ..self
+        })
+    }
+
+    /// Fit the supporting model on `x`, `y` (class codes for a PLS-DA) and
+    /// select.
     pub fn fit(&self, x: &Mat, y: &[f64]) -> Result<FittedFoldPls> {
         if y.is_empty() {
             return Err(Error::new(
@@ -135,8 +173,17 @@ impl FoldPlsSelector {
                 "Supply training responses or class labels to fit.",
             ));
         }
+        let scores = match self.support {
+            Support::Pls => self.scores(x, y)?,
+            Support::Plsda(algorithm) => self.class_scores(x, y, algorithm)?,
+        };
+        let mask = score_support_mask(&scores, self.threshold, self.top_k)?;
+        Ok(FittedFoldPls { scores, mask })
+    }
+
+    fn scores(&self, x: &Mat, y: &[f64]) -> Result<Vec<f64>> {
         let model = Pls::fit(x, y, self.components, self.scale)?;
-        let scores = match self.method {
+        Ok(match self.method {
             FoldPlsMethod::Vip => vip_scores(&model),
             FoldPlsMethod::Sr => selectivity_ratios(&model, x, true)?,
             FoldPlsMethod::Coefficient => {
@@ -148,13 +195,24 @@ impl FoldPlsSelector {
                     .map(|j| (model.coef[j] * sample_sd(&x.column(j)) / response_sd).abs())
                     .collect()
             }
-        };
-        let mask = score_support_mask(&scores, self.threshold, self.top_k)?;
-        Ok(FittedFoldPls {
-            scores,
-            mask,
-            model,
         })
+    }
+
+    fn class_scores(&self, x: &Mat, codes: &[f64], algorithm: Algorithm) -> Result<Vec<f64>> {
+        let options = Pls2Options {
+            num_components: self.components,
+            scale: self.scale,
+            algorithm,
+        };
+        let model = Plsda::fit(x, &Labels::Numeric(codes.to_vec()), &options)?;
+        match self.method {
+            FoldPlsMethod::Vip => Ok(pooled_vip(&model.pls)),
+            // (`for_classes` lets no "coefficient" through.)
+            _ => {
+                let rank = Some(model.coefficient_rank());
+                pooled_selectivity_ratios(&model.pls.coef, x, true, rank)
+            }
+        }
     }
 }
 
@@ -165,8 +223,6 @@ pub struct FittedFoldPls {
     pub scores: Vec<f64>,
     /// `SupportMask`.
     pub mask: Vec<bool>,
-    /// The supporting model fitted on the selector's rows.
-    pub model: Pls,
 }
 
 /// Sample standard deviation (n - 1), MATLAB `std(v, 0)`; 0 for one value.

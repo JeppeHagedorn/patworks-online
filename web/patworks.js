@@ -3113,7 +3113,8 @@ function checkFlat(steps, dataset) {
  * check that lists every flat spectrum at once. `response` is the plan's:
  * only "numeric" gives the steps the references. Before a classifier they get
  * none (NaN, as a row without a reference has), and a step that learns from
- * numbers fails: it must not find numbers the model does not see.
+ * numbers fails: it must not find numbers the model does not see. One that
+ * learns the classes gets their codes there, and fails anywhere else.
  *
  * Which columns came out, for layoutOf: `kept`, the input column of each, and
  * `axis`, its value. After a step that computes features `kept` is null,
@@ -3121,9 +3122,10 @@ function checkFlat(steps, dataset) {
  */
 function fitPreprocessing(steps, dataset, response) {
   if (!steps.length) return { X: dataset.X, cols: dataset.cols, handle: null, kept: dataset.axis.map((_, j) => j), axis: dataset.axis.slice(), features: null };
-  const blind = response !== "numeric" ? steps.map(declared).find((s) => s.response === "numeric") : null;
+  const learners = steps.map(declared).filter((s) => s.response !== "none");
+  const blind = learners.find((s) => s.response !== response);
   if (blind) {
-    throw new PatworksError("INVALID_STEP", `${blind.as} learns from reference values, which do not reach it here. (patworks:preprocessing:MissingResponse)`, { id: "patworks:preprocessing:MissingResponse" });
+    throw new PatworksError("INVALID_STEP", `${blind.as} learns from ${blind.response === "labels" ? "class labels" : "reference values"}, which do not reach it here. (patworks:preprocessing:MissingResponse)`, { id: "patworks:preprocessing:MissingResponse" });
   }
   if (laterFiles(steps).length) return familiesPart.now.fitChain(steps, dataset, response);
   checkFlat(steps, dataset);
@@ -3134,7 +3136,7 @@ function fitPreprocessing(steps, dataset, response) {
   let handle;
   try {
     handle = payload
-      ? fitChain(payload, dataset, response === "numeric" ? dataset.y : new Float64Array(dataset.rows).fill(NaN))
+      ? fitChain(payload, dataset, response === "numeric" ? dataset.y : learners.length ? classCodes(dataset.classes) : new Float64Array(dataset.rows).fill(NaN))
       : core.fitChain(engine, engineSteps(steps), dataset);
   } catch (error) {
     throw preprocessError(error, dataset, null, "FIT_FAILED");
@@ -3142,6 +3144,13 @@ function fitPreprocessing(steps, dataset, response) {
   const features = handle.features ? Object.freeze(JSON.parse(handle.features).map(Object.freeze)) : null;
   const kept = features ? null : Array.from(handle.kept);
   return { X: handle.transformed, cols: handle.outputColumns, handle, kept, axis: kept ? kept.map((j) => dataset.axis[j]) : handle.axis ? Array.from(handle.axis) : null, features };
+}
+
+/** Every row's class as its place among the sorted classes, the order in which plsda() fits them. */
+function classCodes(classes) {
+  const sorted = [...new Set(classes)].sort((a, b) => (a < b ? -1 : 1));
+  const codes = new Map(sorted.map((label, k) => [label, k]));
+  return Float64Array.from(classes, (label) => codes.get(label));
 }
 
 const computedFeatures = new WeakMap();
@@ -12935,6 +12944,9 @@ function plsFamilyError(error, fallback, dataset) {
  * (default, threshold 1), "sr" (selectivity ratio, after centring) or
  * "coefficient" (|b_j| sd(x_j) / sd(y)); "sr" and "coefficient" need a
  * threshold or topK. In crossValidate it is refitted on every training fold.
+ * With `supportModel: plsda({ components })` it stands before a classifier and
+ * learns the class labels: "vip" or "sr" of all classes together, as vip() and
+ * selectivityRatio() of such a model.
  * A fitted pipeline lists what it kept in `fitted.selectors`. A selection that
  * keeps nothing is an error naming patworks:featureSelection:NoFeaturesSelected
  * (INVALID_STEP from fit, CV_FAILED from crossValidate).
@@ -12943,8 +12955,12 @@ export function foldPLSSelector(options = {}) {
   onlyOptions("foldPLSSelector()", options, ["method", "threshold", "topK", "supportModel"]);
   requireFiniteNumbers("foldPLSSelector()", options);
   const { method = "vip", threshold, topK, supportModel } = options;
-  if (supportModel !== undefined && supportModel?.op !== "pls1") {
-    throw new PatworksError("INVALID_OPTION", "supportModel of foldPLSSelector() must be a pls() step, e.g. pls({ components: 3 }).");
+  if (supportModel !== undefined && supportModel?.op !== "pls1" && supportModel?.op !== "plsda") {
+    throw new PatworksError("INVALID_OPTION", "supportModel of foldPLSSelector() must be a pls() step, e.g. pls({ components: 3 }), or before a classifier a plsda() step.");
+  }
+  if (method === "coefficient" && supportModel?.op === "plsda") {
+    const id = "patworks:featureSelection:InvalidSupportingModel";
+    throw new PatworksError("INVALID_OPTION", `method "coefficient" of foldPLSSelector() needs a pls() as its supportModel: a plsda() has coefficients for every class. Use "vip" or "sr". (${id})`, { id });
   }
   const step = { op: "FoldPLSSelector", version: 1, method };
   if (threshold !== undefined) step.threshold = threshold;

@@ -46,7 +46,7 @@
 //! | [`knn`]   | `+classification/KNN.m`, `+regression/KNN.m`, `internal/neighbor{Space,Search}.m` |
 //! | [`discriminant`] | `+classification/DiscriminantAnalysis.m`, `internal/shrinkCovariance.m` |
 //! | [`bias_correction`] | `+regression/{BiasCorrectedRegressor,correctBias}.m` |
-//! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m` (PLS1)      |
+//! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m` (PLS1, PLS-DA) |
 //! | [`interval_pls`] | `+modelSelection/{intervalPLSSearch,multiIntervalPLSSearch,intervalSteps}.m`, `IntervalPLSSelector.m` |
 //! | [`supervised_pipeline`] | `Pipeline` with FoldPLSSelector / IntervalPLSSelector steps and orthogonal filters |
 //! | [`orthogonal`] | `+preprocessing/{OSC,OPLSFilter,DirectOrthogonalization,EPO,GLSW}.m` |

@@ -13,7 +13,10 @@
 //   * for vip() and selectivityRatio(): PATworks' two PLS-DA cases of
 //     ModelSelectionReferenceTest (patworks_selection.json) and a NumPy
 //     calculation (plsda_importance_reference.json, from
-//     tools/make_plsda_importance_reference.py).
+//     tools/make_plsda_importance_reference.py);
+//   * for foldPLSSelector() with a plsda() as its supportModel: the case of
+//     PATworks' FoldPLSSelectorTest, the same NumPy file ("selection"), and the
+//     functions that refit it against each other and against a refit by hand.
 //
 //   node tools/check_plsda.mjs
 //
@@ -452,6 +455,132 @@ for (const c of selection.severalCases.filter((c) => c.modelKind === "classifica
   const outcome = await rejects(() => single.selectivityRatio(), "SELECTION_FAILED");
   check("one class: the ratio is refused, SELECTION_FAILED", outcome === true, outcome);
   for (const model of [fitted, complete, single]) model.dispose();
+}
+
+// ------------------------------------------------------------------ foldPLSSelector with a plsda() behind it
+console.log("\nfoldPLSSelector({ supportModel: plsda() }) before a classifier");
+const chooses = (options, components = 2, scale = false, algorithm = 1) => pw.foldPLSSelector({ ...options, supportModel: pw.plsda({ components, scale, algorithm }) });
+const venetian = { method: "venetian", folds: 5 };
+{
+  // FoldPLSSelectorTest.supportsClassificationSupportingModels: AbsTol=0.
+  const data = dataset("FoldPLSSelectorTest", importance.foldTest.X, importance.foldTest.labels);
+  for (const method of ["vip", "sr"]) {
+    const fitted = await pw.pipeline(chooses({ method, threshold: 0 }), pw.plsda({ components: 2 })).fit(data);
+    const model = await pw.pipeline(pw.plsda({ components: 2 })).fit(data);
+    const own = method === "vip" ? await model.vip({ threshold: 0 }) : await model.selectivityRatio({ threshold: 0 });
+    const [selector] = fitted.selectors;
+    check(`PATworks FoldPLSSelectorTest, "${method}": the scores of the fitted model, bit for bit, and its variables`, same(fitted.classes, ["high", "low"]) && gap(selector.scores, own.scores) === 0 && same(selector.columns, own.selected.columns));
+    fitted.dispose();
+    model.dispose();
+  }
+}
+{
+  let worst = 0;
+  let labels = true;
+  let kept = true;
+  let bits = true;
+  const two = pw.datasets.withClasses(cal, cal.classes.map((v) => (v === "low" ? v : "other")));
+  for (const c of importance.selection) {
+    const data = c.data === "beer" ? cal : two;
+    const selector = chooses({ method: c.method, ...(c.topK === null ? { threshold: c.threshold } : { topK: c.topK }) }, c.supportComponents, c.scale);
+    const template = pw.pipeline(pw.snv(), selector, pw.plsda({ components: c.outOfFold.length }));
+    const fitted = await template.fit(data);
+    const [{ scores, columns }] = fitted.selectors;
+    worst = Math.max(worst, c.method === "sr" ? relative(shares(scores), shares(c.scores)) : relative(scores, c.scores));
+    kept &&= same(columns, c.kept) && same(fitted.keptColumns, c.kept);
+    const model = await pw.pipeline(pw.snv(), pw.plsda({ components: c.supportComponents, scale: c.scale })).fit(data);
+    bits &&= gap(scores, (c.method === "sr" ? await model.selectivityRatio() : await model.vip()).scores) === 0;
+    const cv = await pw.crossValidate(template, data, venetian);
+    labels &&= cv.outOfFold.every((own, a) => same(own, c.outOfFold[a]));
+    fitted.dispose();
+    model.dispose();
+  }
+  check(`${importance.selection.length} selectors of NumPy: scores, variables kept, and the labels of every fold with 1 to 4 components, chosen in each fold`, worst <= 1e-11 && kept && labels, `${worst}, kept ${kept}, labels ${labels}`);
+  console.log(`    worst ${worst.toExponential(1)} (limit 1e-11)`);
+  check("the scores are those of vip() and selectivityRatio() of the same model, bit for bit", bits);
+}
+{
+  const byHand = async (template, data) => {
+    const labels = new Array(data.rows);
+    for (let f = 0; f < 5; f++) {
+      const [train, held] = [true, false].map((trains) => Array.from({ length: data.rows }, (_, i) => i).filter((i) => (i % 5 !== f) === trains));
+      const fitted = await template.fit(data.take(train));
+      (await fitted.predict(data.take(held))).labels.forEach((label, k) => (labels[held[k]] = label));
+      fitted.dispose();
+    }
+    return labels;
+  };
+  const selector = chooses({ topK: 20 });
+  const template = (model = pw.plsda({ components: 3 })) => pw.pipeline(pw.snv(), selector, model);
+  for (const model of [pw.plsda({ components: 3 }), pw.simca({ components: 2 }), pw.knn({ neighbors: 3 }), pw.discriminantAnalysis({ regularization: 0.5 }), pw.randomForestClassifier({ numTrees: 20 })]) {
+    const cv = await pw.crossValidate(template(model), cal, venetian);
+    check(`before ${model.op}: crossValidate is the refit of every fold by hand`, same(cv.predictions.labels, await byHand(template(model), cal)));
+  }
+  // What the held-out rows are must not reach the choice: other classes for them change no prediction, and spectra dealt out among them take theirs along.
+  const [train, held] = [true, false].map((trains) => Array.from({ length: cal.rows }, (_, i) => i).filter((i) => (i % 4 !== 0) === trains));
+  const splits = [{ trainIndices: train, testIndices: held }];
+  const X = cal.X.slice();
+  held.forEach((row, k) => X.set(cal.X.subarray(held.at(-1 - k) * cal.cols, (held.at(-1 - k) + 1) * cal.cols), row * cal.cols));
+  const classes = cal.classes.map((v, i) => (train.includes(i) ? v : v === "low" ? "high" : "low"));
+  const [before, after] = await Promise.all([cal, new pw.Dataset({ ...cal, X, classes })].map(async (d) => (await pw.crossValidate(template(), d, { splits })).splitPredictions[0].labels));
+  check("held-out rows with other classes and in another order: every spectrum keeps its label", same(after.toReversed(), before) && !same(after, before), JSON.stringify([before, after]));
+
+  const cv = await pw.crossValidate(template(), cal, venetian);
+  const counts = [10, 20, 60];
+  const grid = await pw.gridSearch((s) => pw.pipeline(pw.snv(), chooses({ topK: s.topK }), pw.plsda({ components: s.components })), { topK: counts, components: [1, 2, 3] }, cal, { ...venetian, scoring: "balancedAccuracy" });
+  const path = await pw.plsdaPathSearch(counts.map((topK) => [pw.snv(), chooses({ topK })]), [1, 2, 3], cal, venetian);
+  check("gridSearch: its candidate is that crossValidate", grid.results.find((r) => r.parameters.topK === 20 && r.parameters.components === 3).score === cv.score && grid.results.every((r) => r.status === "passed"));
+  check("plsdaPathSearch: the scores and the choice of gridSearch", path.results.every((r) => r.selectionScore === grid.results.find(({ parameters: s }) => s.topK === counts[r.candidate] && s.components === r.components).score) && path.bestScore === grid.bestScore && counts[path.bestCandidate] === grid.bestParameters.topK && path.bestComponents === grid.bestParameters.components && same(path.bestEstimator.keptColumns, grid.bestEstimator.keptColumns), JSON.stringify([path.results.map((r) => r.selectionScore), grid.results.map((r) => r.score)]));
+  // The classes are shuffled before the selector sees them.
+  const settings = { numPermutations: 5, seed: 4 };
+  const permuted = await pw.permutationTest(template(), cal, { ...settings, cv: { ...venetian, scoring: "balancedAccuracy" } });
+  const asFunction = await pw.permutationTest(async (d) => ({ score: (await pw.crossValidate(template(), d, venetian)).score, scoring: "balancedAccuracy" }), cal, settings);
+  check("permutationTest: the statistic of crossValidate, and every shuffle chooses for itself", permuted.observedStatistic === cv.score && same(Array.from(permuted.nullStatistics), Array.from(asFunction.nullStatistics)) && permuted.nullStatistics.some((v) => v !== cv.score));
+  const nested = await pw.nestedValidate((train, inner) => pw.gridSearch((s) => pw.pipeline(pw.snv(), chooses({ topK: s.topK }), pw.plsda({ components: 3 })), { topK: counts }, train, inner), cal, { ...venetian, numInnerFolds: 4 });
+  check("nestedValidate chooses topK in every outer fold", nested.foldScores.length === 5 && nested.predictions.labels.every((v) => cal.classes.includes(v)));
+
+  // A recipe and back; a file may write the options as PATworks does.
+  const recipe = pw.recipe({ study: beer, window: python.beer.window, template: template(), validation: venetian });
+  check("recipe(): the selector with every option", same(recipe.steps[1], { op: "FoldPLSSelector", version: 1, Method: "vip", TopK: 20, SupportModel: { op: "plsda", NumComponents: 2, Scale: false, Algorithm: 1 } }), JSON.stringify(recipe.steps[1]));
+  const opened = pw.openRecipe(JSON.stringify(recipe)).template;
+  const [a, b] = [await template().fit(cal), await opened.fit(cal)];
+  const [p, q] = [await a.predict(test), await b.predict(test)];
+  check("openRecipe(): the same template, variables and predictions", same(opened.describe(), template().describe()) && same(a.keptColumns, b.keptColumns) && same(p.labels, q.labels) && gap(p.decision, q.decision) === 0);
+  for (const model of [a, b, path.bestEstimator, grid.bestEstimator]) model.dispose();
+
+  // Class labels that are numbers, algorithm 2, and an imputer of a later family before the selector.
+  const numbered = pw.datasets.withClasses(cal, cal.classes.map((v) => ({ high: 10, medium: 9, low: 2 })[v]));
+  const keeps = async (data, ...steps) => {
+    const fitted = await pw.pipeline(...steps, pw.plsda({ components: 3 })).fit(data);
+    const columns = fitted.keptColumns.slice();
+    fitted.dispose();
+    return columns;
+  };
+  const usual = await keeps(cal, pw.snv(), selector);
+  check("numbers as classes, algorithm 2, or a step of another family before it: the same variables", same(await keeps(numbered, pw.snv(), selector), usual) && same(await keeps(cal, pw.snv(), chooses({ topK: 20 }, 2, false, 2)), usual) && same(await keeps(cal, pw.pcaImputerStep({ numComponents: 2 }), pw.snv(), selector), usual));
+  check("the reference values do not count", same(await keeps(new pw.Dataset({ ...cal, y: Float64Array.from(cal.y).reverse() }), pw.snv(), selector), usual));
+
+  for (const [what, run, code, words] of [
+    ['method "coefficient"', () => chooses({ method: "coefficient", topK: 5 }), "INVALID_OPTION", /InvalidSupportingModel/],
+    ['"sr" without a limit', () => pw.pipeline(chooses({ method: "sr" }), pw.plsda({ components: 2 })).fit(cal), "INVALID_STEP", /ThresholdRequired/],
+    ["before pls()", () => pw.pipeline(selector, pw.pls({ components: 2 })), "UNSUPPORTED_PIPELINE", /learns from class labels, and a pipeline that ends with no classifier has none/],
+    ["before pls(), in a branch", () => pw.pipeline(pw.featureUnion([["picked", selector]]), pw.pls({ components: 2 })), "UNSUPPORTED_PIPELINE", /^Branch "picked": /],
+    ["in fitSteps()", () => pw.fitSteps([selector], cal), "UNSUPPORTED_PIPELINE", /and fitSteps\(\) has none/],
+    ["in screenPLSDA()", () => pw.screenPLSDA({ select: [null, selector] }, [1, 2], cal), "UNSUPPORTED_PIPELINE", /plsdaPathSearch\(\) and gridSearch\(\) compare/],
+    ["a pls() behind it, before plsda()", () => pw.pipeline(pw.foldPLSSelector({ topK: 5 }), pw.plsda({ components: 2 })), "UNSUPPORTED_PIPELINE", /Use foldPLSSelector with a plsda\(\) as its supportModel/],
+    ["one class", () => pw.pipeline(selector, pw.plsda({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer"))), "INVALID_STEP", /patworks:featureSelection:/],
+    ["no classes", () => pw.pipeline(selector, pw.plsda({ components: 2 })).fit(pw.datasets.fromJSON(beerJson).role("calibration")), "NO_CLASSES", /./],
+    ["more components than rows", () => pw.pipeline(chooses({ topK: 5 }, 41), pw.plsda({ components: 2 })).fit(cal), "INVALID_STEP", /TooManyComponents/],
+    ["a plsda() that fills gaps", () => pw.pipeline(pw.foldPLSSelector({ topK: 5, supportModel: pw.plsda({ components: 2, missingX: "em" }) }), pw.plsda({ components: 2 })).fit(cal), "INVALID_STEP", /missingX/],
+  ]) {
+    let error = null;
+    try {
+      await run();
+    } catch (e) {
+      error = e;
+    }
+    check(`refused, ${what}: ${code}`, error?.code === code && words.test(error.message), error ? `${error.code}: ${error.message}` : "no error");
+  }
 }
 
 // ------------------------------------------------------------------ API rules

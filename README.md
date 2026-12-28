@@ -1931,6 +1931,8 @@ const template = pw.pipeline(
 );
 const cv = await pw.crossValidate(template, cal, { folds: 5 });  // the selection never sees the held-out rows
 (await template.fit(cal)).selectors;  // [{ kind, columns, axis, scores }]
+// Before a classifier, by what tells the classes apart ("vip" or "sr"):
+pw.pipeline(pw.snv(), pw.foldPLSSelector({ topK: 50, supportModel: pw.plsda({ components: 2 }) }), pw.plsda({ components: 3 }));
 
 // Interval PLS (Nørgaard et al. 2000) and combinations of windows:
 const lvs = [1, 2, 3, 4, 5, 6, 7, 8];  // the counts to try (PATworks' Components: 8 alone would be 8 LV only)
@@ -1969,7 +1971,11 @@ These port `patworks.regression.BiasCorrectedRegressor` and `correctBias`,
   or `|b_j| sd(x_j) / sd(y)`) and keeps those strictly above `threshold`
   (default 1 for VIP; `"sr"` and `"coefficient"` need a threshold or
   `topK`) or the `topK` best (scores within 10⁻¹⁰ of the largest are ties and
-  keep column order). **IntervalPLSSelector** runs the interval search
+  keep column order). With `supportModel: pw.plsda({ components })` it stands
+  before a classifier of any kind and learns the class labels: the scores are
+  those of all classes together, the numbers of `vip()` and
+  `selectivityRatio()` of that model, and `"coefficient"` is refused, as in
+  PATworks. **IntervalPLSSelector** runs the interval search
   below with venetian inner folds on its own rows. As pipeline steps both are
   refitted on every training fold of `crossValidate`, after the steps before
   them; `fitted.selectors` says what they kept. Since each fold selects its
@@ -2121,12 +2127,15 @@ own, `INVALID_STEP` / `CV_FAILED` inside a pipeline). Indices are 0-based
   (fit, predict, `crossValidate`, `gridSearch`, `nestedValidate`,
   `permutationTest`), and in the pipelines that refit every step per fold
   (`simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`,
-  `cls()`, `pacls()`, and `plsda()` for `spaSelector`). Where they have no
+  `cls()`, `pacls()`, and `plsda()`). Before a classifier those that run are
+  `spaSelector` and `foldPLSSelector` with a `plsda()` as its `supportModel`,
+  which learns the class labels, in `plsdaPathSearch` too. Where the others have no
   numeric response to learn from they are refused with `UNSUPPORTED_PIPELINE`, naming the step and where, when the
-  pipeline or call is built: all but `spaSelector` in `plsda()` pipelines,
+  pipeline or call is built: in `plsda()` pipelines,
   `plsdaPathSearch` and `screenPLSDA` (as in the other classifiers'
   pipelines, whose steps PATworks fits on the class labels, which they
-  refuse; `spaSelector` learns no response and is refitted in every fold)
+  refuse; `spaSelector` learns no response and is refitted in every fold;
+  `screenPLSDA` takes `spaSelector` alone)
   and all but `spaSelector` in `batchMonitor`'s `preprocessing`, which has no
   reference values. The deletion refit
   (`regressionInfluence` / `cooksDistance` with `method: "refit"`) selects
@@ -9212,8 +9221,10 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   (`gaussianSmoother`, `lowessSmoother`, ...) are refitted on each split.
   These run the candidates through `fitPreprocessing` and one PLS-DA fit per
   count; plain candidates with a metric name keep the engine's path search.
-  Selector and orthogonal-filter candidates stay refused
-  (`UNSUPPORTED_PIPELINE`): PATworks' selectors refuse class labels.
+  A candidate may hold `foldPLSSelector` with a `plsda()` as its
+  `supportModel`, which chooses in every split. The other selectors that learn
+  from a response, and orthogonal filters, stay refused
+  (`UNSUPPORTED_PIPELINE`): PATworks' refuse class labels.
   GroupCenter and FittedImputer candidates are refitted on each split too,
   the held-out rows with their groups; on spectra with NaN a candidate
   without the imputer first fails alone.
@@ -10093,7 +10104,8 @@ the classifiers, which have no bias. The selectors that learn from a response (C
 MC-UVE, CovSel, rPLS, interval and fold PLS) are refused in `simca()`,
 `knn()` and `discriminantAnalysis()` pipelines (`UNSUPPORTED_PIPELINE`):
 PATworks gives a classifier pipeline's steps the class labels, which they
-refuse; `spaSelector` stays.
+refuse; `spaSelector` stays, and `foldPLSSelector` with a `plsda()` as its
+`supportModel` learns the classes.
 `evaluate` of predictions with a label not assigned compares the labels as
 text with `""` as one more class, as PATworks scores SIMCA's string labels
 (so the confusion matrix has a `""` column and the MCC counts it), and
@@ -11220,7 +11232,7 @@ node tools/check_glucose.mjs
 | `search` | `modelSelection.gridSearch`, `crossValidate` (scoring) | The cross-validations of a grid with shared row-wise prefixes and component paths, a pipeline prepared on folds for repeated responses, `Scoring`/`Aggregation`/`SampleWeights` scores and the ranking. The folds are fold ids or any list of splits. JS: `pw.gridSearch`, `nestedValidate`, `permutationTest` (the loops), `parameterGrid`, `stepGrid`. |
 | `permutation` | `modelSelection.permutationTest`, `metrics.randomizationTest` | Row orders within exchangeability blocks and whole groups on MATLAB's `mt19937ar` (`randperm` as the order of sorted `rand` draws), checks of supplied orders, p-values; the paired sign-flip test, exact or random. JS: `pw.permutationTest`, `pw.randomizationTest`. |
 | `bias_correction` | `regression.BiasCorrectedRegressor`, `regression.correctBias` | Least-squares and bisquare slope/bias per response, bias only, statistics; on the wrapped model's predictions. JS: `pw.biasCorrected`, `pw.correctBias`. |
-| `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
+| `fold_pls_selector` | `featureSelection.FoldPLSSelector`, `+internal/scoreSupportMask.m` | VIP, selectivity ratio and scaled coefficient of a PLS1 model (of a PLS-DA the first two) fitted on the selector's rows; Threshold or TopK with PATworks' tie rule. JS: `pw.foldPLSSelector` (a pipeline step). |
 | `interval_pls` | `modelSelection.intervalPLSSearch`, `multiIntervalPLSSearch`, `intervalSteps`, `featureSelection.IntervalPLSSelector` | Windows and physical ranges, per-fold preprocessing, path search over counts, forward/backward/exhaustive combinations, on fold ids or any list of splits, with row weights. JS: `pw.intervalPLSSearch`, `pw.multiIntervalPLSSearch`, `pw.intervalSteps`, `pw.intervalPLSSelector`. |
 | `supervised_pipeline` | `Pipeline` with selector steps, orthogonal filters, the steps of `smoothers`, PCA and the composites | Chains whose selectors and filters learn from the responses (and GLSW from the rows' groups), refitted in every training fold; the layout of the outputs (column, axis value and name of each). |
 | `compose`, `pca_step` | `compose.ColumnTransformer`, `compose.FeatureUnion`, `decomposition.PCA` as a step | Branches of steps on their own columns, nested, joined in order; names, columns and axis of the outputs; PATworks' checks and identifiers. JS: `pw.columnTransformer`, `pw.featureUnion`, `pw.pca()` in a pipeline. |
@@ -11715,9 +11727,12 @@ identifiers. Indices and fold numbers are 0-based.
   Results are JavaScript objects (`results`, `subsets`) rather than tables.
   A preprocessing recipe may not change the width (`IntervalPreprocessingWidth`).
 - **Selectors** (`FoldPLSSelector`, `IntervalPLSSelector`) take one response.
-  FoldPLSSelector's supporting model is a `pls()` step (`supportModel`;
-  PATworks' `ModelFactory` is a function handle), not PLS-DA, RobustPLS or
-  HuberPLS. A selector that keeps no variable is an error when it is fitted
+  FoldPLSSelector's supporting model is a `pls()` or `plsda()` step
+  (`supportModel`; PATworks' `ModelFactory` is a function handle), not
+  RobustPLS or HuberPLS, and takes no option for gaps. A `plsda()` there is
+  refused before a regression model when the pipeline is built, whatever the
+  references (PATworks takes whole numbers for classes), and in `screenPLSDA`.
+  A selector that keeps no variable is an error when it is fitted
   (`patworks:featureSelection:NoFeaturesSelected`: `INVALID_STEP` from `fit`,
   `CV_FAILED` from `crossValidate`); PATworks warns with that identifier and
   the next step fails. `intervalSteps` returns `selectFeatures` steps with
@@ -11744,9 +11759,10 @@ identifiers. Indices and fold numbers are 0-based.
   `plsda()` pipeline, a `plsdaPathSearch` candidate or
   `batchMonitor`'s preprocessing, which have no numeric reference values
   (`UNSUPPORTED_PIPELINE`; see *Where selector steps run*), except SPA, which
-  learns none. Select first and
+  learns none, and, before a classifier, FoldPLS with a `plsda()` as its
+  `supportModel`, which learns the classes. Or select first and
   keep the columns with `selectFeatures`. The selectors that learn from a
-  response (all but SPA) are refused in `simca()`, `knn()` and
+  response (all others) are refused in `simca()`, `knn()` and
   `discriminantAnalysis()` pipelines too (`UNSUPPORTED_PIPELINE` when
   built, naming the step and the model): PATworks' `Pipeline` gives a
   classifier pipeline's steps the class labels, which CARS, MC-UVE, CovSel,
@@ -12533,8 +12549,10 @@ identifiers. Indices and fold numbers are 0-based.
   written by `tools/make_plsda_importance_reference.py` (NumPy): VIP, the
   selectivity ratio and the explained variance of the indicators of PLS-DA
   models on the same data and on the data of PATworks' `FoldPLSSelectorTest`,
-  and of a PLS of two and of three responses, read by
-  `tests/plsda_importance.rs` and `tools/check_plsda.mjs`.
+  and of a PLS of two and of three responses; and six FoldPLSSelectors with a
+  PLS-DA behind them, with their choice in every fold and the labels of a
+  PLS-DA after them; read by `tests/plsda_importance.rs` and
+  `tools/check_plsda.mjs`.
 - `crates/patworks-core/tests/fixtures/classifiers_patworks.json` is
   transcribed by `tools/extract_classifiers_fixtures.py` from PATworks'
   `NativeClassifiersTest.m`, `KNNAndDiscriminantTest.m` and

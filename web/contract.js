@@ -33,7 +33,8 @@
  *   learns      from the rows it is fitted on: "none", "x", or "y" (the
  *               spectra and the response). "x" may be cautious (MSC with a
  *               reference), never the reverse
- *   response    "none" or "numeric" (a step that learns y)
+ *   response    "none", or of a step that learns y "numeric" or "labels" (the
+ *               classes of the rows: it stands before a classifier only)
  *   responses   how many it then takes together: 1, SO_FAR (several in
  *               PATworks, one here) or "several"; `script` is what the
  *               refusal calls it where its name alone does not say which
@@ -79,6 +80,8 @@ const learned = { learns: "x" };
 const scaler = { module: "extra", learns: "x" };
 const smoother = { item: "smoother", module: "extra" };
 const selector = { item: "selector", module: "extra", learns: "y", response: "numeric", responses: SO_FAR, output: "chosen" };
+/** A selector whose supporting model is a plsda(): it learns the classes. */
+const onClasses = (s) => inAnyCase(s.supportModel, "op") === "plsda";
 const responseFilter = { item: "filter", module: "extra", learns: "y", response: "numeric", responses: SO_FAR };
 const composite = { item: "composite", module: "extra", output: "features" };
 /**
@@ -145,7 +148,7 @@ export const STEPS = {
   BackgroundFit: smoother,
   BEADS: smoother,
   VSN: { ...smoother, learns: "x" },
-  FoldPLSSelector: selector,
+  FoldPLSSelector: { ...selector, response: (s) => (onClasses(s) ? "labels" : "numeric") },
   IntervalPLSSelector: selector,
   CARSSelector: { ...selector, responses: 1, rows: byGroupField },
   MCUVESelector: { ...selector, rows: byGroupField },
@@ -220,7 +223,7 @@ export function stepName(op) {
   return name && (!area || homes(name).includes(area)) ? name : null;
 }
 
-const OPTION_NAMES = new Map(["branches", "constituentSpectra", "dimension", "groupField", "lambda", "lambdaScope", "metadataField", "metadataFields", "missingX", "mode", "paddingMode", "preserveFeatures", "reference", "sampleIDField", "scaling", "temperatureField", "xExternal", "xReference"].map((key) => [key.toLowerCase(), key]));
+const OPTION_NAMES = new Map(["branches", "constituentSpectra", "dimension", "groupField", "lambda", "lambdaScope", "metadataField", "metadataFields", "missingX", "mode", "paddingMode", "preserveFeatures", "reference", "sampleIDField", "scaling", "supportModel", "temperatureField", "xExternal", "xReference"].map((key) => [key.toLowerCase(), key]));
 
 /**
  * `step` with the table's name and option names, whatever spelling it has:
@@ -271,7 +274,7 @@ function fromBranches(branches) {
   const rows = steps.flatMap((s) => s.rows);
   return {
     learns: strongest("learns", "none", "x", "y"),
-    response: strongest("response", "none", "numeric"),
+    response: strongest("response", "none", "numeric", "labels"),
     rows: rows.length ? group(rows.some((f) => f.at === "fit+predict") ? "fit+predict" : "fit") : [],
     columns: [...new Set(steps.flatMap((s) => s.columns))],
     holdsFittedModel: steps.some((s) => s.holdsFittedModel),
@@ -446,14 +449,17 @@ export function declaredModel(step) {
 const unsupported = { code: "UNSUPPORTED_PIPELINE", id: null };
 const invalid = { code: "INVALID_OPTION", id: null };
 const FITTED = "patworks:modelSelection:FittedTemplate";
-/** The selector to use instead: a route on class labels, or on the spectra alone, takes the one that learns no response. */
-const refitted = (m) => (m.op === null || m.response === "labels" ? "spaSelector, which learns no response and" : "foldPLSSelector, which");
+const CLASS_SELECTOR = "foldPLSSelector with a plsda() as its supportModel";
+/** Whether a route on class labels gives them to its steps. */
+const givesClasses = (where) => where !== "screenPLSDA";
+/** The selector to use instead: a route on the spectra alone takes the one that learns no response. */
+const refitted = (m, where) => (m.op === null || (m.response === "labels" && !givesClasses(where)) ? "spaSelector, which learns no response and" : m.response === "labels" ? `${CLASS_SELECTOR}, which` : "foldPLSSelector, which");
 const fittedModel = (code, id = FITTED) => ({
   reason: "fitted-model",
   applies: (s) => s.holdsFittedModel,
   code,
   id,
-  message: (s, m, where) => `Every model and pipeline step must be unfitted in ${where}: ${s.as} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use ${refitted(m)} is refitted on each training fold. (${FITTED})`,
+  message: (s, m, where) => `Every model and pipeline step must be unfitted in ${where}: ${s.as} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use ${refitted(m, where)} is refitted on each training fold. (${FITTED})`,
   upstream: true,
   opens: null,
 });
@@ -467,7 +473,7 @@ const fittedModelInFolds = (id) => ({
 const filterOnClasses = (s, m, where) =>
   `${s.as} is not available in ${where}: it learns its directions from a numeric response, and a ${m.op}() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with ${REGRESSION_MODELS}, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate.`;
 const selectorOnClasses = (s, m, where) =>
-  `${s.as} is not available in ${where}: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`;
+  `${s.as} is not available in ${where}: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use ${givesClasses(where) ? `${CLASS_SELECTOR}, which learns the classes, or ` : ""}spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`;
 /** A selector that learns which variables to keep from the numeric references. */
 const learnsSelection = (s) => isSelector(s) && s.response === "numeric";
 const factoryOf = (s) => (s.op === "FittedImputer" ? "pw.fittedImputer()" : "pw.groupCenter()");
@@ -481,7 +487,7 @@ const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain")
  * Why a route does not take a step.
  *
  *   reason    what kind of reason, for the user: "fitted-model", "labels",
- *             "no-response", "columns", "rows", "samples", "keeps-model", "missing",
+ *             "classes", "no-response", "columns", "rows", "samples", "keeps-model", "missing",
  *             "features", "chain", "family", "augmenter", "map"
  *   applies   (step, model, branch) => boolean, on declarations; branch is ""
  *             outside a composite
@@ -525,6 +531,16 @@ export const REFUSALS = {
     message: () => `pca() with missingX: "em" cannot be a step yet: the steps before and after it take complete spectra only. Fill the gaps in the first step (fittedImputerStep), or fit it on its own with pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)`,
     upstream: false,
     opens: "A3",
+  },
+
+  /** A plsda() fitted on numbers would take every value for a class; PATworks refuses those that are no whole numbers. */
+  classesForNone: {
+    ...unsupported,
+    reason: "classes",
+    applies: (s, m) => s.response === "labels" && !isClass(m),
+    message: (s, m, where) => `${s.as} with a plsda() as its supportModel learns from class labels, and ${where === "a pipeline" ? "a pipeline that ends with no classifier" : where} has none. Put it before plsda(), simca(), knn(), discriminantAnalysis() or another classifier${m.op === null ? "" : ", or give it a pls() as its supportModel"}.`,
+    upstream: true,
+    opens: null,
   },
 
   // ---- before a model, refused when the pipeline is built
@@ -592,6 +608,14 @@ export const REFUSALS = {
   filterInPlsdaSearch: { ...unsupported, reason: "labels", applies: (s) => isFilter(s) && s.response === "numeric", message: filterOnClasses, upstream: true, opens: null },
   fittedInPlsdaSearch: fittedModel("UNSUPPORTED_PIPELINE"),
   selectorInPlsdaSearch: { ...unsupported, reason: "labels", applies: learnsSelection, message: selectorOnClasses, upstream: true, opens: null },
+  classesInScreen: {
+    ...unsupported,
+    reason: "classes",
+    applies: (s) => s.response === "labels",
+    message: (s, _, where) => `${s.as} with a plsda() as its supportModel is not available in ${where}, whose steps do not see the class labels (a port limitation). plsdaPathSearch() and gridSearch() compare pipelines with it.`,
+    upstream: false,
+    opens: null,
+  },
   /** PATworks' BatchMonitor looks at IsFitted alone, which VIPSelector and SRSelector pass; its held-out distances would then come from rows the selection has seen. */
   fittedInMonitor: { ...fittedModel("UNSUPPORTED_PIPELINE"), upstream: false },
   responseInMonitor: {
@@ -900,7 +924,7 @@ export const ROUTES = {
     refits: true,
     missing: "step",
     model: "plsda",
-    refuse: ["laterInEngine", "fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "smootherOnLabels"],
+    refuse: ["laterInEngine", "fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "classesInScreen", "smootherOnLabels"],
     where: "screenPLSDA",
     loop: () => "engine-chain",
   },
@@ -930,14 +954,14 @@ const valueOf = (v, ...of) => (typeof v === "function" ? v(...of) : v);
 function refusalOf(route, steps, m) {
   const r = ROUTES[route];
   const all = everyStep(steps);
-  for (const name of ["augmenter", "mapInSteps", "gapsInPca", "laterInBranch", ...(r.refuse ?? [])]) {
+  for (const name of ["augmenter", "mapInSteps", "gapsInPca", "laterInBranch", "classesForNone", ...(r.refuse ?? [])]) {
     const rule = REFUSALS[name];
     const found = all.find(({ s, branch }) => rule.applies(s, m, branch));
     if (!found) continue;
     const { s, at, branch } = found;
     const field = (key) => valueOf(rule[key], s, route, branch);
     const other = s.asEngines !== null && !(r.refuse ?? []).some((key) => REFUSALS[key].applies(s.asEngines, m, branch));
-    return { reason: field("reason"), code: field("code"), id: field("id"), message: `${branch ? `Branch "${branch}": ` : ""}${rule.message(s, m, valueOf(r.where, m), other)}`, upstream: field("upstream"), opens: field("opens"), by: rule.by ?? "contract", step: at, branch: branch || null };
+    return { reason: field("reason"), code: field("code"), id: field("id"), message: `${branch ? `Branch "${branch}": ` : ""}${rule.message(s, m, valueOf(r.where, m) ?? "a pipeline", other)}`, upstream: field("upstream"), opens: field("opens"), by: rule.by ?? "contract", step: at, branch: branch || null };
   }
   return null;
 }

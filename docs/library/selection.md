@@ -373,12 +373,12 @@ print(`PLS at best ${Math.min(...all.rmsecv).toFixed(4)}, with ${all.bestCompone
 - Title: Keep important wavelengths, refitted per fold
 - Stage: select
 - Purpose: Keeps the variables with the highest VIP, coefficient or ratio, chosen again in every fold.
-- Use it when: You want PLS on the wavelengths that matter and an error that includes the choice: every training fold ranks and chooses for itself. It helps most when a large part of the spectrum is noise. Compare with PLS on all wavelengths under the same folds, as the example does.
+- Use it when: You want PLS on the wavelengths that matter and an error that includes the choice: every training fold ranks and chooses for itself. It helps most when a large part of the spectrum is noise. Compare with PLS on all wavelengths under the same folds, as the example does. Before a classifier give it a plsda() as supportModel: it then keeps the wavelengths that separate the classes.
 - Not when: You know which range to trust: cut that. Do not choose once with all samples and cross-validate afterwards: that makes the error too low, as the example shows with reference values dealt out at random. The PLS model behind the ranking needs enough components: with too few it ranks the wrong wavelengths, and the error can be several times that of plain PLS. Every method and number you try is a choice as well.
-- Also called: vip threshold, top k, nested selection, leakage, regression coefficient, selectivity ratio
+- Also called: vip threshold, top k, nested selection, leakage, regression coefficient, selectivity ratio, choose wavelengths for classification
 - Needs: response
 - Compare with: VIPSelector, IntervalPLSSelector, plsSelectionWorkflow, PLS
-- Evidence: plsfam_reference.json#foldPlsPipeline; plsfam_patworks.json#foldPls[vip: cross-validated pipeline equals the explicit fold-1 fits]
+- Evidence: plsfam_reference.json#foldPlsPipeline; plsfam_patworks.json#foldPls[vip: cross-validated pipeline equals the explicit fold-1 fits]; plsda_importance_reference.json#selection
 - Time: 8 s
 
 | Option | What it does | Unit | Default | Start with |
@@ -386,7 +386,7 @@ print(`PLS at best ${Math.min(...all.rmsecv).toFixed(4)}, with ${all.bestCompone
 | method | What ranks the wavelengths: "vip"; "sr", the selectivity ratio; "coefficient", the size of the regression coefficient times the SD of the wavelength | | | "vip" |
 | threshold | Keeps what lies above it. "sr" and "coefficient" need it or topK | | | 1, with "vip" |
 | topK | Keeps this many, the highest; in place of threshold | wavelengths | none | leave out |
-| supportModel | The PLS model behind the ranking | | | pw.pls({ components: as many as your PLS model needs }) |
+| supportModel | The PLS model behind the ranking; before a classifier a plsda(), with "vip" or "sr" | | | pw.pls({ components: as many as your PLS model needs }) |
 
 <!-- expect: PLS on all \d+ wavelengths: \d+\.\d{4} at best of \d+ numbers of components -->
 <!-- expect: \d components?: all \d+\.\d{4}; \d+ chosen in every fold \d+\.\d{4}, once with all samples \d+\.\d{4} -->
