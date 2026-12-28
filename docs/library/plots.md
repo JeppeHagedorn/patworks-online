@@ -491,7 +491,7 @@ else {
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| groupBy | "group", "class", the name of a column of the file or a list with one value per sample: the samples stand in its order, and each split says how many groups it has in training and in test | | none | "group" in a study with batches |
+| groupBy | "group", "class", the name of a column of the file or a list with one value per sample: the samples stand in its order, "batch 6" before "batch 16", and each split says how many groups it has in training and in test | | none | "group" in a study with batches |
 | innerOf | Shows the inner splits of this outer split, from 1. 0 shows the outer ones | | 0 | 1 |
 
 <!-- expect: \d+ folds, \d+ to \d+ samples in each -->
@@ -1227,7 +1227,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The samples were divided one 
 - Stage: model
 - Purpose: Draws, for a component of a PLS model, the score of the spectra against the part of the reference values that it has to explain.
 - Use it when: You ask what a component of a PLS model does. Points along the line: the component carries the response. A bend: the response does not follow the spectra in a straight line, and more components, another preprocessing or a method that is not linear may help. One point far off pulls the component to itself. The first component can look poor and later ones good: each has only what the others left. Test samples that leave the line of the calibration say that the component does not hold for them.
-- Not when: You want to know how well the model predicts: the slope of the calibration is 1 because of how the scores are made, and says nothing. Use the cross-validation. The last components of a model with too many look poor here, or good by chance alone. Models other than pls() have no such scores.
+- Not when: You want to know how well the model predicts: the slope of the calibration is 1 because of how the scores are made, and says nothing. Use the cross-validation. The last components of a model with too many look poor here, or good by chance alone. Models other than pls() have no such scores, and samples with reference values of another response than the model's are refused.
 - Also called: inner relation, t against u, x scores y scores, linearity, latent variable, nonlinear, figure, chart
 - Needs: response
 - Model: pls

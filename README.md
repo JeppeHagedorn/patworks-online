@@ -6458,7 +6458,9 @@ end, and refuses samples that do not give what the model saw. `pipeline` stands
 upright from four boxes on (PATworks: more than six steps), has no small spectra
 in it, and lists the error of every response. `tuning` puts the values of a map
 side by side where they are so uneven that a cell could not be seen. `candidates`
-calls a line by a number together with its setting, `window=9` (PATworks: `9`). A
+calls a line by a number together with its setting, `window=9` (PATworks: `9`).
+Groups in `splits` and `cvSchemes` stand in the order of the numbers in their names,
+"batch 6" before "batch 16" (PATworks: as text). A
 model or a result of one response beside the reference values of another is
 refused, and so is a changed copy of the samples of a search in `cvCurve`. An unfitted
 pipeline is refused, as there. Checked by `tools/check_plots.mjs`, and what is
@@ -6550,7 +6552,8 @@ several. The line goes through the samples that the model was fitted on, found b
 their ids, so test samples cannot move it; where fewer than two of them are there
 it is that of all samples drawn, as `plot.innerRelation` has it, and the note says
 so. What PATworks' tests state holds, and scores, line, r and RMSE are those of a
-PLS written in NumPy, on beer to 10⁻⁹. Not compared with MATLAB.
+PLS written in NumPy, on beer to 10⁻⁹. Not compared with MATLAB. What differs:
+samples whose reference values have the name of another response are refused.
 
 `plot.outlierMap`: Hotelling T² against Q of `pls()`, `pcr()`, `plsda()` and
 `pw.pca()`, with the quadrant of each sample. One limit of T² for every sample,
