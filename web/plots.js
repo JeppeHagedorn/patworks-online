@@ -959,8 +959,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     let colour = { kind: "none" };
     if (colorBy !== undefined && colorBy !== null) {
       if (sets.length > 1) throw refuse("INVALID_OPTION", `colorBy of ${name} colours the samples of one set, and there are ${sets.length} (${sets.map((s) => s.set).join(", ")}): give one of them.`, "patworks:plot:ColorBy");
-      const other = typeof colorBy === "string" && placeOf(whole.responseNames, colorBy) >= 0;
-      const asked = colouring(name, other ? whole : dataset, colorBy);
+      const asked = colouringBeside(name, { whole, dataset }, colorBy);
       const values = sets[0].rows.map((i) => asked.values[i]);
       colour = { ...asked, values, missing: sets[0].rows.map((i) => asked.missing[i]), groups: asked.groups.filter((group) => values.includes(group)) };
       if (colour.kind === "continuous") {
@@ -1632,7 +1631,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       if (names.length > 1) throw refuse("SEVERAL_RESPONSES", `${name} draws ${what} of one response, and this model has ${names.length} (${said}): say which, as in { response: ${JSON.stringify(names[0])} }.`, "patworks:plot:Response");
       return { at: 0, label: names[0] };
     }
-    const at = typeof asked === "string" ? names.findIndex((one) => one.trim().toLowerCase() === asked.trim().toLowerCase()) : -1;
+    const at = placeOf(names, asked);
     if (at < 0) throw refuse("INVALID_OPTION", `response of ${name} is the name of a response of the model (${names.some(Boolean) ? said : "its one response has no name: leave response out"}); got ${shown(asked)}.`, "patworks:plot:Response");
     return { at, label: names[at] };
   }
@@ -1655,12 +1654,15 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const heading = headings(name, options, { title: "Regression vector" });
     const ranges = rangesOf(name, options.exclude);
     fittedOne(name, model, "patworks:plot:NoCoefficients");
-    const B = model.coef ?? model.details?.coef;
+    // (An lssvm() of several has those of each response by itself.)
+    const each = model.details?.perResponse;
+    const own = (field) => (each ? each.map((one) => one[field]) : model.details?.[field]);
+    const B = model.coef ?? (each ? (each.every((one) => isList(one.coef)) ? each.flatMap((one) => Array.from(one.coef)) : undefined) : own("coef"));
     if (!isList(B) || !B.length || !isList(model.axis)) throw refuse("UNSUPPORTED_MODEL", `${name} needs a regression with one coefficient for each variable, as pls(), pcr(), mlr(), robustPls(), huberPls(), predictorEnvelope(), and svr() and lssvm() with kernel: "linear"; ${model.modelType ?? "this model"} has none.`, "patworks:plot:NoCoefficients");
     const { at, label: response } = responseOf(name, model, options.response, "the coefficients");
     const variables = variablesOf(name, model, dataset);
     const b = Float64Array.from({ length: variables.count }, (_, j) => B[at * variables.count + j]);
-    const constant = model.intercept ?? model.details?.intercept;
+    const constant = model.intercept ?? own("intercept");
     // (That of a predictorEnvelope() is the prediction at the mean spectrum; here it is the one that these coefficients ask for: spectrum times b, plus it.)
     const { center } = model.modelType === "PredictorEnvelope" ? model.details : {};
     const intercept = (isList(constant) ? constant[at] : constant ?? NaN) - (center ? b.reduce((sum, v, j) => sum + v * center[j], 0) : 0);
@@ -1688,7 +1690,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
 
   /**
    * importance(model, dataset, { method, threshold, exclude, title, subtitle }):
-   * how much a fitted pls() relies on each variable, over the axis
+   * how much a fitted pls() or plsda() relies on each variable, over the axis
    * (patworks.plot.importance). `method: "vip"`, its VIP (model.vip()), with a
    * dashed line at 1, the average; or "sr", the selectivity ratio
    * (model.selectivityRatio()), without a line: of the samples in the dataset,
@@ -1709,7 +1711,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const id = "patworks:plot:NotFitted";
     fittedOne(name, model, id);
     const how = vip ? "vip" : "selectivityRatio";
-    if (typeof model[how] !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} is for pls(); ${model.modelType ?? "this model"} has no ${vip ? "VIP" : "selectivity ratio"}.`, id);
+    if (typeof model[how] !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} is for pls() and plsda(); ${model.modelType ?? "this model"} has no ${vip ? "VIP" : "selectivity ratio"}.`, id);
     const variables = variablesOf(name, model, dataset);
     let { scores: values } = await model[how]();
     const notes = [];
@@ -1987,7 +1989,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const { selectedIntervals, bestInterval, bestComponents, bestScore, scoring, strategy } = selector;
     const intervals = selectedIntervals ?? [bestInterval];
     const text = [selectedIntervals ? `Interval PLS, ${strategy}` : "Interval PLS", `${intervals.length} of ${selector.intervals.length} intervals`, `${bestComponents} LV`].join("  ·  ");
-    return { mask, text, more: { intervals: Array.from(intervals), components: bestComponents, score: bestScore, scoreName: scoring === "rmse" ? "RMSECV" : `Score of the cross-validation (${scoring})` } };
+    return { mask, text, more: { intervals: Array.from(intervals), components: bestComponents, score: bestScore, scoreName: scoring === "rmse" ? scoreText(scoring, null, "", selector.bestCV?.predictions?.responseNames?.length ?? dataset.responseNames.length).name : `Score of the cross-validation (${scoring})` } };
   }
 
   /**
@@ -2064,7 +2066,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    * intervals over the axis (patworks.plot.bootstrap, plotting.plotBootstrapCI).
    * `quantity`: "vip", "coefficients", "loadings", "weights" or "scores", else
    * the first of these that the result has. `column`: the component of
-   * loadings, weights and scores, or a list of at most six, a panel each.
+   * loadings, weights and scores, the place of the response of the others,
+   * where there are several, or a list of at most six, a panel each.
    * `bands`: "pointwise" (each variable by itself), "simultaneous" (all of them
    * together) or "both". Marked are the variables whose interval, the narrower
    * one that is drawn, lies above `threshold` (1 for the VIP), or leaves out
@@ -2103,6 +2106,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const threshold = asked ?? (field === "vip" ? 1 : null);
     const unit = result.type === "PCA" ? "PC" : "LV";
     const byComponent = ["loadings", "weights", "scores"].includes(field);
+    // (The columns of the others are responses, which the result names where there are several.)
+    const responseIn = (c) => (!byComponent && result.responseNames?.length > 1 && result.responseNames.length === cols ? result.responseNames[c - 1] : "");
     const level = percent(result.confidence);
     const method = String(result.method).toUpperCase().replace("BCA", "BCa").replace("PERCENTILE", "percentile").replace("BASIC", "basic");
     const clear = (low, high) => Array.from(low, (v, j) => (threshold === null ? v > 0 || high[j] < 0 : v > threshold));
@@ -2134,7 +2139,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
         ...(ofSamples ? [{ mark: "points", x: places, y: estimate, colour: 1, names: callIt.slice(), table: k }] : []),
       ];
       const seen = [estimate, ...(alone ? [low, high] : []), ...(together ? [lowAll, highAll] : []), limits, [threshold ?? 0]];
-      return { c, title: byComponent ? `${unit}${c}` : label, estimate, low, high, lowAll, highAll, significant, marks, limits, domain: roomy(rangeOf(...seen)), numSignificant: count(significant), numAlone: count(pointwise), numTogether: count(simultaneous) };
+      return { c, title: byComponent ? `${unit}${c}` : responseIn(c) || label, estimate, low, high, lowAll, highAll, significant, marks, limits, domain: roomy(rangeOf(...seen)), numSignificant: count(significant), numAlone: count(pointwise), numTogether: count(simultaneous) };
     });
     const several = parts.length > 1;
     const where = threshold === null ? "Interval without zero" : `Interval above ${numberText(threshold)}`;
@@ -2147,7 +2152,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       figure: FORM,
       kind: "bootstrap",
       title: heading.title,
-      subtitle: heading.subtitle ?? [`${result.type}  ·  ${result.numComponents} ${unit}`, ...(byComponent && !several ? [parts[0].title] : []), ...(dataset ? [describeData(dataset)] : [])].join("  ·  "),
+      subtitle: heading.subtitle ?? [`${result.type}  ·  ${result.numComponents} ${unit}`, ...((byComponent || responseIn(parts[0].c)) && !several ? [parts[0].title] : []), ...(dataset ? [describeData(dataset)] : [])].join("  ·  "),
       panels: parts.map(({ title, marks, domain, ...part }) => ({
         ...(several && { title: ofSamples ? title : `${title}: ${how(part)}` }),
         x: ofSamples ? { label: "Sample number", domain: [0, p + 1], whole: true } : variables.axis,
@@ -2942,7 +2947,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
           return { name: one, options: labels.map(String), places: models.map((row) => labels.indexOf(row[one])) };
         }), stage("Latent variables", models.map((row) => row.numComponents), true, lv)],
         scores: Float64Array.from(models, (row) => (row.status === undefined || row.status === "passed" ? row[field] : NaN)),
-        score: scoreText(ofClasses ? "balancedError" : "rmse", "minimize", ofClasses ? "" : search.bestEstimator?.responseUnit ?? ""),
+        score: scoreText(ofClasses ? "balancedError" : "rmse", "minimize", ofClasses ? "" : search.bestEstimator?.responseUnit ?? "", search.elitePool?.responseNames?.length),
         best: models.findIndex((row) => row.modelId === search.bestModelId),
         models,
       };
@@ -3236,8 +3241,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   const SCREEN_ALIASES = { components: "numComponents", variables: "numVariables", r2: "r2CV", selection: "varSelection" };
 
   /**
-   * screening(screen, dataset, { colorBy, chosen, panels, title, subtitle }):
-   * the models of screenPLS() or screenPLSDA(), the cross-validated error of
+   * screening(screen, dataset, { colorBy, chosen, panels, response, title,
+   * subtitle }): the models of screenPLS() or screenPLSDA(), the cross-validated error of
    * each against its ratio to the error of the calibration, which says how far
    * it fits more than it predicts (patworks.plot.screening,
    * plotting.ScreeningRatioPlot, inspector.ScreeningInspector). A line joins
@@ -3247,13 +3252,14 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    * "varSelection", a stage), a list with one value per model, or null.
    * `chosen`: another model, by its modelId. `panels: "all"` adds what the
    * chosen one predicts and how often the best use each variable; it needs the
-   * dataset that was screened.
+   * dataset that was screened. Of several responses the errors are means over
+   * them, and `response` names the one whose predictions are drawn.
    */
   async function screening(screen, data, given) {
     const name = "plots.screening()";
     const [rows, options] = dataFirst(data, given);
-    onlyOptions(name, options, ["colorBy", "chosen", "panels", "title", "subtitle"]);
-    const { colorBy = "numComponents", chosen: asked = null, panels = "cloud" } = options;
+    onlyOptions(name, options, ["colorBy", "chosen", "panels", "response", "title", "subtitle"]);
+    const { colorBy = "numComponents", chosen: asked = null, panels = "cloud", response: which } = options;
     const id = "patworks:plot:ScreeningResult";
     awaited(name, screen, "screen", id);
     const models = isObject(screen) ? screen.models : null;
@@ -3269,8 +3275,13 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const n = list.length;
     const error = list.map((row) => row[field]);
     const ratio = list.map((row) => row.ratio);
-    const unit = ofClasses ? "" : screen.bestEstimator?.responseUnit ?? dataset?.responseUnit ?? "";
-    const short = ofClasses ? "Balanced error" : "RMSECV";
+    // (Of several responses every number of the screen is the mean over them.)
+    const its = screen.elitePool?.responseNames;
+    const several = its?.length > 1;
+    const unit = ofClasses || several ? "" : screen.bestEstimator?.responseUnit ?? (dataset?.responseNames.length === 1 ? dataset.responseUnit : "") ?? "";
+    const short = ofClasses ? "Balanced error" : scoreText("rmse", null, "", its?.length).name;
+    const inLine = short.replace(/^Mean/, "mean");
+    if (which !== undefined && which !== null && panels !== "all") throw refuse("INVALID_OPTION", `response of ${name} is for panels: "all": the cloud is of all responses together.`, "patworks:plot:Response");
     const wantedId = asked ?? screen.bestModelId;
     const at = list.findIndex((row) => row.modelId === wantedId);
     if (asked !== null && at < 0) throw refuse("INVALID_OPTION", `chosen of ${name} is the modelId of a model that ran; ${models.some((row) => row.modelId === asked) ? `model ${asked} failed` : `there is no model ${shown(asked)}`}.`, "patworks:plot:Chosen");
@@ -3313,7 +3324,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const { fields, scale, legend } = pointColours(colour, styles, drawn);
     const cloud = {
       height: 380,
-      x: { label: withUnit(ofClasses ? "Balanced error of the cross-validation" : "RMSECV", unit), domain: roomy(rangeOf(error, [limit])) },
+      x: { label: withUnit(ofClasses ? "Balanced error of the cross-validation" : short, unit), domain: roomy(rangeOf(error, [limit])) },
       y: { label: ofClasses ? "RMSECV / RMSEC of the class indicators" : "RMSECV / RMSEC", domain: [bottom, top] },
       ...(scale && { scale }),
       marks: [
@@ -3328,7 +3339,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const notes = [
       ...(above ? [`${counted(above, "model")} with a ratio above ${numberText(top)} ${above === 1 ? "lies" : "lie"} beyond the panel; the table has all.`] : []),
       ...(drawn.length < n ? [`${drawn.length} of ${n} models are drawn; the table has all.`] : []),
-      ...(n > 1 ? [`The lowest ${ofClasses ? "balanced error" : short} of so many is too good to be true: judge the chosen model on other samples.`] : []),
+      ...(n > 1 ? [`The lowest ${ofClasses ? "balanced error" : inLine} of so many is too good to be true: judge the chosen model on other samples.`] : []),
     ];
 
     const more = [];
@@ -3340,18 +3351,31 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       const pool = screen.elitePool;
       if (!chosen || !pool) throw refuse("INVALID_OPTION", `panels: "all" of ${name} needs the pool of the best models that a screen gives (elitePool), and a chosen model.`, id);
       if (pool.axis.length !== dataset.cols || !sameAxis(dataset.axis, pool.axis) || (screen.bestEstimator && !same(screen.bestEstimator.trainIds, dataset.ids))) throw refuse("SHAPE_MISMATCH", `The dataset given to ${name} is not the one that was screened.`, "patworks:plot:Data");
-      if (screen.bestEstimator && dataset.responseNames.length === 1) sameResponse(screen.bestEstimator.responseName, dataset, `The screen given to ${name} is`);
       const place = pool.modelIds.indexOf(chosen.modelId);
       const left = place < 0 ? null : pool.outOfFoldPredictions[place];
       const own = chosen.modelId === screen.bestModelId && screen.bestEstimator ? (await screen.bestEstimator.predict(dataset)).values : null;
-      const y = Array.from(dataset.y);
-      const sets = [["Calibration", own, 1, "circle", `RMSEC ${numberText(chosen.rmsec, unit)}`], ["Cross-validation", left, 2, "square", `RMSECV ${numberText(chosen.rmsecv, unit)}`]].filter(([, values]) => values);
+      const { ids } = dataset;
+      const pick = async (values) => {
+        const names = several ? { responseNames: its } : { responseName: screen.bestEstimator?.responseName };
+        const one = await oneResponseOf(name, { ids, values: values ?? new Float64Array(ids.length * (several ? its.length : 1)), ...names }, dataset, which);
+        return { of: one.dataset, values: values && (await predictionsOf(name, one.by, one.dataset, one)).values };
+      };
+      const [fitted, held] = [await pick(own), await pick(left)];
+      const { of } = held;
+      const y = Array.from(of.y);
+      // (The errors of the screen are means over all its responses: of the one that is drawn they are those of the points.)
+      const errorOf = async (values, whole) => {
+        if (!several) return numberText(whole, unit);
+        const pairs = y.flatMap((v, i) => (Number.isFinite(v) && Number.isFinite(values?.[i]) ? [[v, values[i]]] : []));
+        return numberText(Math.sqrt(sum(pairs.map(([a, b]) => (a - b) ** 2)) / pairs.length), of.responseUnit);
+      };
+      const sets = [["Calibration", fitted.values, 1, "circle", `RMSEC ${await errorOf(fitted.values, chosen.rmsec)}`], ["Cross-validation", held.values, 2, "square", `RMSECV ${await errorOf(held.values, chosen.rmsecv)}`]].filter(([, values]) => values);
       if (!left) notes.push(`Model ${chosen.modelId} is not among the best that the screen kept, so its predictions are not here: a higher topK of the screen keeps more.`);
       if (sets.length) {
         const both = roomy(rangeOf(y, ...sets.map(([, values]) => values)));
         more.push({
           title: `Model ${chosen.modelId}: predicted and measured`, height: 380,
-          x: { label: `${responseLabel(dataset)}, measured`, domain: both }, y: { label: `${responseLabel(dataset)}, predicted`, domain: both.slice() },
+          x: { label: `${responseLabel(of)}, measured`, domain: both }, y: { label: `${responseLabel(of)}, predicted`, domain: both.slice() },
           marks: [{ mark: "rule", slope: 1, intercept: 0 }, ...sets.map(([label, values, colour, shape]) => ({ mark: "points", x: y.slice(), y: Array.from(values), colour, shape, names: dataset.ids.map((one) => `${one}, ${label.toLowerCase()}`), rows: y.map((_, i) => i), table: 1 }))],
         });
         legends.push(...sets.map(([label, , colour, shape, told]) => ({ label: `Predictions, ${label.toLowerCase()} (${told})`, colour, shape })));
@@ -3389,7 +3413,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
         ...(chosen ? [`Model ${chosen.modelId}: ${recipe}, ${chosen.numComponents} LV, ${counted(chosen.numVariables, "variable")}`, `${short} ${text(error[at])}, ratio ${numberText(ratio[at])}`] : []),
       ],
       ...(notes.length && { note: notes.join(" ") }),
-      says: `${counted(n, "model")} by ${short} (${text(rangeOf(error)[0])} to ${text(rangeOf(error)[1])}) and its ratio to the error of the calibration${colouredBy(colour)}; ${sweet} within both limits${chosen ? `; ${asked === null ? "chosen is" : "named is"} model ${chosen.modelId}, ${recipe} with ${chosen.numComponents} LV, ${short} ${text(error[at])}, ratio ${numberText(ratio[at])}` : ""}.`,
+      says: `${counted(n, "model")} by ${inLine} (${text(rangeOf(error)[0])} to ${text(rangeOf(error)[1])}) and its ratio to the error of the calibration${colouredBy(colour)}; ${sweet} within both limits${chosen ? `; ${asked === null ? "chosen is" : "named is"} model ${chosen.modelId}, ${recipe} with ${chosen.numComponents} LV, ${inLine} ${text(error[at])}, ratio ${numberText(ratio[at])}` : ""}.`,
       tables: [{ name: "Models", columns: [column("Model", "modelId"), column("Pipeline", "recipe"), column("LV", "numComponents"), column("Variables", "numVariables"), ...(ofClasses ? [{ name: short, values: error.slice() }] : []), { ...column("RMSECV", "rmsecv"), quiet: ofClasses }, { ...column("RMSEC", "rmsec"), quiet: ofClasses }, column("Ratio", "ratio"), ...(colour.kind === "none" || ["numComponents", "numVariables", "components", "variables"].includes(colorBy) ? [] : [{ name: colour.label || "Colour", values: colour.values }]), { ...column("On the front", "isPareto"), quiet: true }, { ...column("Within both limits", "inSweetSpot"), quiet: true }] }, ...tables],
       info: { chosenModelId: chosen?.modelId ?? null, maxRatio, scoreName: field, scoreLimit: limit, paretoModelIds: front.map((k) => list[k].modelId), numModels: n, numFailed: models.length - n, numSweetSpot: sweet, numBeyond: above, colorKind: colour.kind },
     };
@@ -3622,7 +3646,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const last = layouts.at(-1)?.after.count ?? model.axis.length;
     if (hasModel) {
       let latent = null;
-      if (isPca || ["pls1", "pcr", "plsda"].includes(model.modelType)) latent = await latentOf(name, model).catch(() => null); // (one of several responses says less)
+      if (isPca || ["pls1", "pcr", "plsda"].includes(model.modelType)) latent = await latentOf(name, model).catch(() => null);
       const step = isPca ? {} : model.steps.at(-1);
       const count = latent?.cols ?? [model.components, step.components, step.numComponents, model.details?.numComponentsFitted].find((v) => Number.isInteger(v)) ?? null;
       const of = latent?.unit ?? (/PCA|SIMCA|PCR/i.test(model.modelType ?? "PCA") ? "PC" : "LV");
@@ -4460,12 +4484,49 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   const sampleCount = (count) => counted(count, "sample");
 
   /**
-   * One model's predictions of the samples of a dataset that have a reference
-   * value too: { dataset, rows (their places), ids, reference, predictions,
-   * notes, subtitle }. `model` as in predicted(), one set alone.
+   * One response of what predicts and of its samples, where either may have
+   * several: { by (what predictionsOf() takes), dataset (of that one), beside
+   * (the names of all in the data), partly }. `asked`: the name of the
+   * response. Of several it must be named, unless one side has one alone: the
+   * other is then that of its name.
    */
-  async function pairsOf(name, model, data) {
-    const dataset = datasetOf(name, data);
+  async function oneResponseOf(name, source, dataset, asked) {
+    const id = "patworks:plot:Response";
+    const result = resultOf(name, source);
+    let by = result?.by ?? source;
+    const theirs = dataset.responseNames;
+    const several = by?.responseNames?.length > 1 ? by.responseNames.map(String) : null;
+    const names = several ?? (theirs.length > 1 ? theirs : null);
+    const given = asked !== undefined && asked !== null;
+    const partly = Boolean(result);
+    if (!names) {
+      if (given && placeOf(theirs, asked) < 0) throw refuse("INVALID_OPTION", `response of ${name} is the name of a response (${theirs[0] ? shown(theirs[0]) : "the one of these samples has no name: leave response out"}); got ${shown(asked)}.`, id);
+      return { by, dataset, beside: theirs, partly };
+    }
+    const wanted = given ? asked : several ? (theirs.length === 1 ? theirs[0] : undefined) : by?.responseName;
+    const at = placeOf(names, wanted);
+    if (at < 0 && given) throw refuse("INVALID_OPTION", `response of ${name} is the name of one of ${someOf(names.map(shown))}; got ${shown(asked)}.`, id);
+    if (at < 0 && wanted && isReferenced(dataset)) throw several ? otherResponse(several, dataset, theirs) : otherResponse([wanted], { name: dataset.name, responseName: theirs.map(shown).join(", ") }, theirs);
+    if (at < 0) throw refuse("SEVERAL_RESPONSES", `${name} draws one response, and there are ${names.length} (${names.map(shown).join(", ")}): say which, as in { response: ${shown(names[0])} }.`, id);
+    const one = names[at];
+    const own = several && theirs.length > 1 ? placeOf(theirs, one, several) : placeOf(theirs, one);
+    if (theirs.length > 1 && own < 0) throw otherResponse([one], { name: dataset.name, responseName: theirs.map(shown).join(", ") }, theirs);
+    if (several) {
+      const found = typeof by.predict === "function" ? await by.predict(dataset) : by;
+      if (found.values.length !== found.ids.length * names.length) throw refuse("SHAPE_MISMATCH", `Got ${found.values.length} predictions for ${found.ids.length} ids of ${names.length} responses.`, "patworks:plot:Prediction");
+      by = { ids: found.ids, values: Float64Array.from(found.ids, (_, i) => found.values[i * names.length + at]), responseName: one, warnings: found.warnings };
+    }
+    return { by, dataset: theirs.length > 1 ? dataset.response(own) : dataset, beside: theirs, partly };
+  }
+
+  /**
+   * One model's predictions of the samples of a dataset that have a reference
+   * value too: { whole (the dataset), dataset (of the one response), rows (their
+   * places), ids, reference, predictions, notes, subtitle }. `model` as in predicted(), one set alone. `response`: the
+   * name of the one that is drawn, of several.
+   */
+  async function pairsOf(name, model, data, response) {
+    const whole = datasetOf(name, data);
     let set = null;
     let source = model;
     if (isPlain(model) && !isPredictions(model) && !resultOf(name, model)) {
@@ -4476,9 +4537,11 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     }
     const result = resultOf(name, source);
     if (result) set ??= "cross-validation";
+    if (!isReferenced(whole)) throw refuse("MISSING_RESPONSES", `${whole.name || "The dataset"} has no reference values to compare predictions with.`, "patworks:plot:NoReference");
+    const { by, dataset, beside, partly } = await oneResponseOf(name, source, whole, response);
     const { y, ids, rows: all } = dataset;
     if (!Array.prototype.some.call(y, Number.isFinite)) throw refuse("MISSING_RESPONSES", `${dataset.name || "The dataset"} has no reference values to compare predictions with.`, "patworks:plot:NoReference");
-    const { values, warnings = [] } = await predictionsOf(name, result?.by ?? source, dataset, { partly: Boolean(result) });
+    const { values, warnings = [] } = await predictionsOf(name, by, dataset, { beside, partly });
     const rows = ids.map((_, i) => i).filter((i) => Number.isFinite(y[i]) && Number.isFinite(values[i]));
     if (!rows.length) throw refuse("MISSING_RESPONSES", `${dataset.name || "The dataset"} has no sample with both a reference value and a prediction.`, "patworks:plot:NoReference");
     const unassayed = all - Array.prototype.filter.call(y, Number.isFinite).length;
@@ -4486,6 +4549,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const parts = [...new Set(rows.map((i) => dataset.roles[i]))].sort((a, b) => rankOf(a) - rankOf(b));
     const about = set === null ? describeData(dataset) : dataset.name ? `${dataset.name} (${set}, n = ${all})` : `${set}, n = ${all}`;
     return {
+      whole,
       dataset,
       rows,
       ids: rows.map((i) => ids[i]),
@@ -4495,6 +4559,9 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       subtitle: [describePredictor(source), about, ...(rows.length < all ? [`${rows.length} with ${all - rows.length === unassayed ? "reference" : "reference and prediction"}`] : [])].filter(Boolean).join("  ·  "),
     };
   }
+
+  /** colouring() of a figure of one response of `whole`, taken out as `dataset`: by the name of another too. */
+  const colouringBeside = (name, { whole, dataset }, colorBy) => colouring(name, typeof colorBy === "string" && placeOf(whole.responseNames, colorBy) >= 0 ? whole : dataset, colorBy);
 
   /** What `colouring` gives for all samples, of these rows alone, with the groups that they have. */
   function coloursAt(colour, rows) {
@@ -4573,8 +4640,10 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
 
   /**
    * residuals(model, dataset, { versus, timeColumn, limits,
-   * addConfidenceBand, colorBy, title, subtitle }): predicted minus reference
-   * of each sample (patworks.plot.residuals, plotting.YResidualsPlot).
+   * addConfidenceBand, response, colorBy, title, subtitle }): predicted minus
+   * reference of each sample (patworks.plot.residuals, plotting.YResidualsPlot).
+   * `response`: of several the name of the one that is drawn, which must be
+   * said unless the model or the dataset has one alone.
    * `model` as in predicted(), one set. `versus`: "predicted", "reference",
    * "order" (the row in the dataset, from 1), "time" (the column `timeColumn`,
    * "Time" if not said: hours after the first where it holds times) or a list
@@ -4593,16 +4662,16 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const statistics = isPlain(model) && isList(model.observed) && isList(model.residuals) && isList(model.cohorts);
     if (statistics && (data === undefined || data === null)) return cohortResiduals(name, model, options);
     if (statistics) throw refuse("INVALID_OPTION", `What regressionStatistics() gives holds its reference values: ${name} takes no dataset beside it.`, "patworks:plotting:RegressionStatistics");
-    onlyOptions(name, options, ["versus", "timeColumn", "limits", "addConfidenceBand", "colorBy", "title", "subtitle"]);
+    onlyOptions(name, options, ["versus", "timeColumn", "limits", "addConfidenceBand", "response", "colorBy", "title", "subtitle"]);
     const { versus = "predicted", timeColumn, limits: limited = false, addConfidenceBand: band = false, colorBy } = options;
     if (!isList(versus) && !["predicted", "reference", "order", "time"].includes(versus)) throw refuse("INVALID_OPTION", `versus of ${name} must be "predicted", "reference", "order", "time" or a list with one number per sample; got ${shown(versus)}.`);
     if (timeColumn !== undefined && typeof timeColumn !== "string") throw refuse("INVALID_OPTION", `timeColumn of ${name} is the name of a column of the samples; got ${shown(timeColumn)}.`, "patworks:plot:TimeColumn");
     if (typeof limited !== "boolean") throw refuse("INVALID_OPTION", `limits of ${name} is true or false; got ${shown(limited)}.`);
     if (typeof band !== "boolean" && !(Number.isFinite(band) && band > 0)) throw refuse("INVALID_OPTION", `addConfidenceBand of ${name} is true (2 standard deviations), a positive number of them, or false; got ${shown(band)}.`);
-    const pairs = await pairsOf(name, model, data);
+    const pairs = await pairsOf(name, model, data, options.response);
     const { dataset, notes } = pairs;
     const { title, subtitle } = headings(name, options, { title: "Residuals", subtitle: pairs.subtitle });
-    const asked = colouring(name, dataset, colorBy);
+    const asked = colouringBeside(name, pairs, colorBy);
     const response = responseLabel(dataset);
     const own = { predicted: [pairs.predictions, `Predicted ${response}`], reference: [pairs.reference, `Reference ${response}`] }[versus];
     const place = own ? null : placesOf(name, dataset, versus, timeColumn);
@@ -4764,8 +4833,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   async function blandAltman(model, data, options) {
     const name = "plots.blandAltman()";
     options ??= {};
-    onlyOptions(name, options, ["colorBy", "title", "subtitle"]);
-    const { colorBy } = options;
+    onlyOptions(name, options, ["response", "colorBy", "title", "subtitle"]);
+    const { colorBy, response: which } = options;
     let pairs;
     let colour;
     let [xLabel, yLabel, unit] = ["Mean of both", "Difference (first − second)", ""];
@@ -4776,16 +4845,17 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
         if (!Array.prototype.every.call(list, (value) => value === null || typeof value === "number")) throw refuse("INVALID_OPTION", `The lists given to ${name} hold numbers, one per sample.`, "patworks:plot:Prediction");
         return Float64Array.from(list, (value) => value ?? NaN);
       });
+      if (which !== undefined && which !== null) throw refuse("INVALID_OPTION", `response of ${name} is that of a dataset, and got two lists, which have none.`, "patworks:plot:Response");
       if (typeof colorBy === "string") throw refuse("INVALID_OPTION", `colorBy: ${shown(colorBy)} of ${name} is a column of a dataset; of two lists it is a list too, with one value per sample.`, "patworks:plot:ColorBy");
       const rows = Array.from(a.keys()).filter((i) => Number.isFinite(a[i]) && Number.isFinite(b[i]));
       const left = a.length - rows.length;
       pairs = { rows, ids: rows.map((i) => `Sample ${i + 1}`), predictions: Float64Array.from(rows, (i) => a[i]), reference: Float64Array.from(rows, (i) => b[i]), notes: left ? [`${sampleCount(left)} without a value in both ${left === 1 ? "is" : "are"} left out.`] : [], subtitle: `n = ${rows.length}` };
       colour = colouring(name, { rows: a.length }, colorBy);
     } else {
-      pairs = await pairsOf(name, model, data);
+      pairs = await pairsOf(name, model, data, which);
       const response = responseLabel(pairs.dataset);
       [xLabel, yLabel, unit] = [`Mean of predicted and reference ${response}`, `Predicted − reference ${response}`, pairs.dataset.responseUnit];
-      colour = colouring(name, pairs.dataset, colorBy);
+      colour = colouringBeside(name, pairs, colorBy);
     }
     const { rows, ids, reference, predictions, notes } = pairs;
     const n = rows.length;
@@ -4823,15 +4893,16 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   }
 
   /** The residuals to look at: predicted minus reference as pairsOf() has them, or without a dataset a list of them: { values, ids, label, notes, subtitle }. */
-  async function residualsGiven(name, model, data) {
+  async function residualsGiven(name, model, data, response) {
     let found;
     if (data === undefined || data === null) {
+      if (response !== undefined && response !== null) throw refuse("INVALID_OPTION", `response of ${name} is that of a model and its samples: a list of residuals has none.`, "patworks:plot:Response");
       if (!isList(model)) throw refuse("INVALID_OPTION", `${name} takes a list of residuals, or a model and the samples it is to predict, ${name.replace("()", "(fitted, cal)")}; got ${model !== null && typeof model === "object" ? "an object without a dataset" : shown(model)}.`, "patworks:plot:Prediction");
       const odd = Array.prototype.findIndex.call(model, (value) => typeof value !== "number" || !Number.isFinite(value));
       if (odd >= 0) throw refuse("INVALID_OPTION", `The residuals given to ${name} are finite numbers; the one at place ${odd + 1} is ${shown(model[odd])}. Leave out what is missing.`, "patworks:plotting:InvalidData");
       found = { values: Float64Array.from(model), ids: Array.from(model, (_, i) => `Sample ${i + 1}`), label: "Residual", notes: [], subtitle: `n = ${model.length}`, whole: /^(Big)?(Ui|I)nt/.test(model.constructor.name) };
     } else {
-      const pairs = await pairsOf(name, model, data);
+      const pairs = await pairsOf(name, model, data, response);
       found = { values: pairs.predictions.map((value, i) => value - pairs.reference[i]), ids: pairs.ids, label: `Residual ${responseLabel(pairs.dataset)}`, notes: pairs.notes, subtitle: pairs.subtitle, whole: false };
     }
     if (found.values.length < 3) throw refuse("TOO_FEW_ROWS", `${name} needs at least three residuals; got ${found.values.length}.`, "patworks:plotting:TooFewSamples");
@@ -4878,10 +4949,10 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const name = "plots.qq()";
     if (options === undefined && isPlain(data)) [data, options] = [undefined, data];
     options ??= {};
-    onlyOptions(name, options, ["addConfidenceBand", "title", "subtitle"]);
+    onlyOptions(name, options, ["addConfidenceBand", "response", "title", "subtitle"]);
     const { addConfidenceBand: band = false } = options;
     if (typeof band !== "boolean" && !(typeof band === "number" && band > 0 && band < 1)) throw refuse("INVALID_OPTION", `addConfidenceBand of ${name} is true (0.95), a number between 0 and 1, or false; got ${shown(band)}.`);
-    const { values, ids: given, label, notes, subtitle: about } = await residualsGiven(name, model, data);
+    const { values, ids: given, label, notes, subtitle: about } = await residualsGiven(name, model, data, options.response);
     const { title, subtitle } = headings(name, options, { title: "Normal Q-Q", subtitle: about });
     const n = values.length;
     const order = Array.from(values.keys()).sort((i, j) => values[i] - values[j] || i - j);
@@ -5026,10 +5097,10 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const name = "plots.residualDistribution()";
     if (options === undefined && isPlain(data)) [data, options] = [undefined, data];
     options ??= {};
-    onlyOptions(name, options, ["bins", "density", "title", "subtitle"]);
+    onlyOptions(name, options, ["bins", "density", "response", "title", "subtitle"]);
     const { bins = "auto", density = true } = options;
     if (typeof density !== "boolean") throw refuse("INVALID_OPTION", `density of ${name} is true or false; got ${shown(density)}.`);
-    const { values, ids, label, notes, subtitle: about, whole } = await residualsGiven(name, model, data);
+    const { values, ids, label, notes, subtitle: about, whole } = await residualsGiven(name, model, data, options.response);
     const { title, subtitle } = headings(name, options, { title: "Residual distribution", subtitle: about });
     const n = values.length;
     const sorted = values.slice().sort();
@@ -5077,7 +5148,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   }
 
   /**
-   * intervals(model, dataset, { lower, upper, coverage, title, subtitle }):
+   * intervals(model, dataset, { lower, upper, coverage, response, title, subtitle }):
    * each prediction with its interval against the reference value, the samples
    * whose interval misses that value, the share that is covered and the mean
    * width (patworks.plot.intervals). `model`: a fitted one with
@@ -5086,18 +5157,20 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    * per sample. `coverage`: passed to predictInterval(), else only written
    * beside what was reached. A sample without a reference value, a prediction
    * or an interval is left out; an interval without an end covers everything
-   * on that side, and has no part in the mean width.
+   * on that side, and has no part in the mean width. `response` as in
+   * residuals().
    */
   async function intervals(model, data, options) {
     const name = "plots.intervals()";
     options ??= {};
-    onlyOptions(name, options, ["lower", "upper", "coverage", "title", "subtitle"]);
+    onlyOptions(name, options, ["lower", "upper", "coverage", "response", "title", "subtitle"]);
     const invalid = (text) => refuse("INVALID_OPTION", text, "patworks:plot:Intervals");
-    const { lower, upper, coverage } = options;
+    const { lower, upper, coverage, response: which } = options;
     const given = [lower, upper].map((limit) => limit !== undefined && limit !== null);
     if (given[0] !== given[1]) throw invalid(`${name} needs both lower and upper, or neither; got only ${given[0] ? "lower" : "upper"}.`);
     if (coverage !== undefined && !(typeof coverage === "number" && coverage > 0 && coverage < 1)) throw invalid(`coverage of ${name} is a number between 0 and 1; got ${shown(coverage)}.`);
-    const dataset = datasetOf(name, data);
+    const whole = datasetOf(name, data);
+    if (!isReferenced(whole)) throw refuse("MISSING_RESPONSES", `${whole.name || "The dataset"} has no reference values to compare predictions with.`, "patworks:plot:NoReference");
     let source = model;
     let limits;
     let nominal = coverage ?? NaN;
@@ -5105,14 +5178,14 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (given[0]) {
       limits = [lower, upper].map((limit, k) => {
         const what = ["lower", "upper"][k];
-        if (!isList(limit) || limit.length !== dataset.rows) throw invalid(`${what} of ${name} needs one number per sample: ${dataset.rows}${isList(limit) ? `, not ${limit.length}` : `; got ${shown(limit)}`}.`);
+        if (!isList(limit) || limit.length !== whole.rows) throw invalid(`${what} of ${name} needs one number per sample: ${whole.rows}${isList(limit) ? `, not ${limit.length}` : `; got ${shown(limit)}`}.`);
         if (!Array.prototype.every.call(limit, (value) => value === null || typeof value === "number")) throw invalid(`${what} of ${name} is a list of numbers, one per sample.`);
         return Float64Array.from(limit, (value) => value ?? NaN);
       });
     } else {
       let found = model;
       if (typeof model?.predictInterval === "function") {
-        found = await model.predictInterval(dataset, coverage === undefined ? {} : { coverage });
+        found = await model.predictInterval(whole, coverage === undefined ? {} : { coverage });
         from = "model";
       } else if (!isPredictions(model) || !isList(model.lower) || !isList(model.upper)) {
         if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:plot:Intervals");
@@ -5121,14 +5194,17 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
         from = "predictions";
         if (coverage !== undefined && coverage !== model.coverage) throw invalid(`These intervals were made before${Number.isFinite(model.coverage) ? `, for a coverage of ${model.coverage}` : ""}: coverage is an option of the predictInterval() that makes them.`);
       }
-      // (By their ids, as the predictions.)
+      // (By their ids, as the predictions, and of the one response.)
       const { ids, responseName, responseNames } = found;
-      limits = await Promise.all([found.lower, found.upper].map(async (values) => Float64Array.from((await predictionsOf(name, { ids, values, responseName, responseNames }, dataset)).values)));
+      limits = await Promise.all([found.lower, found.upper].map(async (values) => {
+        const one = await oneResponseOf(name, { ids, values, responseName, responseNames }, whole, which);
+        return Float64Array.from((await predictionsOf(name, one.by, one.dataset, one)).values);
+      }));
       nominal = found.coverage ?? NaN;
       source = { ids, values: found.values, responseName, responseNames, warnings: found.warnings };
     }
-    const pairs = await pairsOf(name, source, dataset);
-    const notes = pairs.notes;
+    const pairs = await pairsOf(name, source, whole, which);
+    const { dataset, notes } = pairs;
     if (pairs.rows.some((i) => limits[0][i] > limits[1][i])) {
       const i = pairs.rows.find((row) => limits[0][row] > limits[1][row]);
       throw invalid(`lower must not lie above upper: it does for ${dataset.ids[i]}, ${limits[0][i]} and ${limits[1][i]}.`);
@@ -5200,7 +5276,9 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    * least-squares one through the samples that the model was fitted on, where
    * the dataset has at least two of them, so that others cannot move it; else
    * through all that are drawn. Where the dataset has several parts of a
-   * study, each has its colour unless `colorBy` asks for another.
+   * study, each has its colour unless `colorBy` asks for another. The Y scores
+   * of a model of several responses are those of all of them together: a sample
+   * that lacks one is left out.
    */
   async function innerRelation(model, data, options) {
     const name = "plots.innerRelation()";
@@ -5212,12 +5290,16 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (wanted.length > LIMITS.panels) throw refuse("INVALID_OPTION", `${name} draws at most ${LIMITS.panels} components; got ${wanted.length}.`, "patworks:plotting:InvalidComponents");
     if (typeof model?.fit === "function") throw refuse("NOT_FITTED", `${name} takes a fitted model: const fitted = await template.fit(cal).`, "patworks:diagnostics:InvalidModel");
     if (typeof model?.plsInnerRelations !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} shows the X and Y scores of a fitted pls(); ${model?.modelType ? `${model.modelType} has none` : `got ${model !== null && typeof model === "object" ? "an object that is no fitted model" : shown(model)}`}.`, "patworks:diagnostics:InvalidModel");
-    const whole = datasetOf(name, data);
-    const known = whole.ids.map((_, i) => i).filter((i) => Number.isFinite(whole.y[i]));
+    const given = datasetOf(name, data);
+    const all = model.responseNames?.length > 1; // (its Y scores are those of all responses together)
+    const whole = all ? given : ofItsResponse(name, given, model);
+    const its = all ? given.responseNames.filter((one) => placeOf(model.responseNames, one) >= 0) : [];
+    const assayed = whole.hasReference(its.length ? its : undefined);
+    const known = whole.ids.map((_, i) => i).filter((i) => assayed[i]);
     if (known.length < 2) throw refuse("TOO_FEW_ROWS", `${name} needs at least two samples with reference values, for their Y scores; ${whole.name || "the dataset"} has ${known.length}.`, known.length ? "patworks:plot:TooFewSamples" : "patworks:plot:NoReference");
     if (model.modelType === "pls1" && wanted.some((c) => c > model.components)) throw refuse("INVALID_OPTION", `The model has ${model.components} ${model.components === 1 ? "component" : "components"}; ${name} was asked for ${someOf(wanted)}.`, "patworks:plot:Components");
     const several = new Set(known.map((i) => whole.roles[i])).size > 1;
-    const colour = coloursAt(colouring(name, whole, options.colorBy ?? (several ? "role" : undefined)), known);
+    const colour = coloursAt(colouring(name, given, options.colorBy ?? (several ? "role" : undefined)), known);
     const dataset = known.length < whole.rows ? whole.take(known) : whole;
     const { ids, roles } = dataset;
     const n = ids.length;
@@ -5335,8 +5417,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   const withoutFitted = (name, model) => refuse("NOT_CALIBRATION", `${name} needs the samples that the model was fitted on among the data${model.trainIds?.length ? ` (${someOf(model.trainIds, 3)})` : ""}, with the spectra and the ${model.modelType === "plsda" ? "classes" : "reference values"} that they had then. Give the whole study.`, "patworks:diagnostics:InfluenceCalibrationOnly");
 
   /** sampleDiagnostics() of a dataset in which the samples that the model was fitted on stand at `places`, in any order: it takes them in that of the fit. Its rows are in the order of the dataset. */
-  async function diagnosed(name, model, dataset, places, confidence) {
-    const ask = (data) => ofFitted(name, model, () => model.sampleDiagnostics(data, { confidence, ...(places && { trainingRows: model.trainIds.slice() }) }));
+  async function diagnosed(name, model, dataset, places, confidence, response) {
+    const ask = (data) => ofFitted(name, model, () => model.sampleDiagnostics(data, { confidence, ...(response && { response }), ...(places && { trainingRows: model.trainIds.slice() }) }));
     if (!places || places.every((row, k) => k === 0 || row > places[k - 1])) return ask(dataset);
     const own = new Set(places);
     const order = [...places, ...dataset.ids.map((_, i) => i).filter((i) => !own.has(i))];
@@ -5381,14 +5463,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     mustBeFitted(name, model, "patworks:plot:UnsupportedModel");
     if (!dataset.rows) throw refuse("EMPTY", `${name} needs at least one sample; this dataset has none.`, "patworks:plot:Data");
     const own = `the ${model?.trainIds?.length} samples that the model was fitted on`;
-    if (model?.modelType === "plsda") {
-      if (other || qLimitMethod !== "jackson-mudholkar") throw refuse("UNSUPPORTED_MODEL", `${name} of a plsda() has the limits of the samples it was fitted on, that of Q by Jackson and Mudholkar: ${other ? "calibration" : "qLimitMethod"} is an option for pls(), pcr() and pw.pca().`, "patworks:plot:UnsupportedModel");
-      const places = placesOfFit(model, dataset);
-      if (!places) throw refuse("NOT_CALIBRATION", `The limits of ${name} come from the samples that the plsda() was fitted on: give data that has them (${someOf(model.trainIds, 3)}), as in ${name.replace("()", "(fitted, data)")} with the whole study.`, "patworks:plot:LimitReference");
-      const { rows, limits } = await diagnosed(name, model, dataset, places, confidence);
-      return { t2: Float64Array.from(rows, (row) => row.t2), q: Float64Array.from(rows, (row) => row.q), limits: { t2: limits.t2Prediction, t2Calibration: limits.t2Calibration, q: limits.q }, components: limits.stableComponents, unit: "LV", reference: own, notes: [] };
-    }
-    if (!isPca(model) && !(["pls1", "pcr"].includes(model?.modelType) && typeof model.diagnostics === "function")) throw refuse("UNSUPPORTED_MODEL", `${name} needs Hotelling T² and Q with their limits, which pls(), pcr(), plsda() and pw.pca() have: ${whatIs(model)}.`, "patworks:plot:UnsupportedModel");
+    if (!isPca(model) && !(["pls1", "pcr", "plsda"].includes(model?.modelType) && typeof model.diagnostics === "function")) throw refuse("UNSUPPORTED_MODEL", `${name} needs Hotelling T² and Q with their limits, which pls(), pcr(), plsda() and pw.pca() have: ${whatIs(model)}.`, "patworks:plot:UnsupportedModel");
     const fitted = isPca(model) ? await pcrOf(name, model, [other, dataset]) : model;
     const { rows, limits, components, warnings = [] } = await fitted.diagnostics(dataset, { confidence });
     let q = limits[Q_LIMITS[qLimitMethod]];
@@ -5418,7 +5493,20 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   /** The larger of how far over their limits two values are, a limit that does not exist aside. */
   const beyondLimits = (...shares) => shares.reduce((most, share) => (share > most ? share : most), -Infinity);
 
-  /** The calibration samples among the data, for what is defined of them alone, each with its reference value: those the model was fitted on by their ids, else those with that role, else all. { data, rows (their places) }. */
+  /**
+   * The one response of `model` whose reference values a figure is about:
+   * { data (what the model takes: of a model of one the dataset of that one,
+   * found by its name), at (of a model of several the place of the one that
+   * `asked` names, else null), label (its name there), unit }.
+   */
+  function responseAmong(name, model, dataset, asked) {
+    const { at, label } = responseOf(name, model, asked, "the residuals");
+    if (model.responseNames?.length > 1) return { data: dataset, at, label, unit: model.responseUnits?.[at] ?? "" };
+    const data = ofItsResponse(name, dataset, model);
+    return { data, at: null, label: "", unit: data.responseUnit ?? "" };
+  }
+
+  /** The calibration samples among the data, for what is defined of them alone, each with its reference values, of a model of several all that it predicts: those the model was fitted on by their ids, else those with that role, else all. { data, rows (their places) }. */
   function calibrationAmong(name, model, dataset) {
     let rows = placesOfFit(model, dataset);
     const known = Boolean(rows);
@@ -5427,7 +5515,9 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       const own = all.filter((i) => dataset.roles[i].toLowerCase() === "calibration");
       rows = own.length ? own : all;
     }
-    const without = rows.filter((i) => !Number.isFinite(dataset.y[i])).map((i) => dataset.ids[i]);
+    const its = dataset.responseNames.filter((one) => model.responseNames?.length > 1 && placeOf(model.responseNames, one) >= 0);
+    const assayed = dataset.hasReference(its.length ? its : undefined);
+    const without = rows.filter((i) => !assayed[i]).map((i) => dataset.ids[i]);
     if (without.length && !known) throw withoutFitted(name, model);
     if (without.length) throw refuse("MISSING_RESPONSES", `${name} needs the reference values of the samples that the model was fitted on; ${someOf(without)} ${without.length > 1 ? "have" : "has"} none.`, "patworks:plot:NoReference");
     return { data: dataset.take(rows), rows };
@@ -5487,24 +5577,26 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
 
   /**
    * distances(model, dataset, { statistic, calibration, confidence,
-   * qLimitMethod, colorBy, numLabels, title, subtitle }): one bar for each
+   * qLimitMethod, response, colorBy, numLabels, title, subtitle }): one bar for each
    * sample, with the limit (patworks.plot.distances, plotting.DistancesPlot).
    * `statistic`: "t2" (Hotelling T2), "q" (the residual), both with the limits
    * and the models of outlierMap(), or "cooks": how far a fitted pls(), pcr()
    * or mlr() would move without each of the samples it was fitted on, with the
    * line at 4/n; only those samples have it, and only they are drawn
-   * (`confidence` and `qLimitMethod` are of the other two).
+   * (`confidence` and `qLimitMethod` are of the other two). `response`: of a
+   * model of several the name of the one whose Cook's distance is drawn.
    */
   async function distances(model, data, options) {
     const name = "plots.distances()";
     options ??= {};
-    onlyOptions(name, options, ["statistic", "calibration", "confidence", "qLimitMethod", "colorBy", "numLabels", "title", "subtitle"]);
+    onlyOptions(name, options, ["statistic", "calibration", "confidence", "qLimitMethod", "response", "colorBy", "numLabels", "title", "subtitle"]);
     const { statistic = "t2", calibration } = options;
     if (!["t2", "q", "cooks"].includes(statistic)) throw refuse("INVALID_OPTION", `statistic of ${name} must be "t2", "q" or "cooks"; got ${shown(statistic)}.`);
     const { confidence, numLabels } = checkedLimits(name, options);
     const whole = datasetOf(name, data);
     const level = percent(confidence);
     const notes = [];
+    if (statistic !== "cooks" && (options.response ?? null) !== null) throw refuse("INVALID_OPTION", `response of ${name} is for Cook's distance: T² and Q are of the spectra, and the same for all responses.`, "patworks:plot:Response");
     let dataset = whole;
     let rows = whole.ids.map((_, i) => i);
     let colour;
@@ -5513,14 +5605,16 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       mustBeFitted(name, model, "patworks:plot:UnsupportedModel");
       if (typeof model?.cooksDistance !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} draws Cook's distance of pls(), pcr() and mlr(): ${whatIs(model)}.`, "patworks:plot:UnsupportedModel");
       const source = calibration === undefined || calibration === null ? whole : datasetOf(`calibration of ${name}`, calibration);
-      const own = calibrationAmong(name, model, source);
-      const { rows: each, criticalValue } = await ofFitted(name, model, () => model.cooksDistance(own.data));
+      const { data: its, at, label: response } = responseAmong(name, model, source, options.response);
+      const own = calibrationAmong(name, model, its);
+      const { perResponse, criticalValue, ...one } = await ofFitted(name, model, () => model.cooksDistance(own.data));
+      const { rows: each } = at === null ? one : perResponse[at];
       // In the order of the data, whatever that of the fit was.
       const order = own.rows.map((_, k) => k).sort((a, b) => own.rows[a] - own.rows[b]);
       rows = order.map((k) => own.rows[k]);
-      dataset = source.take(rows);
+      dataset = its.take(rows);
       colour = coloursAt(colouring(name, source, options.colorBy), rows);
-      found = { values: Float64Array.from(order, (k) => each[k].cooksDistance), limit: criticalValue, limitText: "4/n, a line to look from", label: "Cook's distance", title: "Cook's distance", method: "4/n", reference: `the ${rows.length} samples drawn` };
+      found = { values: Float64Array.from(order, (k) => each[k].cooksDistance), limit: criticalValue, limitText: "4/n, a line to look from", label: "Cook's distance", title: "Cook's distance", response, method: "4/n", reference: `the ${rows.length} samples drawn` };
       const undefinedOnes = found.values.filter(Number.isNaN).length;
       if (undefinedOnes) notes.push(`${undefinedOnes === rows.length ? "No sample has" : `${sampleCount(undefinedOnes)} ${undefinedOnes === 1 ? "has" : "have"} no`} Cook's distance: the model fits exactly, or nothing is left to compare with.`);
       if (rows.length < source.rows) notes.push(`Only the ${rows.length} samples that the model was fitted on have a Cook's distance.`);
@@ -5537,7 +5631,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       Object.assign(found, { values: both[statistic], limit: limits[statistic], reference: ofQ ? `the ${model.trainIds.length} samples that the model was fitted on` : reference });
     }
     const { values, limit, label } = found;
-    const { title, subtitle } = headings(name, options, { title: found.title, subtitle: aboutModel(model, dataset) });
+    const { title, subtitle } = headings(name, options, { title: found.title, subtitle: [...(found.response ? [found.response] : []), aboutModel(model, dataset)].join("  ·  ") });
     const { ids } = dataset;
     const n = ids.length;
     const all = ids.map((_, i) => i);
@@ -5579,9 +5673,9 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       legend,
       card: [`Above the ${statistic === "cooks" ? "line" : "limit"} ${names.length} of ${n}`],
       ...withNote(notes),
-      says: `${found.title} of ${sampleCount(n)}, a bar for each${colouredBy(colour)}${limited ? `; ${names.length ? `${names.length} ${names.length === 1 ? "is" : "are"} above ${numberText(limit)}: ${someOf(names)}` : `none is above ${numberText(limit)}`}` : ""}.`,
+      says: `${found.title} of ${sampleCount(n)}${found.response ? ` for ${found.response}` : ""}, a bar for each${colouredBy(colour)}${limited ? `; ${names.length ? `${names.length} ${names.length === 1 ? "is" : "are"} above ${numberText(limit)}: ${someOf(names)}` : `none is above ${numberText(limit)}`}` : ""}.`,
       tables: [{ name: "Distances", columns: [{ name: "Sample", values: ids }, { name: "Row", values: rows.map((i) => i + 1), quiet: true }, { name: label, values }, { name: "Outside limit", values: above }, ...colourColumns(colour)] }],
-      info: { statistic, limit, limitMethod: found.method, limitReference: found.reference, numOutside: names.length, colorKind: colour.kind },
+      info: { statistic, ...(found.response && { response: found.response }), limit, limitMethod: found.method, limitReference: found.reference, numOutside: names.length, colorKind: colour.kind },
     };
   }
 
@@ -5664,18 +5758,19 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   }
 
   /**
-   * regressionInfluence(model, dataset, { components, method, title, subtitle }):
+   * regressionInfluence(model, dataset, { components, method, response, title, subtitle }):
    * Cook's distance of each sample that a fitted pls(), pcr() or mlr() learned
    * from, with the line at 4/n, and its residual (measured minus fitted)
    * against its leverage (plotting.RegressionInfluencePlot). `components`: with
    * the first so many, all unless said. `method`: "conditional" keeps the
    * scores and the preprocessing as they are; "refit" fits everything again
    * without each sample. Other samples have no influence, and are left out.
+   * `response`: of a model of several the name of the one that is drawn.
    */
   async function regressionInfluence(model, data, options) {
     const name = "plots.regressionInfluence()";
     options ??= {};
-    onlyOptions(name, options, ["components", "method", "title", "subtitle"]);
+    onlyOptions(name, options, ["components", "method", "response", "title", "subtitle"]);
     const { components, method = "conditional" } = options;
     if (components !== undefined && !(Number.isInteger(components) && components >= 1)) throw refuse("INVALID_OPTION", `components of ${name} is one whole number from 1: the first so many are taken together; got ${shown(isList(components) ? Array.from(components) : components)}.`, "patworks:plotting:DiagnosticComponent");
     if (!["conditional", "refit"].includes(method)) throw refuse("INVALID_OPTION", `method of ${name} must be "conditional" or "refit"; got ${shown(method)}.`);
@@ -5685,8 +5780,10 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const latent = model.modelType !== "mlr";
     if (!latent && components !== undefined) throw refuse("INVALID_OPTION", `components of ${name} is for pls() and pcr(): mlr() has none.`, "patworks:plotting:DiagnosticComponent");
     if (components > model.components) throw refuse("INVALID_OPTION", `The model has ${model.components} components; ${name} was asked for ${components}.`, "patworks:plotting:DiagnosticComponent");
-    const own = calibrationAmong(name, model, whole);
-    const { paths, threshold, refitFailures } = await ofFitted(name, model, () => model.regressionInfluence(own.data, { method, ...(components !== undefined && { components: [components] }) }));
+    const { data: its, at, label: response, unit } = responseAmong(name, model, whole, options.response);
+    const own = calibrationAmong(name, model, its);
+    const { perResponse, threshold, refitFailures, ...one } = await ofFitted(name, model, () => model.regressionInfluence(own.data, { method, ...(components !== undefined && { components: [components] }) }));
+    const { paths } = at === null ? one : perResponse[at];
     // The count asked for, or the last that has values.
     const path = paths.findLast(({ rows }) => rows.some((row) => row.defined)) ?? paths.at(-1);
     const order = own.rows.map((_, k) => k).sort((a, b) => own.rows[a] - own.rows[b]);
@@ -5708,7 +5805,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const [left, right] = [[rows.map((i) => i + 1), cook], [leverage, residual]].map(([x, y]) => pointsAt({ x, y, ids, colour, beyond }));
     notes.push(...left.notes);
     const text = latent ? describeModel(model, path.components, `${model.modelType === "pcr" ? "PC" : "LV"}${path.components < model.components ? ` of ${model.components}` : ""}`) : describePredictor(model);
-    const { title, subtitle } = headings(name, options, { title: "Influence of each sample", subtitle: `${text}  ·  ${describeData(own.data)}` });
+    const { title, subtitle } = headings(name, options, { title: "Influence of each sample", subtitle: [...(response ? [response] : []), text, describeData(own.data)].join("  ·  ") });
     const names = beyond.map((i) => ids[i]);
     return {
       figure: FORM,
@@ -5717,14 +5814,14 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       subtitle,
       panels: [
         { title: method === "refit" ? "Cook's distance (refit)" : "Cook's distance (conditional)", x: { label: "Sample (row order)", domain: inOrderFrom(1, rows.at(-1) + 1), whole: true }, y: { label: "Cook's distance", domain: aboveZero(cook, threshold) }, marks: [{ mark: "rule", axis: "y", at: threshold, colour: "limit", dash: true }, left.points] },
-        { title: "Residual against leverage", x: { label: "Leverage", domain: roomy(rangeOf(leverage)) }, y: { label: withUnit("Measured − fitted", own.data.responseUnit), domain: roomy(rangeOf(residual, [0])) }, marks: [{ mark: "rule", axis: "y", at: 0 }, right.points] },
+        { title: "Residual against leverage", x: { label: "Leverage", domain: roomy(rangeOf(leverage)) }, y: { label: withUnit("Measured − fitted", unit), domain: roomy(rangeOf(residual, [0])) }, marks: [{ mark: "rule", axis: "y", at: 0 }, right.points] },
       ],
       legend: [{ label: `4/n = ${numberText(threshold)}, a line to look from, not a limit`, colour: "limit", shape: "dash" }],
       card: [`Above 4/n ${names.length} of ${n}`],
       ...withNote(notes),
-      says: `Cook's distance of ${sampleCount(n)}, and the residual of each over its leverage: ${names.length ? `${names.length} ${names.length === 1 ? "is" : "are"} above 4/n: ${someOf(names)}` : "none is above 4/n"}.`,
+      says: `Cook's distance of ${sampleCount(n)}${response ? ` for ${response}` : ""}, and the residual of each over its leverage: ${names.length ? `${names.length} ${names.length === 1 ? "is" : "are"} above 4/n: ${someOf(names)}` : "none is above 4/n"}.`,
       tables: [{ name: "Influence", columns: [{ name: "Sample", values: ids }, { name: "Row", values: rows.map((i) => i + 1), quiet: true }, { name: "Cook's distance", values: cook }, { name: "Leverage", values: leverage }, { name: "Residual", values: residual }, { name: "Fitted", values: fittedValues }, { name: "Above 4/n", values: above }] }],
-      info: { method, component: latent ? path.components : null, components: latent ? paths.map((one) => one.components) : [], threshold, numAbove: names.length, numUndefined: undefinedOnes, residualDf: path.residualDf },
+      info: { method, ...(response && { response }), component: latent ? path.components : null, components: latent ? paths.map((one) => one.components) : [], threshold, numAbove: names.length, numUndefined: undefinedOnes, residualDf: path.residualDf },
     };
   }
 
@@ -5737,27 +5834,29 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     "not-assessed": { label: "Not assessed", colour: "missing" },
   };
   /**
-   * outlierTriage(model, dataset, { confidence, title, subtitle }): T2 and Q of
+   * outlierTriage(model, dataset, { confidence, response, title, subtitle }): T2 and Q of
    * every sample, each over its own limit, in the colour of its class: inlier,
    * good leverage, a spectrum that the model does not describe, or a suspect
    * reference value (plotting.OutlierTriagePlot, by sampleDiagnostics()). The
    * area of a point grows with its Cook's distance. `model`: a fitted pls() or
    * pcr(); the samples it was fitted on must be among the data. Their limit of
    * T2 is that of calibration samples, that of the others the one for new
-   * samples, so that each has its limit at 1.
+   * samples, so that each has its limit at 1. `response`: of a model of several
+   * the name of the one whose reference values are looked at.
    */
   async function outlierTriage(model, data, options) {
     const name = "plots.outlierTriage()";
     options ??= {};
-    onlyOptions(name, options, ["confidence", "title", "subtitle"]);
+    onlyOptions(name, options, ["confidence", "response", "title", "subtitle"]);
     const { confidence } = checkedLimits(name, options);
-    const dataset = datasetOf(name, data);
+    const whole = datasetOf(name, data);
     mustBeFitted(name, model, "patworks:diagnostics:UnsupportedModel");
     if (!["pls1", "pcr"].includes(model?.modelType) || typeof model.sampleDiagnostics !== "function") throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pls() or pcr(): ${whatIs(model)}.`, "patworks:diagnostics:UnsupportedModel");
+    const { data: dataset, label: response } = responseAmong(name, model, whole, options.response);
     const places = placesOfFit(model, dataset);
     if (!places && !dataset.roles.includes("calibration")) throw refuse("NOT_CALIBRATION", `${name} needs the samples that the model was fitted on among the data (${someOf(model.trainIds, 3)}): they set the limits. Give the whole study.`, "patworks:diagnostics:InfluenceCalibrationOnly");
-    const { rows, limits } = await diagnosed(name, model, dataset, places, confidence);
-    const { title, subtitle } = headings(name, options, { title: "Outlier triage", subtitle: aboutModel(model, dataset) });
+    const { rows, limits } = await diagnosed(name, model, dataset, places, confidence, response);
+    const { title, subtitle } = headings(name, options, { title: "Outlier triage", subtitle: [...(response ? [response] : []), aboutModel(model, dataset)].join("  ·  ") });
     const { ids, roles } = dataset;
     const of = (field) => Float64Array.from(rows, (row) => row[field]);
     const [t2, q, cook, studentized] = ["reducedT2", "reducedQ", "normalizedCooksD", "absStudentizedY"].map(of);
@@ -5796,9 +5895,9 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       ],
       card: [`Good leverage ${counts["good-leverage"]}  ·  Q outliers ${counts["spectral-residual"]}  ·  Suspect reference values ${counts["influential-assay-suspect"]}  ·  n = ${ids.length}`],
       ...withNote(["A larger point has a larger Cook's distance, which only samples that the model was fitted on have.", ...drawn.notes]),
-      says: `Q over T² of ${sampleCount(ids.length)}, each divided by its limit: ${groups.map((kind) => `${counts[kind]} ${kind.replaceAll("-", " ")}`).join(", ")}${flagged.length ? `; not inliers: ${someOf(flagged)}` : ""}.`,
+      says: `Q over T² of ${sampleCount(ids.length)}${response ? `, with the reference values of ${response}` : ""}, each divided by its limit: ${groups.map((kind) => `${counts[kind]} ${kind.replaceAll("-", " ")}`).join(", ")}${flagged.length ? `; not inliers: ${someOf(flagged)}` : ""}.`,
       tables: [{ name: "Triage", columns: [{ name: "Sample", values: ids }, { name: "Role", values: roles }, { name: "T2 / limit", values: t2 }, { name: "Q / limit", values: q }, { name: "Cook's distance / (4/n)", values: cook }, { name: "Studentized residual", values: studentized }, { name: "Class", values: kinds }] }],
-      info: { confidence, counts, t2CalibrationLimit: limits.t2Calibration, t2PredictionLimit: limits.t2Prediction, qLimit: limits.q, cooksDistanceLimit: limits.cooksDistance, stableComponents: limits.stableComponents },
+      info: { confidence, ...(response && { response }), counts, t2CalibrationLimit: limits.t2Calibration, t2PredictionLimit: limits.t2Prediction, qLimit: limits.q, cooksDistanceLimit: limits.cooksDistance, stableComponents: limits.stableComponents },
     };
   }
 
@@ -6011,7 +6110,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (!Array.isArray(appearances) || !Array.isArray(all) || !all.length || !Array.isArray(modelNames) || modelNames.length !== 2) throw refuse("INVALID_OPTION", `${name} takes what pw.pairedModelComparison(cal, first, second) gives, two models' predictions of the same samples; ${whatWas(result)}.`, "patworks:plot:ComparisonResult");
     const names = all.map((row) => row.response);
     if ((asked === undefined || asked === null) && names.length > 1) throw refuse("SEVERAL_RESPONSES", `${name} draws one response, and this result has ${names.length} (${names.map((one) => JSON.stringify(one)).join(", ")}): say which, as in { response: ${JSON.stringify(names[0])} }.`, "patworks:plot:ComparisonResponse");
-    const place = asked === undefined || asked === null ? 0 : names.findIndex((one) => typeof asked === "string" && one.trim().toLowerCase() === asked.trim().toLowerCase());
+    const place = asked === undefined || asked === null ? 0 : placeOf(names, asked);
     if (place < 0) throw refuse("INVALID_OPTION", `response of ${name} is the name of a response of the result (${names.map((one) => JSON.stringify(one)).join(", ")}); got ${shown(asked)}.`, "patworks:plot:ComparisonResponse");
     const [response, summary] = [names[place], all[place]];
     const rows = appearances.filter((row) => row.response === response && row.included);
@@ -6476,35 +6575,6 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
 
   // ------------------------------------------- process, transfer and studies
 
-  /**
-   * One response of what predicts and of its samples, where either may have
-   * several: { by (what predictionsOf() takes), dataset, partly }. `asked`: the
-   * name of the response; of several one must be named, unless the model is of
-   * one that has its name among them.
-   */
-  async function oneResponseOf(name, source, dataset, asked) {
-    const id = "patworks:plot:Response";
-    const result = resultOf(name, source);
-    let by = result?.by ?? source;
-    const theirs = dataset.responseNames;
-    const several = by?.responseNames?.length > 1 ? by.responseNames.map(String) : null;
-    const names = several ?? (theirs.length > 1 ? theirs : null);
-    const place = (list, one) => list.findIndex((other) => other.trim().toLowerCase() === String(one).trim().toLowerCase());
-    const given = asked !== undefined && asked !== null;
-    if (!names) {
-      if (given && place(theirs, asked) < 0) throw refuse("INVALID_OPTION", `response of ${name} is the name of a response (${theirs[0] ? shown(theirs[0]) : "the one of these samples has no name: leave response out"}); got ${shown(asked)}.`, id);
-      return { by, dataset, partly: Boolean(result) };
-    }
-    let at = given ? place(names, asked) : several || !by?.responseName ? -1 : place(names, by.responseName);
-    if (at < 0) throw given ? refuse("INVALID_OPTION", `response of ${name} is the name of one of ${someOf(names.map(shown))}; got ${shown(asked)}.`, id) : refuse("SEVERAL_RESPONSES", `${name} draws one response, and there are ${names.length} (${names.map(shown).join(", ")}): say which, as in { response: ${shown(names[0])} }.`, id);
-    const one = names[at];
-    if (several) {
-      const found = typeof by.predict === "function" ? await by.predict(dataset) : by;
-      by = { ids: found.ids, values: Float64Array.from(found.ids, (_, i) => found.values[i * names.length + at]), responseName: one, warnings: found.warnings };
-    }
-    return { by, dataset: theirs.length > 1 ? dataset.response(one) : dataset, partly: Boolean(result) };
-  }
-
   /** Lines that end where the next begins, one after the other with a gap between them: { x, y } of one mark. */
   function broken(lines) {
     const x = [];
@@ -6561,7 +6631,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       const one = await oneResponseOf(name, model, datasetOf(name, data), response);
       ({ dataset } = one);
       ofCV = one.partly;
-      const found = await predictionsOf(name, one.by, dataset, { partly: one.partly });
+      const found = await predictionsOf(name, one.by, dataset, one);
       ({ values } = found);
       ({ ids } = dataset);
       notes.push(...(found.warnings ?? []));
@@ -7502,7 +7572,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     onlyOptions(name, options, ["title", "subtitle"]);
     const { summary, design, passingRange, boundaries = [], diagnosticsAvailable: diagnosed } = result ?? {};
     if (design?.study !== "challengeModel" || !Array.isArray(summary) || !summary.length || !isList(passingRange) || typeof diagnosed !== "boolean") throw refuse("INVALID_OPTION", `${name} takes what pw.challengeModel(model, data, disturbance, severity, { limit }) gives; ${whatWas(result)}.`, "patworks:validation:InvalidChallengeResult");
-    const { criterion, limit, severityUnits, axisUnits, disturbance, confidence, repeatQuantile, numSamples } = design;
+    const { criterion, limit, severityUnits, axisUnits, disturbance, confidence, repeatQuantile, numSamples, responseName } = design; // (the name of the one that is judged, of a model of several)
     const severity = Float64Array.from(summary, (row) => row.severity);
     const [judged, mean, failures, alarms, ofT2, ofQ, coverage] = ["criterionValue", "criterionMean", "failureRate", "alarmRate", "t2AlarmRate", "qAlarmRate", "coverage"].map((field) => numbersOf(summary, field));
     const repeats = summary[0].numRepeats ?? 1;
@@ -7524,7 +7594,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     const at = (rows, colour, shape, y = judged) => (rows.length ? [{ mark: "points", x: rows.map((i) => severity[i]), y: rows.map((i) => y[i]), colour, shape, area: rows.map(() => 2.5), names: rows.map((i) => names[i]), rows }] : []);
     // (Where nothing was predicted there is no value: that size stands at the limit.)
     const abstained = judged.map((v) => (Number.isFinite(v) ? v : limit));
-    const { title, subtitle } = headings(name, options, { title: "Model challenge", subtitle: [disturbance, counted(numSamples, "spectrum").replace("spectrums", "spectra"), ...(repeats > 1 ? [`${repeats} repeats`] : [])].join("  ·  ") });
+    const { title, subtitle } = headings(name, options, { title: "Model challenge", subtitle: [...(responseName ? [responseName] : []), disturbance, counted(numSamples, "spectrum").replace("spectrums", "spectra"), ...(repeats > 1 ? [`${repeats} repeats`] : [])].join("  ·  ") });
     const said = boundaries.filter(({ tested }) => tested).map(({ direction, interpretation }) => `${direction === "lower" ? "Downwards" : "Upwards"}: ${interpretation.replace(/-(?=\d)/g, "−")}`);
     return {
       figure: FORM,
@@ -7569,7 +7639,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       ],
       ...(said.length && { card: said }),
       ...withNote(diagnosed ? [] : ["Whether T² and Q notice is not known: give pw.challengeModel() the calibration samples of the model as calibration."]),
-      says: `${what} for ${counted(summary.length, "size")} of a disturbance (${disturbance}), against the limit ${numberText(limit)}: ${said.length ? said.join("; ") : `${numFailed} ${numFailed === 1 ? "fails" : "fail"}`}${silent.length ? `; ${silent.length} fail without an alarm of T² and Q, or partly` : ""}.`,
+      says: `${what}${responseName ? ` of ${responseName}` : ""} for ${counted(summary.length, "size")} of a disturbance (${disturbance}), against the limit ${numberText(limit)}: ${said.length ? said.join("; ") : `${numFailed} ${numFailed === 1 ? "fails" : "fail"}`}${silent.length ? `; ${silent.length} fail without an alarm of T² and Q, or partly` : ""}.`,
       tables: [{ name: "Challenge", columns: [
         { name: x.label, values: severity },
         { name: what, values: judged }, ...(repeats > 1 ? [{ name: "Mean of the repeats", values: mean }] : []),
@@ -7577,7 +7647,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
         { name: "Predicted", values: coverage, quiet: true }, { name: "Failed", values: failures },
         ...(diagnosed ? [{ name: "Any alarm", values: alarms }, { name: "T² alarms", values: ofT2 }, { name: "Q alarms", values: ofQ }] : []),
       ] }],
-      info: { disturbance, severityUnits, criterion, limit, passingRange: [low, high], qualified: result.qualified, numFailed, numSilent: silent.length, diagnosticsAvailable: diagnosed },
+      info: { ...(responseName && { response: responseName }), disturbance, severityUnits, criterion, limit, passingRange: [low, high], qualified: result.qualified, numFailed, numSilent: silent.length, diagnosticsAvailable: diagnosed },
     };
   }
 

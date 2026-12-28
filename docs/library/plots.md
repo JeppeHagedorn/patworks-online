@@ -318,9 +318,9 @@ for (const components of new Set([1, last.components])) {
 
 - Title: figure of VIP or the selectivity ratio
 - Stage: select
-- Purpose: Draws how much a PLS model leans on each variable, over the axis: the VIP with a line at 1, or the selectivity ratio.
+- Purpose: Draws how much a PLS or PLS-DA model leans on each variable, over the axis: the VIP with a line at 1, or the selectivity ratio.
 - Use it when: You want to know which parts of the spectrum a PLS model leans on, and compare them with the bands you know. The two answer different questions. VIP: where do the components that explain the response have their weight? The mean of its square is 1. Selectivity ratio: how much of what varies at a wavelength goes with the prediction? A wavelength high in both is a good candidate for a filter.
-- Not when: You take 1 for a test: with reference values dealt out at random many wavelengths lie above it too. How sure a VIP is, plots.bootstrap shows. If you leave out what is below the line and cross-validate afterwards, the error is too good; FoldPLSSelector chooses again in every fold. Other models than pls() have neither: look at plots.coefficients.
+- Not when: You take 1 for a test: with reference values dealt out at random many wavelengths lie above it too. How sure a VIP is, plots.bootstrap shows. If you leave out what is below the line and cross-validate afterwards, the error is too good; FoldPLSSelector chooses again in every fold. Models without such components have neither: see plots.coefficients.
 - Also called: vip plot, variable importance in projection, selectivity ratio, important wavelengths, target projection, figure, chart
 - Needs: response
 - Model: pls
@@ -454,7 +454,7 @@ print(`${best}; the VIP of the whole spectrum is above 1 in ${length} region${le
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | quantity | "vip", "coefficients" (or "reg"), "loadings", "weights" or "scores", as far as the result has it. "auto" takes the first of these that it has | | "auto" | "coefficients" |
-| column (only with quantity: "loadings") | The component of loadings, and also of weights and scores, counted from 1, or a list of at most six, each in a panel of its own. VIP and coefficients have one column | | 1 | 1 |
+| column (only with quantity: "loadings") | The component of loadings, and also of weights and scores, counted from 1, or a list of at most six, each in a panel of its own. Of VIP and coefficients it is the place of the response, where there are several | | 1 | 1 |
 | bands | "pointwise": the interval of each variable by itself. "simultaneous": that of all together. "both" draws both, and marks by the first | | "both" | "both", then "simultaneous" |
 | threshold | Marks what has its whole interval above this value, and draws a line there. Without it 1 for the VIP; for the others marked is what leaves out zero | | none | leave out |
 
@@ -700,6 +700,7 @@ print(`chosen: window ${best.window} with ${best.components} component${best.com
 | colorBy | A column of screen.models: "numComponents", "numVariables", "r2CV", "family" (the preprocessing), "varSelection" or the name of a stage; a list with one value per model; null for one colour | | "numComponents" | the name of a stage |
 | chosen | Another model to mark, by its modelId | | none | leave out |
 | panels | "all" adds predicted against measured values of the marked model and how often the best models use each variable; it needs the samples that were screened. "cloud" is the first panel alone | | "cloud" | "all" once you have a favourite |
+| response (only with panels: "all") | Of several responses the name of the one whose predictions are drawn; the errors of the screen are means over all of them | | none | leave out |
 
 <!-- expect: \d+ models, \d+ within both limits; chosen: .+, \d+ components?, RMSECV \S+, \S+ times RMSEC -->
 ```js
@@ -1072,6 +1073,7 @@ print(`${sample[worst]} is farthest off in cross-validation: ${found[worst].toPr
 | timeColumn | The column with times or numbers for versus: "time"; without it the one called Time. Times are hours after the first | | none | the column of your file |
 | limits | Lines at the bias and at 2 standard deviations around it; those outside have their names beside them | | false | true |
 | addConfidenceBand | A grey band around zero, not around the bias: true is 2 standard deviations, a number so many | standard deviations | false | false |
+| response | Of several responses the name of the one that is drawn; not needed where the model or the data have one alone | | none | leave out |
 | colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale | | none | "group": is one batch off? |
 
 <!-- expect: \d+ of \d+ samples are outside bias ± 2 SD; by chance about \d+\.\d -->
@@ -1107,6 +1109,7 @@ print(`the residuals and their order: r = ${(sum(x, mx, y, my) / Math.sqrt(sum(x
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
+| response | Of several responses the name of the one that is drawn; not needed where the model or the data have one alone | | none | leave out |
 | colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale | | none | "group" |
 
 <!-- expect: a prediction lies between -?\d\S* below and -?\d\S* above the reference for about 95 % of the samples; bias -?\d\S* -->
@@ -1136,6 +1139,7 @@ print(`a prediction lies between ${(-low).toPrecision(3)} below and ${high.toPre
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | addConfidenceBand | A band in which each point lies with this probability if the errors are normal; true is 0.95. Those outside have their names beside them | | false | true |
+| response | Of several responses the name of the one that is drawn; not needed where the model or the data have one alone | | none | leave out |
 
 <!-- expect: R² of the line \S+; \d+ of \d+ residuals are outside the band -->
 ```js
@@ -1165,6 +1169,7 @@ print(`R² of the line ${(rValue ** 2).toFixed(3)}; ${numOutside} of ${n} residu
 | --- | --- | --- | --- | --- |
 | bins | A number of bars, their edges as a list, or a rule for the width: "auto", "fd", "doane", "scott", "rice", "sturges", "sqrt" or "stone" | | "auto" | "auto", then a number |
 | density | true draws bars whose areas add up to 1, with the normal curve; false how many samples each holds, without it | | true | true |
+| response | Of several responses the name of the one that is drawn; not needed where the model or the data have one alone | | none | leave out |
 
 <!-- expect: \d+ residuals: mean -?\d\S*, SD \d\S*, skewness -?\d\S* -->
 ```js
@@ -1194,6 +1199,7 @@ print(`${n} residuals: mean ${mean.toPrecision(2)}, SD ${sd.toPrecision(3)}, ske
 | lower | The lower end of each interval, one number per sample, together with upper: for a model that gives none | as the response | none | leave out |
 | upper | The upper end of each | as the response | none | leave out |
 | coverage | The share of samples that the intervals should hold: asked of the model, or beside limits of your own only written | | none | leave out: that of the model |
+| response | Of several responses the name of the one that is drawn; not needed where the model or the data have one alone | | none | leave out |
 
 <!-- expect: \d+ % of \d+ samples lie in their intervals, where \d+ % should -->
 ```js
@@ -1228,7 +1234,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The samples were divided one 
 - Stage: model
 - Purpose: Draws, for a component of a PLS model, the score of the spectra against the part of the reference values that it has to explain.
 - Use it when: You ask what a component of a PLS model does. Points along the line: the component carries the response. A bend: the response does not follow the spectra in a straight line, and more components, another preprocessing or a method that is not linear may help. One point far off pulls the component to itself. The first component can look poor and later ones good: each has only what the others left. Test samples that leave the line of the calibration say that the component does not hold for them.
-- Not when: You want to know how well the model predicts: the slope of the calibration is 1 because of how the scores are made, and says nothing. Use the cross-validation. The last components of a model with too many look poor here, or good by chance alone. Models other than pls() have no such scores.
+- Not when: You want to know how well the model predicts: the slope of the calibration is 1 because of how the scores are made, and says nothing. Use the cross-validation. The last components of a model with too many look poor here, or good by chance alone. Models other than pls() have no such scores; those of one of several responses are of all together.
 - Also called: inner relation, t against u, x scores y scores, linearity, latent variable, nonlinear, figure, chart
 - Needs: response
 - Model: pls
@@ -1263,7 +1269,7 @@ for (const { component, r2, n } of figure.info.lines) print(`LV${component}: R²
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| calibration | Other samples whose spectra set the limit of Q, a dataset. For a PCA with new samples alone: the samples it was fitted on. Not for plsda() | | none | leave out |
+| calibration | Other samples whose spectra set the limit of Q, a dataset. For a PCA with new samples alone: the samples it was fitted on | | none | leave out |
 | confidence | The share of good samples that each limit should hold | | 0.95 | 0.95 |
 | qLimitMethod | How the limit of Q is made: "jackson-mudholkar", "chi-square" or "percentile" of the samples the model was fitted on | | "jackson-mudholkar" | "jackson-mudholkar" |
 | colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale | | none | "role": are the new samples like the others? |
@@ -1300,6 +1306,7 @@ for (const { quadrant, n } of quadrants) if (n) print(`${quadrant}: ${n}`);
 | calibration | As in outlierMap(): other samples that set the limit of Q. With "cooks" the samples that the model was fitted on, if they are not in the data | | none | leave out |
 | confidence | The share of good samples that the limit of T² or Q should hold; not for "cooks" | | 0.95 | 0.95 |
 | qLimitMethod (only with statistic: "q") | How the limit of Q is made: "jackson-mudholkar", "chi-square" or "percentile" of the samples the model was fitted on | | "jackson-mudholkar" | "jackson-mudholkar" |
+| response (only with statistic: "cooks") | Of a model of several responses the name of the one whose reference values count; without it such a model is refused | | none | leave out |
 | colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale | | none | "group" |
 | numLabels | Of so many samples over the limit the names are written, the highest first | samples | 5 | 5 |
 
@@ -1367,6 +1374,7 @@ for (const figure of half < all.info.component ? [await pw.plots.latentDiagnosti
 | --- | --- | --- | --- | --- |
 | components | How many, from the first on, are taken together; not for mlr() | components | none | leave out: all |
 | method | "conditional" keeps the scores and the preprocessing; "refit" fits everything again without each sample, slower and closer to the truth | | "conditional" | "conditional" |
+| response | Of a model of several responses the name of the one whose reference values count; without it such a model is refused | | none | leave out |
 
 <!-- expect: the model leans most on .+: Cook's distance \S+, leverage \S+ -->
 ```js
@@ -1397,6 +1405,7 @@ print(`${figure.info.numAbove} of ${cal.rows} samples are above 4/n = ${figure.i
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | confidence | The share of good samples that the limits of T² and of Q should hold | | 0.95 | 0.95 |
+| response | Of a model of several responses the name of the one whose reference values count; without it such a model is refused | | none | leave out |
 
 <!-- expect: \d+ inlier, \d+ good leverage, \d+ spectral residual, \d+ influential assay suspect -->
 ```js

@@ -1574,6 +1574,12 @@ console.log(`\nplots.importance(): PATworks' own tests, and NumPy\n`);
   const chosen = await importance(await twoLV(bands, pw.selectFeatures({ features: [3, 4, 5, 20, 30] })), bands);
   sound("of chosen variables", chosen);
   is("where variables were left out the line has a gap", [chosen.tables[0].columns[1].values.length, Array.from(marksOf(chosen, "lines")[0].y).filter(Number.isNaN).length], [5, 4]);
+  const ofTwo = await pw.pipeline(pw.pls({ components: 2 })).fit(bothOf);
+  for (const [what, by, data] of [["a PLS-DA", classesOfBands, thirds(bands)], ["a PLS of several responses", ofTwo, bothOf]]) {
+    const [vip, own, given] = [await importance(by), await importance(by, { method: "sr" }), await importance(by, data, { method: "sr" })];
+    sound(`${what}: VIP`, vip);
+    is(`${what}: its own VIP and selectivity ratio, of all together`, [col(vip.tables[0], "VIP"), col(own.tables[0], "Selectivity ratio"), col(given.tables[0], "Selectivity ratio")].map((v) => Array.from(v)), [await by.vip(), await by.selectivityRatio(), await by.selectivityRatio()].map(({ scores }) => Array.from(scores)));
+  }
   const id = "patworks:plot:NotFitted";
   await refusedAs("an unfitted model", [[() => importance(pw.pipeline(pw.pls({ components: 2 }))), id]]);
   const missed = [];
@@ -2743,6 +2749,11 @@ console.log("\nplots.outlierMap(): PATworks' own tests, NumPy on the beers, and 
   const { rows, limits } = await classes.sampleDiagnostics(levels);
   is("a plsda(): the numbers of sampleDiagnostics()", [Array.from(column(figure.tables[0], "T2")), Array.from(column(figure.tables[0], "Q")), figure.info.t2Limit, figure.info.qLimit], [rows.map((row) => row.t2), rows.map((row) => row.q), limits.t2Prediction, limits.q]);
   is("numLabels: so many names", [written(marksOf(figure, "points")[0]).length, written(marksOf(await outlierMap(classes, levels, { numLabels: 0 }), "points")[0]).length], [2, 0]);
+  const fresh = beer.role("test");
+  const [ofFresh, percentile, reset] = [await outlierMap(classes, fresh), await outlierMap(classes, fresh, { qLimitMethod: "percentile" }), await outlierMap(classes, fresh, { calibration: levels.role("calibration") })];
+  const { limits: known } = await classes.diagnostics(fresh);
+  is("a plsda() has its limits without the samples it was fitted on, every kind of them", [ofFresh.info.t2Limit, ofFresh.info.qLimit, percentile.info.qLimit, column(ofFresh.tables[0], "Q").length], [known.t2, known.q, known.qPercentile, fresh.rows]);
+  within("... and the samples it was fitted on, given as calibration, set the same", Math.abs(reset.info.qLimit / known.q - 1), 1e-12);
   const moved = cal.withSamples([]);
   const pca = await pw.pca({ numComponents: 2 }).fit(cal);
   const others = new pw.Dataset({ ...moved, X: cal.X.map((v) => v + 0.1) });
@@ -2753,8 +2764,6 @@ console.log("\nplots.outlierMap(): PATworks' own tests, NumPy on the beers, and 
     "a model that is not fitted": [[pw.pipeline(pw.pls({ components: 2 })), cal], /^NOT_FITTED/],
     "a PCA without the samples it was fitted on": [[pca, beer.role("test")], /^NOT_CALIBRATION.*pw\.pca\(\) does not keep them.*C1/],
     "... or with others by their names": [[pca, others], /^NOT_CALIBRATION/],
-    "a plsda() without them": [[classes, levels.role("test")], /^NOT_CALIBRATION/],
-    "a plsda() with another limit": [[classes, levels, { qLimitMethod: "percentile" }], /^UNSUPPORTED_MODEL.*qLimitMethod is an option for pls\(\)/],
     "a limit that is none": [[ofTests, data(), { qLimitMethod: "box" }], /must be "jackson-mudholkar", "chi-square", "percentile"; got "?box/],
     "a confidence of 95": [[ofTests, data(), { confidence: 95 }], /between 0 and 1; got 95/],
     "half a name": [[ofTests, data(), { numLabels: 0.5 }], /whole number from 0; got 0\.5/],
@@ -4216,19 +4225,124 @@ console.log("\nThe same samples in another order, and what a figure does not say
   await same("the correlation with the one that is named", (d) => pw.plots.correlation(d, { y: "Water" }));
   await told("a correlation asks with which", () => pw.plots.correlation(both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
   is("several responses: each stands among the correlation loadings of a model of one", (await pw.plots.correlationLoadings(await pw.pipeline(pw.pls({ components: 2 })).fit(one), both)).info.responseNames, ["Fat", "Water"]);
+  // A figure of one response: of several its name says which; a model or data of one alone say it themselves.
+  const ofOne = await pw.pipeline(pw.pls({ components: 2 })).fit(one);
+  const itsOwn = { ids: both.ids, values: Float64Array.from(second(fittedValues)), responseName: "Water" };
   for (const name of ["residuals", "blandAltman", "qq", "residualDistribution"]) {
-    await told("... and of data of several", () => pw.plots[name](Array.from(water), both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+    const draw = pw.plots[name];
+    const tables = async (...given) => JSON.stringify((await draw(...given)).tables);
+    is(`several responses: plots.${name}() draws the one that is named`, new Set(await Promise.all([tables(model, both, { response: "Water" }), tables(model, both, { response: " water" }), tables(model, one), tables(itsOwn, one), tables(itsOwn, both), tables(second(fittedValues), both, { response: "Water" }), tables(await model.predict(both), one)])).size, 1);
+    is("... of a cross-validation and of a model of one too", [await tables(cv, both, { response: "Water" }), await tables(ofOne, both)], [await tables({ "cross-validation": cv.predictions.response("Water") }, one), await tables(ofOne, one)]);
+    await told("... and asks which when none is, of a model and of data", () => draw(model, both), /^SEVERAL_RESPONSES: plots\.\w+\(\) draws one response, and there are 2 \("Fat", "Water"\): say which, as in \{ response: "Fat" \}/);
+    await told("... of data of several alone", () => draw(Array.from(water), both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
+    await told("... of one that is not there", () => draw(model, both, { response: "Starch" }), /^INVALID_OPTION: response of plots\.\w+\(\) is the name of one of "Fat" and "Water"; got "Starch"/);
+    await told("... of data of another", () => draw(model, new pw.Dataset({ ...one, responseName: "Starch" })), /^RESPONSE_MISMATCH: The predictions are of 2 responses \("Fat", "Water"\).*"Starch", which is none of them/);
+    await told("... of a model of one that they lack", () => draw(ofOne, new pw.Dataset({ ...both, responseNames: ["Fat", "Starch"] })), /^RESPONSE_MISMATCH: The predictions are of Water, and .* of "Fat", "Starch"\. The data have no reference values of it/);
   }
-  await told("plots.intervals() of data of several asks which", () => pw.plots.intervals(Array.from(water), both, { lower: water, upper: water }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
-  await told("... and of data of several", () => pw.plots.innerRelation(ofTests, both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+  is("several responses: residuals coloured by the other one", Array.from((await pw.plots.residuals(model, both, { response: "Water", colorBy: "Fat" })).panels[0].marks.find(({ values }) => values).values), Array.from(fat));
+  await told("residuals of a list have no response", () => pw.plots.qq([1, 2, 3, 4], { response: "Fat" }), /^INVALID_OPTION: response of plots\.qq\(\) is that of a model and its samples/);
+  await told("two lists have none", () => pw.plots.blandAltman([1, 2, 3], [1, 2, 4], { response: "Fat" }), /^INVALID_OPTION: response of plots\.blandAltman/);
+  {
+    // CO and Co, of which one is asked for and the model has the other
+    const twins = new pw.Dataset({ ...both, responseNames: ["CO", "Co"] });
+    const ofCO = await pw.pipeline(pw.pls({ components: 2 })).fit(twins.response("CO"));
+    await told("residuals of a model of CO, asked for Co", () => pw.plots.residuals(ofCO, twins, { response: "Co" }), /^RESPONSE_MISMATCH: The predictions are of CO, .* of Co\. .*\{ response: "CO" \}/);
+    const ofBothTwins = await pw.pipeline(pw.pls({ components: 2 })).fit(twins);
+    is("several responses: of CO and Co each by its name", await Promise.all(["CO", "Co"].map(async (response) => (await pw.plots.residuals(ofBothTwins, twins, { response })).panels[0].y.label)), ["Residual CO (%)", "Residual Co"]);
+  }
+  await told("plots.intervals() of data of several asks which", () => pw.plots.intervals(Array.from(water), both, { lower: water, upper: water }), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
+  {
+    const band = (sign) => Float64Array.from(second(fittedValues), (v) => v + sign);
+    const given = (await pw.plots.intervals(model, both, { lower: band(-1), upper: band(1), response: "Water" })).tables;
+    is("... draws the one that is named, also from data of it alone", JSON.stringify(given), JSON.stringify((await pw.plots.intervals(model, one, { lower: band(-1), upper: band(1) })).tables));
+    const conformal = await pw.splitConformal(pw.pipeline(pw.pls({ components: 2 })), { coverage: 0.8 }).fit(both);
+    const of = await conformal.predictInterval(both);
+    const figure = await pw.plots.intervals(conformal, both, { response: "Water" });
+    sound("the intervals of one of several responses", figure);
+    const place = figure.tables[0].columns[0].values.map((one) => both.ids.indexOf(one));
+    is("... of splitConformal() its own ends", ["Predicted", "Lower", "Upper"].map((name) => Array.from(column(figure.tables[0], name))), ["values", "lower", "upper"].map((field) => place.map((i) => of[field][2 * i + 1])));
+    is("... and of what predictInterval() gave", JSON.stringify((await pw.plots.intervals(of, both, { response: "Water" })).tables), JSON.stringify(figure.tables));
+    await told("... without a name it asks", () => pw.plots.intervals(conformal, both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
+  }
+  await told("plots.innerRelation() of a model of a response that is not among several", () => pw.plots.innerRelation(ofTests, both), /^SEVERAL_RESPONSES.*data\.response\(\.\.\.\)/);
+  await same("the inner relation of a model of one, found by its name", async (d) => ({ ...(await pw.plots.innerRelation(ofOne, d)), subtitle: "" }));
+  {
+    const gap = new pw.Dataset({ ...both, Y: both.Y.map((v, k) => (k === 5 ? NaN : v)) });
+    const figure = await pw.plots.innerRelation(model, gap, { components: [1, 2] });
+    const { xScores, yScores } = await model.plsInnerRelations(gap.take(inOrder.filter((i) => i !== 2)), { components: [1, 2] });
+    sound("the inner relations of a model of several", figure);
+    is("... are those of all together, without the sample that lacks one", [["t1", "u1", "t2", "u2"].map((name) => Array.from(column(figure.tables[0], name))), figure.info.numLeftOut], [[[xScores, 0], [yScores, 0], [xScores, 1], [yScores, 1]].map(([rows, k]) => rows.map((row) => row[k])), 1]);
+    await told("... of data that lack one of them", () => pw.plots.innerRelation(model, one), /^UNKNOWN_RESPONSE.*Give data with all of them/);
+  }
   const ofBoth = await pw.pipeline(pw.pls({ components: 2 })).fit(one);
   await same("the outlier map, which is of the spectra alone", (d) => pw.plots.outlierMap(ofBoth, d));
   check("... also of a model of several, whose limits it has", (await pw.plots.outlierMap(model, both)).info.qLimit === (await model.diagnostics(both)).limits.q);
   await same("the distances of the spectra", (d) => pw.plots.distances(ofBoth, d, { statistic: "q" }));
-  await told("Cook's distance of data of several asks which", () => pw.plots.distances(ofBoth, both, { statistic: "cooks" }), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
+  // What a residual of the calibration has part in: Cook's distance, the influence and the triage. A model of one finds its own among several; one of several asks which.
+  const flat = async (figure) => ({ ...(await figure), subtitle: "" });
+  await same("Cook's distance of a model of one", (d) => flat(pw.plots.distances(ofOne, d, { statistic: "cooks" })));
+  await same("the influence in a model of one", (d) => flat(pw.plots.regressionInfluence(ofOne, d)));
+  await same("the triage of a model of one", (d) => flat(pw.plots.outlierTriage(ofOne, d)));
+  for (const [what, by] of Object.entries({ "pls()": model, "pcr()": await pw.pipeline(pw.pcr({ components: 2 })).fit(both) })) {
+    const each = [];
+    const one2 = { response: "Water" };
+    const [bars, leaning, sorted] = [await pw.plots.distances(by, both, { statistic: "cooks", ...one2 }), await pw.plots.regressionInfluence(by, both, one2), await pw.plots.outlierTriage(by, both, one2)];
+    for (const figure of [bars, leaning, sorted]) sound(`${what} of several, ${figure.kind}`, figure), each.push([figure.info.response, figure.subtitle.split("  ·  ")[0]]);
+    is(`... ${what}: each figure says of which`, each, Array(3).fill(["Water", "Water"]));
+    const { rows } = (await by.cooksDistance(both)).perResponse[1];
+    is("... and has the numbers of that one", [Array.from(column(bars.tables[0], "Cook's distance")), ...["Cook's distance", "Leverage", "Residual"].map((name) => Array.from(column(leaning.tables[0], name))), column(sorted.tables[0], "Class")], [rows.map((row) => row.cooksDistance), ...["cooksDistance", "leverage", "residual"].map((field) => rows.map((row) => row[field])), (await by.sampleDiagnostics(both, one2)).rows.map(({ archetype }) => archetype)]);
+    for (const [name, draw] of [["distances", (d, o) => pw.plots.distances(by, d, { statistic: "cooks", ...o })], ["regressionInfluence", (d, o) => pw.plots.regressionInfluence(by, d, o)], ["outlierTriage", (d, o) => pw.plots.outlierTriage(by, d, o)]]) {
+      await told(`plots.${name}() of ${what} of several asks which`, () => draw(both, {}), /^SEVERAL_RESPONSES.*this model has 2 \("Fat", "Water"\): say which, as in \{ response: "Fat" \}/);
+      await told("... and needs the references of all", () => draw(one, one2), /^UNKNOWN_RESPONSE.*Give data with all of them/);
+      await told("... every one of them", () => draw(new pw.Dataset({ ...both, Y: both.Y.map((v, k) => (k === 4 ? NaN : v)) }), one2), /C3|every/);
+    }
+  }
+  await told("a response of T² and Q, which have none", () => pw.plots.distances(model, both, { statistic: "q", response: "Fat" }), /^INVALID_OPTION: response of plots\.distances\(\) is for Cook's distance/);
+  {
+    const { t2, q } = (({ rows }) => ({ t2: rows.map((row) => row.t2), q: rows.map((row) => row.q) }))(await model.diagnostics(both));
+    for (const [name, figure] of Object.entries({ distances: await pw.plots.distances(model, both), latentDiagnostics: await pw.plots.latentDiagnostics(model, both), influence: await pw.plots.influence(model, both, { samples: 1 }) })) {
+      sound(`plots.${name}() of a model of several`, figure);
+      within("... T² is that of its diagnostics()", apart(Array.from(column(figure.tables[0], name === "distances" ? "Hotelling T² (2 LV)" : "T2")), t2) / Math.max(...t2), 1e-9);
+      if (name !== "distances") within("... and Q", apart(Array.from(column(figure.tables[0], "Q")), q) / Math.max(...q), 1e-9);
+    }
+    const latent = await model.latentVariables();
+    const load = await pw.plots.loadings(model, both);
+    is("... the loadings and the shares of the variance are those of all together", [Array.from(load.tables[0].matrix?.values ?? []).slice(0, 5), Array.from((await pw.plots.scree(model)).info.explainedY, (v) => v / 100)], [Array.from({ length: 5 }, (_, j) => latent.xLoadings[2 * j]), latent.explainedYVarianceRatio].map((v) => Array.from(v)));
+    for (const name of ["loadingsHeatmap", "biplot", "correlationLoadings"]) sound(`plots.${name}() of a model of several`, await pw.plots[name](model, both));
+    is("... with each response among the correlation loadings", (await pw.plots.correlationLoadings(model, both)).info.responseNames, ["Fat", "Water"]);
+  }
+  {
+    // An lssvm() of several has the coefficients of each by itself
+    const linear = pw.pipeline(pw.lssvm({ kernel: "linear" }));
+    const [several, single] = [await pw.plots.coefficients(await linear.fit(both), both, { response: "Water" }), await pw.plots.coefficients(await linear.fit(one), one)];
+    is("the regression vector of an lssvm() of several is that of one", [several.info.intercept, Array.from(column(several.tables[0], "Coefficient"))], [single.info.intercept, Array.from(column(single.tables[0], "Coefficient"))]);
+    await told("... with another kernel there is none", async () => pw.plots.coefficients(await pw.pipeline(pw.lssvm()).fit(both), both, { response: "Water" }), /^UNSUPPORTED_MODEL/);
+  }
+  {
+    // Results of several responses: which one is drawn, or that a number is the mean over them
+    const screen = await pw.screenPLS({ scatter: [null, pw.snv()] }, [1, 2], both, { folds: 4 });
+    const cloud = await pw.plots.screening(screen, both);
+    sound("a screen of several responses", cloud);
+    is("... its errors are called means", [cloud.panels[0].x.label, /Mean RMSECV of 2 responses/.test(cloud.card.at(-1)), /mean RMSECV of 2 responses/.test(cloud.says), (await pw.plots.screening(screen)).panels[0].x.label, /Mean RMSECV of 2 responses/.test((await pw.plots.searchPath(screen)).card.join())], ["Mean RMSECV of 2 responses", true, true, "Mean RMSECV of 2 responses", true]);
+    const all = await pw.plots.screening(screen, both, { panels: "all", response: "Water" });
+    sound("... with the predictions of one", all);
+    const held = screen.elitePool.outOfFoldPredictions[screen.elitePool.modelIds.indexOf(screen.bestModelId)];
+    const { values: fits } = await screen.bestEstimator.predict(both);
+    is("... which are those of that one", ["Measured", "Calibration", "Cross-validation"].map((name) => Array.from(column(all.tables[1], name))), [Array.from(water), second(fits), second(held)]);
+    is("... also from data of it alone", JSON.stringify((await pw.plots.screening(screen, one, { panels: "all" })).tables), JSON.stringify(all.tables));
+    const rms = (values) => Math.sqrt(second(values).reduce((total, v, i) => total + (v - water[i]) ** 2, 0) / water.length);
+    is("... with its own errors in the legend, not the means", [fits, held].map((values, k) => Math.abs(Number(all.legend.map(({ label }) => new RegExp(`RMSEC${k ? "V" : ""} ([0-9.]+)`).exec(label)?.[1]).find(Boolean)) / rms(values) - 1) < 6e-3), [true, true]);
+    await told("... without a name it asks", () => pw.plots.screening(screen, both, { panels: "all" }), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
+    await told("... and the cloud has none", () => pw.plots.screening(screen, both, { response: "Fat" }), /^INVALID_OPTION: response of plots\.screening\(\) is for panels: "all"/);
+    const interval = await pw.intervalPLSSearch(both, { width: Math.ceil(both.cols / 4), components: [1, 2], folds: 4 });
+    check("the regions of an interval search of several: the score is called a mean", /Mean RMSECV of 2 responses \d/.test((await pw.plots.regions(interval, both)).card.join()));
+    const boot = await pw.bootstrapPLS(2, both, { numBootstraps: 50 });
+    const bands = [await pw.plots.bootstrap(boot, { quantity: "coefficients", column: [1, 2] }), await pw.plots.bootstrap(boot, { quantity: "coefficients", column: 2 }), await pw.plots.bootstrap(boot, { quantity: "loadings" })];
+    is("a bootstrap of several: its columns have the names of the responses", [bands[0].panels.map(({ title }) => title.split(":")[0]), bands[0].tables.map(({ name }) => name), bands[1].subtitle.split("  ·  ").at(-1), bands[2].subtitle.split("  ·  ").at(-1)], [["Fat", "Water"], ["Regression coefficient Fat", "Regression coefficient Water"], "Water", "LV1"]);
+    const challenged = await pw.plots.challenge(await pw.challengeModel(model, both, "offset", [0, 0.01], { limit: 1, response: "Water" }));
+    is("a challenge of a model of several says which response was judged", [challenged.subtitle.split("  ·  ")[0], challenged.info.response, /of Water for/.test(challenged.says)], ["Water", "Water", true]);
+  }
   await same("T² and Q with a number of components", (d) => pw.plots.latentDiagnostics(ofBoth, d, { components: 1 }));
-  await told("... and in data of several", () => pw.plots.regressionInfluence(ofBoth, both), /^SEVERAL_RESPONSES.*data\.response\("Fat"\)/);
-  await told("... and of data of several", () => pw.plots.outlierTriage(ofBoth, both), /^SEVERAL_RESPONSES.*data\.response\("Water"\)/);
   await same("where Q and T² come from", (d) => pw.plots.influence(ofBoth, d, { samples: 1 }));
   // (Classes need no reference value: with several responses they are drawn as with one.)
   const kindsOf = (d) => pw.datasets.withClasses(d, Array.from(fat, (v) => (v > 11 ? "high" : "low")), { name: "Level" });

@@ -6624,6 +6624,19 @@ What differs: a dataset with calibration and test samples is drawn as one set,
 as in PATworks, but a note says that the numbers are of both together; a band
 draws no dashed edges; statistics of several responses ask which one.
 
+**Several responses in the figures.** A model of several shows its scores,
+loadings, distances, contributions, VIP and inner relations as one of one does:
+they are those of all responses together. A figure of one response asks which when
+there are several and none is named, `{ response: "Fat" }`, where PATworks takes
+the first (`predicted()` does too, and says which): `residuals`, `blandAltman`,
+`qq`, `residualDistribution`, `intervals`, `trajectory`, `coefficients`, and of
+what a reference value has part in `distances` with `"cooks"`,
+`regressionInfluence` and `outlierTriage`, which need the references of all. Where
+the model or the data have one alone, the other side is found by its name, in
+capitals or not, never by its place. A screen or a search of several is drawn by
+the mean over them, and its axis says so. `check_plots.mjs` holds each to the
+numbers of the model, and those of one response to the same figure of it alone.
+
 `plot.blandAltman`: predicted − reference over the mean of both, with the bias
 and bias ± 1.96 standard deviations. Two lists of numbers in place of a model
 and a dataset are two methods or instruments, first − second, which PATworks
@@ -8406,7 +8419,7 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `normalizationReport`, `propagateSpectralUncertainty`,
   `assessSpectralPrecision` (these two give the names and units of its
   responses with the results), a transfer's `withModel`, `summarizeWorkflow`,
-  `challengeModel` and `pw.plots.predicted` (which look at one: `response`),
+  `challengeModel` (which look at one: `response`), the [figures](#figures),
   `pw.report` and the explanations
   (`pw.permutationImportance()` and its neighbours: say which with `response`), and a
   `pls()` of several by `vipSelector`, `srSelector` and `exportModel` too, and it, `pcr()` and
