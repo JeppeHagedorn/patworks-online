@@ -10,7 +10,7 @@
 //     study with classes from the extract (below 10.6, below 11.5, above),
 //     fitted, cross-validated and searched through pw.pipeline,
 //     pw.crossValidate, pw.plsdaPathSearch and pw.evaluate;
-//   * for vip() and selectivityRatio(): PATworks' two PLS-DA cases of
+//   * for vip(), selectivityRatio(), vipSelector() and srSelector(): PATworks' two PLS-DA cases of
 //     ModelSelectionReferenceTest (patworks_selection.json) and a NumPy
 //     calculation (plsda_importance_reference.json, from
 //     tools/make_plsda_importance_reference.py).
@@ -452,6 +452,81 @@ for (const c of selection.severalCases.filter((c) => c.modelKind === "classifica
   const outcome = await rejects(() => single.selectivityRatio(), "SELECTION_FAILED");
   check("one class: the ratio is refused, SELECTION_FAILED", outcome === true, outcome);
   for (const model of [fitted, complete, single]) model.dispose();
+}
+
+// ------------------------------------------------------------------ vipSelector() and srSelector() of plsda()
+console.log("\nvipSelector() and srSelector() of a fitted plsda()");
+{
+  // FoldPLSSelectorTest.supportsClassificationSupportingModels: a PLSDA(NumComponents=2, Scale=false), threshold 0.
+  const c = importance.models.find(({ data }) => data === "foldTest");
+  const data = new pw.Dataset({ ...dataset("FoldPLSSelectorTest", importance.foldTest.X, importance.foldTest.labels), y: Float64Array.from(importance.foldTest.X, (row) => row[0]) });
+  const model = await pw.pipeline(pw.plsda({ components: 2 })).fit(data);
+  const picks = { vip: pw.vipSelector(model, { threshold: 0 }), sr: pw.srSelector(model, { threshold: 0 }) };
+  check("the classes of PATworks' FoldPLSSelectorTest", same(model.classes, ["high", "low"]));
+  for (const [method, step] of Object.entries(picks)) {
+    const fitted = await pw.pipeline(step, pw.pls({ components: 2 })).fit(data);
+    const [{ scores }] = fitted.prepSteps;
+    const own = method === "vip" ? await model.vip({ threshold: 0 }) : await model.selectivityRatio({ threshold: 0 });
+    check(`FoldPLSSelectorTest, ${method}: the scores of fitted.${method === "vip" ? "vip" : "selectivityRatio"}() bit for bit, those of NumPy, every variable above 0`, gap(scores, own.scores) === 0 && relative(shares(scores), shares(c[method])) <= 1e-11 && same(fitted.keptColumns, own.selected.positions));
+    fitted.dispose();
+  }
+  check("the step of srSelector() holds a vector per class and how many are independent", same(picks.sr.coef.map((row) => row.length), [6, 6]) && picks.sr.rank === 1);
+  model.dispose();
+}
+{
+  // Three classes, beer: the model sees SNV spectra, so does the step; then a plsda(), a pls() and a fitSteps() behind it.
+  const model = await pw.pipeline(pw.snv(), pw.plsda({ components: 3 })).fit(cal);
+  const steps = { vip: pw.vipSelector(model, { threshold: 1.1 }), selectivityRatio: pw.srSelector(model, { threshold: 2 }), uncentred: pw.srSelector(model, { threshold: 2000, center: false }) };
+  const direct = { vip: await model.vip({ threshold: 1.1 }), selectivityRatio: await model.selectivityRatio({ threshold: 2 }), uncentred: await model.selectivityRatio({ threshold: 2000, center: false }) };
+  model.dispose();
+  for (const [name, step] of Object.entries(steps)) {
+    const { positions } = direct[name].selected;
+    const template = pw.pipeline(pw.snv(), step, pw.plsda({ components: 2 }));
+    const fitted = await template.fit(cal);
+    const byHand = await pw.pipeline(pw.snv(), pw.selectFeatures({ features: positions }), pw.plsda({ components: 2 })).fit(cal);
+    const [a, b] = [await fitted.predict(test), await byHand.predict(test)];
+    const number = await pw.pipeline(pw.snv(), step, pw.pls({ components: 2 })).fit(cal);
+    const alone = await pw.fitSteps([pw.snv(), step], cal);
+    check(
+      `${name}: before plsda(), pls() and in fitSteps() it keeps the variables of the model (${positions.length} of ${cal.cols}), and predicts as those by hand, bit for bit`,
+      positions.length > 0 && positions.length < cal.cols && same(Array.from(number.keptColumns), positions) && same(Array.from((await alone.transform(cal)).axis), positions.map((j) => cal.axis[j])) && gap(number.prepSteps[0].scores, direct[name].scores) === 0 && same(a.labels, b.labels) && gap(a.scores, b.scores) === 0,
+    );
+    // A recipe holds it, and a script that says so opens it: the same step, the same predictions.
+    const text = JSON.stringify(pw.recipe({ study: cal, window: python.beer.window, template }));
+    const opened = pw.openRecipe(text, { fittedSelectors: true });
+    const again = await opened.template.fit(cal);
+    check(`${name}: a recipe gives the same step and the same predictions`, same(opened.template.describe(), template.describe()) && gap((await again.predict(test)).scores, a.scores) === 0);
+    let outcome = throws(() => pw.openRecipe(text), "RECIPE_FITTED");
+    check(`${name}: without { fittedSelectors: true } it is refused, RECIPE_FITTED`, outcome === true, outcome);
+    outcome = await pw.crossValidate(template, cal, { folds: 5 }).then(() => "no error", (error) => error.code === "CV_FAILED" && error.message.includes("patworks:modelSelection:FittedTemplate") || error.message);
+    check(`${name}: crossValidate refuses it, FittedTemplate`, outcome === true, outcome);
+    for (const one of [fitted, byHand, number, alone, again]) one.dispose();
+  }
+  // What PATworks' constructor refuses.
+  const simca = await pw.pipeline(pw.simca({ components: 2 })).fit(cal);
+  for (const [what, run, code, words] of [
+    ["a simca() model", () => pw.vipSelector(simca), "INVALID_OPTION", "patworks:featureSelection:InvalidModel"],
+    ["a template", () => pw.srSelector(pw.pipeline(pw.plsda({ components: 2 }))), "INVALID_OPTION", "patworks:featureSelection:InvalidModel"],
+    ["a disposed model", () => pw.srSelector(model), "STALE_HANDLE", "disposed"],
+  ]) {
+    let error;
+    try {
+      run();
+    } catch (caught) {
+      error = caught;
+    }
+    check(`${what}: ${code}`, error?.code === code && error.message.includes(words), String(error?.message));
+  }
+  simca.dispose();
+  const wrong = await rejects(async () => pw.pipeline(pw.snv(), { ...steps.selectivityRatio, rank: 4 }, pw.plsda({ components: 2 })).fit(cal), "INVALID_STEP");
+  check("more independent vectors than there are: INVALID_STEP", wrong === true, wrong);
+  // One class: a step of coefficients that are all zero is made, as from a pls() of a constant, and refused in the fit.
+  const single = await pw.pipeline(pw.plsda({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer")));
+  for (const step of [pw.vipSelector(single), pw.srSelector(single)]) {
+    const outcome = await pw.pipeline(step, pw.plsda({ components: 1 })).fit(cal).then(() => "no error", (error) => /\((patworks|MATLAB):[\w:]+\)$/.test(error.message) || error.message);
+    check(`${step.op} of a model of one class: refused in the fit`, outcome === true, outcome);
+  }
+  single.dispose();
 }
 
 // ------------------------------------------------------------------ API rules

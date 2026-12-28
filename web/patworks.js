@@ -17678,7 +17678,7 @@ export async function screenPLSDA(...args) {
 //   lets a regression pipeline fit, predict and cross-validate spectra with
 //   NaN; imputedCrossValidate;
 // - VIPSelector and SRSelector as pipeline steps (vipSelector(fitted),
-//   srSelector(fitted)): the selection of a fitted pls() pipeline, which is
+//   srSelector(fitted)): the selection of a fitted pls() or plsda() pipeline, which is
 //   never refitted, so a cross-validation of a pipeline holding one is
 //   refused as in PATworks (patworks:modelSelection:FittedTemplate); for a
 //   selection refitted in every fold use foldPLSSelector.
@@ -17885,29 +17885,24 @@ export function imputedCrossValidate(template, dataset, options = {}) {
 
 // ---- VIPSelector and SRSelector as pipeline steps
 
-/** The fitted pls() pipeline a selector step is built from (PATworks fittedPLS). */
+/** The fitted pls() or plsda() pipeline a selector step is built from (PATworks fittedPLS). */
 function fittedPls(model, what) {
   oneResponseModel(model, what);
-  if (!(model instanceof FittedPipeline)) {
-    throw new PatworksError("INVALID_OPTION", `${what} needs a fitted pls() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}. (patworks:featureSelection:InvalidModel)`, {
-      id: "patworks:featureSelection:InvalidModel",
-    });
-  }
+  const refuse = (message) => {
+    throw new PatworksError("INVALID_OPTION", `${what} needs a ${message}. (patworks:featureSelection:InvalidModel)`, { id: "patworks:featureSelection:InvalidModel" });
+  };
+  if (!(model instanceof FittedPipeline || model instanceof FittedClassifier)) refuse(`fitted pls() or plsda() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}`);
   if (!model.model) throw new PatworksError("STALE_HANDLE", `${what}: this fitted pipeline was disposed.`);
-  if (model.modelType !== "pls1") {
-    throw new PatworksError("INVALID_OPTION", `${what} needs a pipeline ending with pls(); this one ends with ${MODELS[model.modelType].name}. (patworks:featureSelection:InvalidModel)`, {
-      id: "patworks:featureSelection:InvalidModel",
-    });
-  }
+  if (model.modelType !== "pls1" && model.modelType !== "plsda") refuse(`pipeline ending with pls() or plsda(); this one ends with ${MODELS[model.modelType].name}`);
   return model;
 }
 
 /**
  * VIPSelector as a pipeline step (patworks.featureSelection.VIPSelector):
- * keeps the variables whose VIP in the fitted pls() pipeline `model` is
+ * keeps the variables whose VIP in the fitted pls() or plsda() pipeline `model` is
  * strictly above `threshold` (default 1). The VIP is the model's (fitted.vip()),
  * computed now and kept in the step; the rows reaching the step must have
- * the width of the rows the model's pls() saw. The model is never refitted:
+ * the width of the rows the model itself saw. The model is never refitted:
  * crossValidate (and the searches) of a pipeline holding this step are
  * refused (patworks:modelSelection:FittedTemplate); use foldPLSSelector for
  * a selection refitted in every training fold.
@@ -17928,9 +17923,10 @@ export function vipSelector(model, options = {}) {
 /**
  * SRSelector as a pipeline step (patworks.featureSelection.SRSelector): the
  * selectivity ratio of the rows reaching the step on the regression vector
- * of the fitted pls() pipeline `model` (kept in the step), variables with a
- * ratio strictly above `threshold` (default 1) kept; `center` (default true)
- * centres those rows first. Not refitted, so not cross-validated (as
+ * of the fitted pls() pipeline `model` (kept in the step as `coef`), variables
+ * with a ratio strictly above `threshold` (default 1) kept; `center` (default
+ * true) centres those rows first. Of a plsda() `coef` is a list of vectors, one
+ * per class, and `rank` how many of them are independent. Not refitted, so not cross-validated (as
  * vipSelector).
  */
 export function srSelector(model, options = {}) {
@@ -17938,7 +17934,11 @@ export function srSelector(model, options = {}) {
   const { threshold = 1, center = true } = options;
   checkThreshold(threshold);
   const m = fittedPls(model, "srSelector()");
-  return Object.freeze({ op: "SRSelector", version: 1, threshold, center, coef: Array.from(m.coef) });
+  const step = { op: "SRSelector", version: 1, threshold, center };
+  if (m.modelType === "pls1") return Object.freeze({ ...step, coef: Array.from(m.coef) });
+  const { coef, coefficientRank: rank } = m.model;
+  const p = coef.length / m.classes.length;
+  return Object.freeze({ ...step, coef: m.classes.map((_, k) => Array.from(coef.subarray(k * p, (k + 1) * p))), rank });
 }
 
 /** What a GroupCenter of the engine's chain learned, `names` those of its codes. */

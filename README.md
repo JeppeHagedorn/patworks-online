@@ -3703,9 +3703,9 @@ items in `supervised_pipeline.rs`; all in the extras module):
   `groupCenterStep()`: the other order refuses gaps, as PATworks'.
 - **vipSelector(fitted, { threshold })** and **srSelector(fitted, {
   threshold, center })** are VIPSelector and SRSelector as pipeline steps:
-  the VIP of the fitted `pls()` pipeline (computed when the step is made) or
+  the VIP of the fitted `pls()` or `plsda()` pipeline (computed when the step is made) or
   the selectivity ratio of the rows reaching the step on its regression
-  vector, variables strictly above `threshold` kept (`fitted.selectors`,
+  vector (of a `plsda()` on those of all classes), variables strictly above `threshold` kept (`fitted.selectors`,
   `prepSteps` give the choice and scores). The rows reaching the step must
   have the model's width (`FeatureMismatch`). Cross-validation is refused
   before every model (`patworks:modelSelection:FittedTemplate`), as PATworks
@@ -9853,7 +9853,13 @@ of the indicators' variance that each component explains.
 ```js
 const vip = await fitted.vip();              // vip.scores; vip.selected.axis: above 1
 const sr = await fitted.selectivityRatio();  // the calibration rows, centred
+const fewer = await pw.pipeline(pw.snv(), pw.vipSelector(fitted), pw.plsda({ components: 2 })).fit(cal);
 ```
+
+`pw.vipSelector(fitted)` and `pw.srSelector(fitted)` keep those variables as a
+pipeline step, before any model. As with a `pls()` the choice is that of the
+fitted model and is not made again, so a cross-validation of such a pipeline is
+refused.
 
 Checked against PATworks' five PLS-DA cases of `models_reference.json`
 (IKPLS oracle; scores, centroids, probabilities and decisions agree to
@@ -9873,7 +9879,8 @@ two PLS-DA cases of `ModelSelectionReferenceTest` (chemotools' numbers, within
 its 10⁻⁸), and 25 models of two and three classes against a NumPy calculation,
 VIP and the share a ratio stands for within 5·10⁻¹³ (limit 10⁻¹¹); the mean of
 VIP² is 1, other class names change nothing, and for two classes the ratio is that of
-one class's coefficients.
+one class's coefficients. The two steps keep the same variables bit for bit, also from a recipe,
+with the model of PATworks' `FoldPLSSelectorTest` among them.
 
 ### In the page: classification
 
@@ -12187,9 +12194,10 @@ identifiers. Indices and fold numbers are 0-based.
     makeSplits design as `crossValidate({ splits })` does, the imputer
     refitted on each split's training rows); the result adds `imputer`.
   - The VIPSelector and SRSelector steps (`pw.vipSelector(fitted)`,
-    `pw.srSelector(fitted)`) take a fitted `pls()` pipeline and keep its VIP
-    or its regression vector in the step (a recipe records them); PLS-DA and
-    PLS2 models are refused. As in PATworks they are not refitted, so, as
+    `pw.srSelector(fitted)`) take a fitted `pls()` or `plsda()` pipeline and keep its VIP
+    or its regression vector in the step (a recipe records them; of a `plsda()`
+    one vector per class, and how many of them are independent); models of
+    several responses are refused so far. As in PATworks they are not refitted, so, as
     PATworks' `validateEstimator`, the routes that refit or calibrate refuse
     a pipeline holding one (`patworks:modelSelection:FittedTemplate`):
     crossValidate of every pipeline kind, `permutationTest` and `gridSearch`
