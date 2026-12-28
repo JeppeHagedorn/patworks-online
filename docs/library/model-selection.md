@@ -410,12 +410,12 @@ print(`with 6 numbers of components: ${6 * plan.length} models to compare`); // 
 - Title: Screen many preprocessings
 - Stage: compare
 - Purpose: Runs every combination of preprocessing stages and ranks them.
-- Use it when: The kind of spectra is new to you and nothing tells which preprocessing suits it. It tries every combination of your stages with each number of components, and ranks by two numbers: RMSECV, and its ratio to RMSEC, which is high when a model fits noise. Sort the models by RMSECV and look at what the best twenty have in common, rather than at the first; then compare a few recipes with a physical reason over components.
+- Use it when: The kind of spectra is new to you and nothing tells which preprocessing suits it. It tries every combination of your stages with each number of components, and ranks by two numbers: RMSECV, and its ratio to RMSEC, which is high when a model fits noise. Sort the models by RMSECV and look at what the best twenty have in common, rather than at the first; then compare a few recipes with a physical reason over components. A script can give splits that repeat the folds (makeSplits).
 - Not when: You need the error of new samples: the lowest of hundreds of RMSECV is too good. For beer at 1100 to 1328 nm the winner shows 0.115, but the screen as a whole, by nested validation, 0.171, worse than the 0.161 of SNV and PLS alone. A handful of recipes will do: compare them over components. Never put wavelengths chosen with all samples into a stage; a selector, such as FoldPLSSelector, chooses again in every fold.
 - Also called: screening, automatic, best recipe, search, best preprocessing, compare preprocessing
 - Needs: response
 - Compare with: plsPathSearch, screeningPlan, nestedValidate, screenPLSDA
-- Evidence: selection_workflows_reference.json#screenPLS[default]; selection_workflows_reference.json#screenPLS[1se]; selection_workflows_patworks.json#screening.screens
+- Evidence: selection_workflows_reference.json#screenPLS[default]; selection_workflows_reference.json#screenPLS[1se]; selection_workflows_patworks.json#screening.screens; searches_patworks.json#screen; searches_reference.json#designs.repeats.screens.values
 - Time: 14 s
 
 | Option | What it does | Unit | Default | Start with |
@@ -428,6 +428,7 @@ print(`with 6 numbers of components: ${6 * plan.length} models to compare`); // 
 | folds | How many | folds | 5 | 5 to 10 |
 | blockSize | Rows that stay together in venetian blinds | rows | 1 | 1 |
 | foldIds | The fold of each row, in place of method | | none | from makeSplits |
+| splits | Any design of makeSplits, instead of method: repeats, hold-outs or time windows. A sample left out more than once counts each time | | none | leave out |
 | splitSeed (only with method: "kfold") | Start of the random folds | | 0 | leave out |
 | groups | Keeps batches whole: true for the batches of the data, or the name of another column of the samples. Folds that split one are refused | | none | true, when batches are kept whole |
 | exclude | As in the plan of a screen: true for a recipe to leave out. Not together with a plan | | none | leave out; thin a plan instead |
@@ -491,12 +492,12 @@ try {
 - Title: Screen many preprocessings, classes
 - Stage: compare
 - Purpose: Runs every combination of preprocessing stages with PLS-DA.
-- Use it when: The kind of spectra is new to you, the samples belong to classes, and nothing tells which preprocessing separates them. It tries every combination of your stages with each number of components, and ranks by the balanced error: the share of each class that is wrong, averaged. Sort the models by it and look at what the best twenty have in common, rather than at the first; then compare a few recipes over components.
+- Use it when: The kind of spectra is new to you, the samples belong to classes, and nothing tells which preprocessing separates them. It tries every combination of your stages with each number of components, and ranks by the balanced error: the share of each class that is wrong, averaged. Sort the models by it and look at what the best twenty have in common, rather than at the first; then compare a few recipes over components. A script can give splits that repeat the folds (makeSplits).
 - Not when: You need the rate for new samples: the best of hundreds is too good. With the classes of the beer spectra dealt out at random the best of 252 models still reached 0.48 on average, where chance gives 0.33. Judge the whole screen on samples it did not see, as the example does. A class is missing from a training set: that recipe fails. Steps that learn from reference values are refused: there are none.
 - Also called: screening, automatic, best recipe, classification, search
 - Needs: classes
 - Compare with: plsdaPathSearch, screenPLS, screeningPlan, PLSDA
-- Evidence: screen_plsda_reference.json#screens[plain]; screen_plsda_reference.json#screens[weighted]
+- Evidence: screen_plsda_reference.json#screens[plain]; screen_plsda_reference.json#screens[weighted]; searches_reference.json#designs.repeats.screens.classes
 - Time: 21 s
 
 | Option | What it does | Unit | Default | Start with |
@@ -509,6 +510,7 @@ try {
 | folds | How many; "stratified" makes no more than the smallest class has samples | folds | 5 | 5 |
 | blockSize (only with method: "venetian") | Rows that stay together in venetian blinds | rows | 1 | 1 |
 | foldIds | The fold of each row, in place of method | | none | from makeSplits |
+| splits | Any design of makeSplits, instead of method: repeats, hold-outs or time windows. A sample left out more than once counts each time | | none | leave out |
 | splitSeed | Start of the random folds of "stratified" and "kfold" | | 2300 | leave out |
 | groups | Keeps batches whole: true for the batches of the data, or the name of another column of the samples. Folds that split one are refused | | none | true, when batches are kept whole |
 | exclude | As in the plan of a screen: true for a recipe to leave out. Not together with a plan | | none | leave out; thin a plan instead |

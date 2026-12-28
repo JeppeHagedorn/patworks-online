@@ -24,7 +24,7 @@ use patworks_core::feature_selection::{selectivity_ratios, vip_scores};
 use patworks_core::fold_pls_selector::{FoldPlsMethod, FoldPlsSelector};
 use patworks_core::interval_pls::{
     interval_pls_search, interval_steps, interval_windows, multi_interval_pls_search, Aggregation,
-    Direction, FeatureSpec, MultiOptions, PathOptions, Strategy, WindowSpec,
+    Direction, FeatureSpec, HeldOut, MultiOptions, PathOptions, Strategy, WindowSpec,
 };
 use patworks_core::json::Value;
 use patworks_core::pipeline::Preprocessing;
@@ -558,8 +558,17 @@ fn interval_searches_against_patworks_tests() {
             opt(o, "steps").map_or(vec![], |s| vec![Chain::from_json(s).unwrap()]);
         let single = get(case, "kind").as_str() == Some("single");
         if single {
-            let result =
-                interval_pls_search(&x, &y, None, None, &spec, &recipes, None, &folds, &options);
+            let result = interval_pls_search(
+                &x,
+                &y,
+                None,
+                None,
+                &spec,
+                &recipes,
+                None,
+                HeldOut::FoldIds(&folds),
+                &options,
+            );
             if let Some(id) = opt(case, "error") {
                 assert_eq!(result.unwrap_err().id, id.as_str().unwrap(), "{what}");
                 continue;
@@ -641,9 +650,18 @@ fn interval_searches_against_patworks_tests() {
                 }
                 // and the window was chosen on MeanFilter output: a different
                 // window score than without the filter.
-                let plain =
-                    interval_pls_search(&x, &y, None, None, &spec, &[], None, &folds, &options)
-                        .unwrap();
+                let plain = interval_pls_search(
+                    &x,
+                    &y,
+                    None,
+                    None,
+                    &spec,
+                    &[],
+                    None,
+                    HeldOut::FoldIds(&folds),
+                    &options,
+                )
+                .unwrap();
                 assert_ne!(
                     plain.path.rows[0].selection_score, r.path.rows[0].selection_score,
                     "{what}"
@@ -653,7 +671,16 @@ fn interval_searches_against_patworks_tests() {
         }
         let multi = multi_options(o);
         let result = multi_interval_pls_search(
-            &x, &y, None, None, &spec, &recipes, None, &folds, &options, &multi,
+            &x,
+            &y,
+            None,
+            None,
+            &spec,
+            &recipes,
+            None,
+            HeldOut::FoldIds(&folds),
+            &options,
+            &multi,
         );
         if let Some(id) = opt(case, "error") {
             assert_eq!(result.unwrap_err().id, id.as_str().unwrap(), "{what}");
@@ -788,7 +815,7 @@ fn interval_searches_against_numpy() {
             &spec,
             &recipes,
             None,
-            &folds,
+            HeldOut::FoldIds(&folds),
             &options,
         )
         .unwrap();
@@ -863,7 +890,7 @@ fn interval_searches_against_numpy() {
             &window_spec(case),
             &recipe("snv"),
             None,
-            &usizes(get(case, "folds")),
+            HeldOut::FoldIds(&usizes(get(case, "folds"))),
             &options,
             &multi_options(case),
         )

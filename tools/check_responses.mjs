@@ -1428,7 +1428,13 @@ console.log("\nModels that learn each response by itself\n");
     await refusal("one row", () => template.fit(cal3.take([0])), op === "pcr" ? "COMPONENTS_UNAVAILABLE" : (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.code, (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.message);
     await refusal("exportModel()", () => pw.exportModel(all), "UNSUPPORTED_EXPORT", op === "knnRegression" ? "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); a knnRegression pipeline cannot be exported." : 'exportModel() writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response("Glucose")), and export these.');
     await refusal("limitOfDetection()", () => pw.limitOfDetection(all, cal3), "SEVERAL_RESPONSES", 'limitOfDetection() works with a model of one response so far, and this one has 3 ("Glucose", "Lactate", "Cells")');
-    await refusal("correctBias()", () => pw.correctBias(all, cal3), "SEVERAL_RESPONSES", "A slope and bias correction works with a model of one response so far");
+    {
+      const corrected = await pw.correctBias(all, test3);
+      for (const [j, name] of names.entries()) {
+        const { statistics, model } = await pw.correctBias(ones[j], test3.response(name));
+        holds("correctBias()", equal((await corrected.model.predict(test3)).response(name), await model.predict(test3)) && corrected.statistics.slope[j] === statistics.slope);
+      }
+    }
     for (const method of ["vip", "selectivityRatio"]) {
       const [theirs, ours] = [await errorOf(() => ones[0][method]?.()), await errorOf(() => all[method]?.())];
       holds(`${method}() is refused as with one response: ${ours?.message}`, theirs?.code === ours?.code && theirs?.message === ours?.message);

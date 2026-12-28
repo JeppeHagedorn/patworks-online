@@ -8,6 +8,10 @@
 //! of a variable that the projection explains. A ratio is s / (1 - s), so an
 //! error of the share comes back multiplied by 1 + SR, and of spectra that are
 //! not centred SR reaches ten million.
+//!
+//! FoldPLSSelector with a PLS-DA as supporting model: FoldPLSSelectorTest
+//! (supportsClassificationSupportingModels) and the "selection" of the same
+//! NumPy file.
 
 mod common;
 
@@ -437,5 +441,135 @@ fn responses_that_depend_on_each_other_are_counted_to_their_rounding() {
             6
         ),
         3
+    );
+}
+
+/// A FoldPLSSelector step with a PLS-DA behind it.
+fn class_selector(method: &str, cut: &str, model: &str) -> String {
+    format!(
+        r#"[{{"step":"FoldPLSSelector","Method":"{method}",{cut},"SupportModel":{{"op":"plsda",{model}}}}}]"#
+    )
+}
+
+/// The class of every row as its place among the sorted classes.
+fn codes(labels: &Labels) -> Vec<f64> {
+    let (_, codes) = labels.classes_and_codes();
+    codes.iter().map(|&c| c as f64).collect()
+}
+
+#[test]
+fn selector_with_a_plsda_support_is_that_of_the_fitted_model() {
+    // FoldPLSSelectorTest.supportsClassificationSupportingModels, AbsTol=0:
+    // "low" and "high" about the median, 2 components, Threshold=0.
+    let own = load("plsda_importance_reference.json");
+    let x = matrix(&own["foldTest"]["X"]);
+    let y = labels(&own["foldTest"]["labels"]);
+    let options = Pls2Options::default();
+    let model = Plsda::fit(&x, &y, &options).unwrap();
+    for (method, expected) in [
+        ("vip", pooled_vip(&model.pls)),
+        (
+            "sr",
+            pooled_selectivity_ratios(&model.pls.coef, &x, true, Some(1)).unwrap(),
+        ),
+    ] {
+        let steps = class_selector(method, r#""Threshold":0"#, r#""NumComponents":2"#);
+        let (fitted, _) = chain(&steps).fit_transform(&x, &codes(&y), None).unwrap();
+        let selector = &fitted.selectors[0];
+        assert_eq!(selector.scores, expected, "{method}");
+        assert!(selector.mask.iter().all(|kept| *kept), "{method}");
+    }
+}
+
+#[test]
+fn selector_with_a_plsda_support_matches_numpy_in_every_fold() {
+    let own = load("plsda_importance_reference.json");
+    let cases = own["selection"].as_array().unwrap();
+    assert_eq!(cases.len(), 6);
+    let mut worst = 0.0f64;
+    for case in cases {
+        let (x, y) = data_of(case["data"].as_str().unwrap(), &own);
+        let method = case["method"].as_str().unwrap();
+        let cut = match case["topK"].as_u64() {
+            Some(k) => format!(r#""TopK":{k}"#),
+            None => format!(r#""Threshold":{}"#, case["threshold"]),
+        };
+        let what = format!("{} {method} {cut}", case["data"]);
+        let of =
+            |value: &Value| -> Vec<usize> { flat(value).iter().map(|v| *v as usize).collect() };
+        for algorithm in [1, 2] {
+            let model = format!(
+                r#""NumComponents":{},"Scale":{},"Algorithm":{algorithm}"#,
+                case["supportComponents"], case["scale"]
+            );
+            let selector = chain(&class_selector(method, &cut, &model));
+            let (all, _) = selector.fit_transform(&x, &codes(&y), None).unwrap();
+            let (got, expected) = (&all.selectors[0].scores, flat(&case["scores"]));
+            let d = match method {
+                "sr" => relative(&shares(got), &shares(&expected)),
+                _ => relative(got, &expected),
+            };
+            assert!(d <= 1e-11, "{what}: {d:e}");
+            worst = worst.max(d);
+            assert_eq!(all.layout.columns, Some(of(&case["kept"])), "{what}");
+            for (f, kept) in case["foldKept"].as_array().unwrap().iter().enumerate() {
+                let train: Vec<usize> = (0..x.rows).filter(|i| i % 5 != f).collect();
+                let (fold, _) = selector
+                    .fit_transform(&x.select_rows(&train), &codes(&y.select(&train)), None)
+                    .unwrap();
+                assert_eq!(fold.layout.columns, Some(of(kept)), "{what}, fold {f}");
+            }
+        }
+    }
+    println!("6 selectors against NumPy: {worst:.1e} (limit 1e-11)");
+}
+
+#[test]
+fn a_plsda_support_is_written_out_and_refused_where_patworks_refuses_it() {
+    let given = chain(&class_selector(
+        "sr",
+        r#""TopK":3"#,
+        r#""components":1,"version":1"#,
+    ));
+    let written = given.to_json();
+    assert_eq!(
+        written.to_json(),
+        r#"[{"step":"FoldPLSSelector","Method":"sr","TopK":3,"SupportModel":{"op":"plsda","NumComponents":1,"Scale":false,"Algorithm":1}}]"#
+    );
+    assert_eq!(chain(&written.to_json()), given);
+    // A PLS is written as before.
+    assert!(!chain(r#"[{"step":"FoldPLSSelector"}]"#)
+        .to_json()
+        .to_json()
+        .contains("op"));
+    let refused = |steps: &str| {
+        patworks_core::supervised_pipeline::Chain::from_json(&JsonValue::parse(steps).unwrap())
+            .unwrap_err()
+            .id
+    };
+    const MODEL: &str = "patworks:featureSelection:InvalidSupportingModel";
+    let two = r#""NumComponents":2"#;
+    assert_eq!(
+        refused(&class_selector("coefficient", r#""TopK":3"#, two)),
+        MODEL
+    );
+    assert_eq!(
+        refused(&class_selector("vip", r#""TopK":3"#, r#""Algorithm":3"#)),
+        "patworks:featureSelection:InvalidOption"
+    );
+    assert_eq!(
+        refused(&class_selector("vip", r#""TopK":3"#, r#""missingX":"em""#)),
+        "patworks:featureSelection:InvalidOption"
+    );
+    // What is no class code is no class; a single class separates nothing.
+    let x = matrix(&load("plsda_importance_reference.json")["foldTest"]["X"]);
+    let selector = chain(&class_selector("vip", r#""Threshold":0"#, two));
+    let fails = |y: Vec<f64>| selector.fit_transform(&x, &y, None).unwrap_err().id;
+    let no_labels = "patworks:classification:InvalidLabels";
+    assert_eq!(fails(vec![0.5; x.rows]), no_labels);
+    assert_eq!(fails(vec![f64::NAN; x.rows]), no_labels);
+    assert_eq!(
+        fails(vec![1.0; x.rows]),
+        "patworks:featureSelection:NoFeaturesSelected"
     );
 }

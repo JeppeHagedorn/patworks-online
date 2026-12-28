@@ -980,7 +980,7 @@ fn a_new_row_that_oplec_cannot_correct_is_an_error_naming_it() {
     }
     // On its own the step keeps PATworks' NaN row and warning.
     let step = patworks_core::smoothers::Smoother::Oplec { num_components: 2 };
-    let fitted = step.fit(&x, Some(&y), None).unwrap();
+    let fitted = step.fit(&x, Some(&column(&y)), None).unwrap();
     let (z, warnings) = fitted.transform_with_warnings(&flipped).unwrap();
     assert!(z.row(7).iter().all(|v| v.is_nan()) && z.row(6).iter().all(|v| v.is_finite()));
     assert!(warnings[0].contains(id));

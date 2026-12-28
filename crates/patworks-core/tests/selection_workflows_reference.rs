@@ -30,6 +30,7 @@ use patworks_core::sampling::{
     random_search_indices, sample_parameters, stability_resamples, Distribution,
 };
 use patworks_core::screening::{rank, Choose, RankInput, Screen, Tolerance};
+use patworks_core::search::Folds;
 use patworks_core::stability::summarize;
 use patworks_core::supervised_pipeline::Chain;
 use patworks_core::Mat;
@@ -626,7 +627,7 @@ fn screens_match_reference() {
             x.clone(),
             y.clone(),
             None,
-            &fold_ids,
+            Folds::new(&fold_ids).unwrap(),
             pipelines,
             counts.clone(),
             false,
@@ -761,7 +762,7 @@ fn screen_passes_the_groups_to_group_center() {
                 x.clone(),
                 y.clone(),
                 None,
-                &fold_ids,
+                Folds::new(&fold_ids).unwrap(),
                 vec![chain.clone()],
                 vec![1, 3],
                 false,

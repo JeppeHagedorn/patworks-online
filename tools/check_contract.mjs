@@ -110,7 +110,7 @@ const STEPS = {
   LOWESSSmoother: () => pw.lowessSmoother({ span: 0.3 }), PSplineSmoother: () => pw.psplineSmoother({ numKnots: 12 }), ModifiedSincFilter: () => pw.modifiedSincFilter({ window: 9 }), WaveletDenoiser: () => pw.waveletDenoiser(), SIMCADerivative: () => pw.simcaDerivative(),
   EISC: () => pw.eisc(), "EISC(constituents)": () => pw.eisc({ constituentSpectra: pure }), OPLEC: () => pw.oplec(), SpectralBandFeatures: () => pw.spectralBandFeatures({ bands: [[1050, 1150], [1200, 1300]] }),
   BackgroundFit: () => pw.backgroundFit({ background: pure[0] }), BEADS: () => pw.beads({ cutoff: 0.05, maxIterations: 5 }), VSN: () => pw.vsn({ numCouples: 20, numIterations: 30 }),
-  FoldPLSSelector: () => pw.foldPLSSelector(), IntervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), CARSSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), "CARSSelector(groups)": () => pw.carsSelector({ groupField: "GroupLabels" }),
+  FoldPLSSelector: () => pw.foldPLSSelector(), "FoldPLSSelector(classes)": () => pw.foldPLSSelector({ supportModel: pw.plsda({ components: 2 }) }), IntervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), CARSSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), "CARSSelector(groups)": () => pw.carsSelector({ groupField: "GroupLabels" }),
   MCUVESelector: () => pw.mcuveSelector({ numResamples: 20, numComponents: 2 }), SPASelector: () => pw.spaSelector({ numVariables: 6 }), CovSelSelector: () => pw.covSelSelector({ topK: 6 }), RecursivePLSSelector: () => pw.recursivePLSSelector(),
   VIPSelector: () => pw.vipSelector(held, { threshold: 0.5 }), SRSelector: () => pw.srSelector(held, { threshold: 0.0001 }),
   OSC: () => pw.osc(), OPLSFilter: () => pw.oplsFilter(), DirectOrthogonalization: () => pw.directOrthogonalization(), EPO: () => pw.epo({ xExternal: external }), GLSW: () => pw.glsw({ xExternal: external }), "GLSW(grouped)": () => pw.glsw({ mode: "grouped" }),
@@ -300,7 +300,8 @@ const FIXED = {
 const SPELLINGS = [
   { op: "SG", window: 7, polyOrder: 2 }, { op: "snv" }, { op: "patworks.preprocessing.SNV" }, { op: "detrend" }, { op: "snipbaseline" }, { op: "osc" }, { op: "patworks.preprocessing.OSC" }, { op: "GROUPCENTER", Mode: "Within" }, { op: "glsw", Mode: "grouped" },
   { op: "eisc" }, { op: "patworks.preprocessing.EISC" }, { op: "EISC", ConstituentSpectra: pure }, { op: "EISC", constituentSpectra: [] }, { op: "EISC", constituentSpectra: [], ConstituentSpectra: pure }, { op: "oplec" }, { op: "patworks.preprocessing.OPLEC", NumComponents: 2 },
-  { op: "patworks.featureSelection.SPASelector", numVariables: 6 }, { op: "covselselector", topK: 6 }, { ...pw.vipSelector(held, { threshold: 0.5 }), op: "vipselector" }, { ...pw.srSelector(held, { threshold: 0.0001 }), op: "patworks.featureSelection.SRSelector" }, { op: "Foo" },
+  { op: "patworks.featureSelection.SPASelector", numVariables: 6 }, { op: "covselselector", topK: 6 }, { ...pw.vipSelector(held, { threshold: 0.5 }), op: "vipselector" }, { ...pw.srSelector(held, { threshold: 0.0001 }), op: "patworks.featureSelection.SRSelector" },
+  { op: "patworks.featureSelection.foldplsselector", SUPPORTMODEL: { OP: "plsda", NumComponents: 2 } }, { op: "Foo" },
 ];
 const spelled = ({ op, version: _, ...options }) => [op, ...Object.entries(options).map(([k, v]) => `${k}: ${v !== null && typeof v === "object" ? (Object.keys(v).length ? "…" : "[]") : v}`)].join(", ");
 
@@ -1047,6 +1048,22 @@ console.log("\nThe declaration (web/contract.js)\n");
     const step = make();
     const d = contract.declared(step);
     const say = (what, declared, seen) => declared !== seen && wrong.push(`${name}: ${what} is declared ${declared}, seen ${seen}`);
+    if (d.response === "labels") {
+      const keptOf = async (on) => {
+        const fitted = await pw.pipeline({ ...step, topK: 5, supportModel: { ...step.supportModel, scale: true } }, pw.plsda({ components: 1 })).fit(on);
+        const columns = fitted.keptColumns.slice();
+        fitted.dispose();
+        return digest(columns);
+      };
+      const kept = await keptOf(A);
+      const otherClasses = changed(A, { classes: A.classes.map((_, i) => (i % 3 ? "a" : "b")) });
+      say("learns from the classes", d.learns === "y", (await keptOf(otherClasses)) !== kept);
+      say("learns from the numeric response", false, (await keptOf(otherY(name))) !== kept || (await keptOf(another(name))) !== kept);
+      say("reads the rows' groups at fit", d.rows.length > 0, (await keptOf(otherGroups)) !== kept);
+      say("chooses columns", d.output === "chosen", (await keptOf(B)) !== kept);
+      say("accepts spectra with NaN", d.missing === "accepts", (await cell(() => keptOf(gaps))).ok);
+      continue;
+    }
     if (d.output === "features") {
       if (d.missing === "em") continue; // no route takes it yet
       const output = async (on, rows = full) => {
@@ -1252,7 +1269,10 @@ console.log("\nThe declaration (web/contract.js)\n");
         const { message, reason } = refusal;
         const not = (what) => wrong.add(`${name}${model ? ` before ${model}` : ""}, ${route}: ${what}: ${message.slice(0, 200)}`);
         // The selector to use instead (in a branch is another matter) runs in the same place.
-        for (const [, other] of message.matchAll(/\bUse (\w+Selector)\b(?! in a branch)/g)) if (!taken.some((t) => t.toLowerCase() === other.toLowerCase())) not(`${other} is refused there too`);
+        for (const [, selector, classes] of message.matchAll(/\bUse (\w+Selector)\b( with a plsda\(\) as its supportModel)?(?! in a branch)/g)) {
+          const other = `${selector}${classes ? "(classes)" : ""}`;
+          if (!taken.some((t) => t.toLowerCase() === other.toLowerCase())) not(`${other} is refused there too`);
+        }
         // Where only spaSelector is refitted, a refused selector says so.
         if (["labels", "fitted-model"].includes(reason) && isSelector(name) && taken.includes("SPASelector") && !taken.some((t) => isSelector(t) && contract.declared(STEPS[t]()).response === "numeric") && !/spaSelector/i.test(message)) not("spaSelector runs there, unsaid");
         const others = taken.filter((t) => !["plain", "prep"].includes(contract.declared(STEPS[t]()).item));
@@ -1293,6 +1313,7 @@ console.log("\nThe declaration (web/contract.js)\n");
     columns: "the step changes the number of variables, or chooses them anew in every refit",
     rows: "the step reads the rows' groups or missing values, which do not reach it there",
     samples: "the step filters along the samples, so a prediction would depend on the samples predicted with it",
+    classes: "the step learns from class labels, which the model or the route does not have, or (screenPLSDA) does not give to the steps",
     "keeps-model": "the step keeps the model it chose the variables with, and PATworks takes no such step there outside a branch, although this one is refitted without each row",
     features: "the step's output is a table of features, not spectra",
     missing: "the step fills missing values, which the steps around it do not take",

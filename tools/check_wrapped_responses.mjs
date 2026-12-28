@@ -252,7 +252,7 @@ console.log("\nsplitConformal()\n");
   await refused("calibration rows without one of the responses", () => template.fitCalibration(proper, others.response(["Glucose", "Cells"])), "UNKNOWN_RESPONSE", "Lactate");
   await refused("... with several beside a model of one", () => template.fitCalibration(proper.response(0), others), "SEVERAL_RESPONSES", 'training only "Glucose": choose it with calibration.response("Glucose")');
   await refused("... a missing reference", () => template.fit(lacking), "NON_FINITE", "C3");
-  await refused("... a model with a fixed library, which predicts one component", () => pw.splitConformal(P(pw.cls({ pureSpectra: [Array.from({ length: channels }, (_, k) => 1 + k)] }))).fit(cal), "SEVERAL_RESPONSES", "3 responses");
+  await refused("... a model with a fixed library, which predicts one component", () => pw.splitConformal(P(pw.cls({ pureSpectra: [Array.from({ length: channels }, (_, k) => 1 + k)] }))).fit(cal), "SEVERAL_RESPONSES", 'cls() with given spectra predicts one value of a spectrum, and this dataset has 3 ("Glucose", "Lactate", "Cells")');
 }
 
 // ------------------------------------------------------------ biasCorrected
