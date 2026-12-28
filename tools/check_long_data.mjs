@@ -213,7 +213,7 @@ const SHORT = {
   "responses.js": {
     'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step",
     "[truth, predicted].map((list) => Float64Array.from(list, (row) => row[j]))": "references and predictions: two lists", "pair.map((matrix) => column(matrix, q, j))": "references and predictions: two lists",
-    '(imputes ? ["it", "rmsePerResponse has each by itself"] : ["it and bestComponents", "rmsePerResponse and bestComponentsPerResponse have each by itself"])': "two texts",
+    '(counts ? ["it and bestComponents", "rmsePerResponse and bestComponentsPerResponse have each by itself"] : ["it", "rmsePerResponse has each by itself"])': "two texts",
     given: "the arguments of a call", partition: "the arguments of a call", list: "a value per number of components",
   },
   "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },

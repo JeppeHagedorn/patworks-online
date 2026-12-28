@@ -378,7 +378,7 @@ const unlessImputing = (value) => (m) => (imputes(m) ? null : value);
 /** pls() and plsda(), which can impute gaps while they are fitted. */
 const imputing = (engine) => ({ missing: (m) => (imputes(m) ? "accepts" : "refuses"), path: unlessImputing("components"), engine: unlessImputing(engine) });
 const manyModel = { ...extraModel, responses: SO_FAR };
-const mixture = { ...manyModel, response: (m) => (m.pureSpectra ? "none" : "numeric"), library: (m) => Boolean(m.pureSpectra) };
+const mixture = { ...extraModel, responses: "several", response: (m) => (m.pureSpectra ? "none" : "numeric"), library: (m) => Boolean(m.pureSpectra) };
 
 export const MODELS = {
   pls1: { kind: "regression", module: (m) => (m.algorithm || m.storeCovariance || imputes(m) ? "extra" : "start"), response: "numeric", responses: (m) => (["simpls", "dspls"].includes(m.algorithm) ? SO_FAR : "several"), script: (m) => `pls({ algorithm: "${m.algorithm}" }), unlike pls(),`, ...imputing("pls") },
@@ -389,8 +389,8 @@ export const MODELS = {
   knn: classifier,
   discriminantAnalysis: classifier,
   knnRegression: manyModel,
-  cls: { ...mixture, besides: "fitCLS()" },
-  pacls: { ...mixture, besides: "fitPACLS()" },
+  cls: mixture,
+  pacls: mixture,
   HuberPLS: extraModel,
   KernelPLS: manyModel,
   LocallyWeightedPLS: manyModel,
@@ -943,13 +943,13 @@ export function responsesRefusal(plan, names) {
   if (!(names?.length > 1) || response !== "numeric") return null;
   const inMembers = (members ?? []).map((p) => responsesRefusal(p, names)).filter(Boolean);
   if (inMembers.length) return inMembers.find((refusal) => refusal.upstream) ?? inMembers[0];
-  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: s.script ?? scriptName(s.op), besides: s.besides, ...at }));
+  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: s.script ?? scriptName(s.op), ...at }));
   parts.unshift({ takes: ROUTES[ROUTES[route].through ?? route].responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
   const found = parts.find(({ takes }) => takes === 1) ?? parts.find(({ takes }) => takes === SO_FAR);
   if (!found) return null;
   const upstream = found.takes === 1;
   const one = `data.response(${JSON.stringify(names[0])})`;
-  const message = `${found.name} ${upstream ? "takes one response" : "works with one response so far"}, and this dataset has ${countedResponses(names)}${upstream && found.fits ? `. Fit one model for each: template.fit(${one}).` : `: give it ${one}.`}${upstream ? "" : ` PATworks takes several${found.besides ? `, and so does ${found.besides} here` : ""}.`}`;
+  const message = `${found.name} ${upstream ? "takes one response" : "works with one response so far"}, and this dataset has ${countedResponses(names)}${upstream && found.fits ? `. Fit one model for each: template.fit(${one}).` : `: give it ${one}.`}${upstream ? "" : ` PATworks takes several.`}`;
   return { reason: "responses", code: "SEVERAL_RESPONSES", id: null, message, upstream, opens: upstream ? null : "A8", by: "contract", step: found.at ?? null, branch: found.branch || null };
 }
 

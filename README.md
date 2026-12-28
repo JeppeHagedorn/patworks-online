@@ -2221,8 +2221,8 @@ const pacls = await pw.fitPACLS(cal, C, { augmentation: [waterSpectrum], numResi
 (await pacls.predict(test, { augmentation: [newDrift] })).augmentationScores;
 pacls.residualShapes; pacls.augmentationSpectra; pacls.residualSingularValues;  // residualSingularValuesComplete: all, or the leading r (large residuals)
 
-// In a pipeline (one response per row): a fixed library reports one component,
-// or one analyte's spectrum is estimated from the reference values.
+// In a pipeline: a fixed library reports one component, or a spectrum is
+// estimated for each response of the dataset, one or several.
 pw.pipeline(pw.snv(), pw.cls({ pureSpectra: library, component: 1 }));
 const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pacls({ numResidualComponents: 4 })), cal, { folds: 5 });
 
@@ -2265,16 +2265,17 @@ are `{ X, rows, cols }` (row-major) or arrays of rows; results use
   `ResidualShapesNoEffect` is in `warnings`). `predict(X, { augmentation })`
   adds shapes for that call. An augmented library whose singular-value ratio
   is at most `conditionTolerance` (1e-8) is refused.
-- **Pipelines.** A pipeline takes one response per row so far, so `cls()` and
-  `pacls()` end it in two forms: with `pureSpectra` (in the space of
+- **Pipelines.** `cls()` and
+  `pacls()` end a pipeline in two forms: with `pureSpectra` (in the space of
   the preprocessed spectra) the library is fixed, the reference values are
   not used to fit (PATworks' `usesResponses` false), and `component`
-  (0-based) is the prediction; without it one analyte's spectrum is estimated
-  from the reference values: one-component CLS, or, with
+  (0-based) is the prediction; without it a spectrum is estimated for each
+  response of the dataset from its reference values, and all are predicted
+  ([several responses](#several-responses)). Of one response that is
+  one-component CLS, or, with
   `numResidualComponents`, PACLS whose residual shapes model everything else.
   `crossValidate` refits the whole pipeline on every training fold;
-  `fitted.concentrations(dataset)` gives every component. Calibration with
-  several known concentrations per row is `fitCLS` / `fitPACLS`.
+  `fitted.concentrations(dataset)` gives every component.
   `gridSearch`, `permutationTest` of a template, `nestedValidate` and
   `correctBias` / `biasCorrected` take `cls()` and `pacls()` pipelines, each
   refitted on every training fold as their `crossValidate` refits them (the
@@ -7675,6 +7676,23 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   Both need every reference, as in PATworks. A search whose model predicts
   other responses than the data have is refused, and the message names both
   (`SHAPE_MISMATCH`).
+- **Mixtures of known composition.** For `cls()` and `pacls()` without
+  `pureSpectra` the responses are the amounts of as many components. The
+  pipeline learns a spectrum for each and predicts them all, as `fitCLS()` and
+  `fitPACLS()` do, and takes preprocessing, cross-validation, searches and
+  recipes:
+
+  ```js
+  const mix = pw.pipeline(pw.cls());                          // amounts that are not negative; "iot": fractions that sum to one
+  const amounts = await (await mix.fit(complete.role("calibration"))).predict(complete.role("test"));
+  amounts.response("Fat").values;
+  (await pw.crossValidate(mix, complete, { folds: 5 })).rmsePerResponse;
+  ```
+
+  A component that is no response is not known to it: name all that absorb, or
+  let `pacls({ numResidualComponents })` take up what is left. Responses that
+  say the same (three percentages that sum to a constant are fine, one twice
+  another is not) are refused (`RankDeficientConcentrations`).
 - **Recipes and export.** `recipe()` writes the responses with their units
   (`input.responses`, and `response` null), and `openRecipe()` reads them; the
   recipe says that it needs a version which knows them
@@ -7704,7 +7722,7 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   (`pw.permutationImportance()` and its neighbours: say which with `response`). `fitCLS()` and
   `fitPACLS()` take the responses of a dataset as the concentrations of as many
   components, under their names (with `pureSpectra` in the order of that library:
-  `data.response([...])` puts them so); `cls()` and `pacls()` in a pipeline take one.
+  `data.response([...])` puts them so).
   All else says
   `SEVERAL_RESPONSES` and what to write: `pcr() works with one response so far,
   and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
@@ -7728,6 +7746,9 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
 `SpectralData`, with those of stacking and averaging, reads such files, gives
 such a dataset to every function of the module, and fits `pls()` on several and
 cross-validates it; `tools/check_readers.mjs` has the tables of `fromTable`.
+`tools/check_wrapped_responses.mjs` holds the models around or beside `pls()`
+to NumPy and SciPy, written from the definitions, and to PATworks' own tests of
+several responses where it has one.
 
 ## Information about the samples
 
@@ -10512,6 +10533,7 @@ node tools/check_grid.mjs
 node tools/check_contract.mjs
 node tools/check_one_response.mjs
 node tools/check_responses.mjs
+node tools/check_wrapped_responses.mjs
 node tools/check_first_steps.mjs
 node tools/check_open_recipe.mjs
 node tools/check_predict_path.mjs
@@ -10610,6 +10632,11 @@ node tools/check_glucose.mjs
   tells, every route that refits, scores, recipes, exported Python and the words
   of the refusals, each number by its bits, and most of it once more with
   `missingY: "omit"`, which leaves out nothing there. `--write` only adds results.
+- `tools/check_wrapped_responses.mjs` fits the models of several responses that
+  combine or correct others or take the responses as amounts, against NumPy and
+  SciPy (`tools/make_wrapped_responses_reference.py`, to 1e-10: the spectra of
+  the components have a condition number of 6·10⁴), PATworks' own tests of them,
+  and by other routes to the same numbers.
 - `tools/check_responses.mjs` makes datasets with several responses: the values
   and refusals of PATworks' own tests of `SpectralData`, what stays with the
   rows and the variables, what averaging, stacking and `toCSV` make of them by
@@ -11831,8 +11858,8 @@ identifiers. Indices and fold numbers are 0-based.
   `warnings` entry of the prediction. MCR's
   `reconstruct` and `residuals` are those of the fit (`C S` of the last
   accepted iteration); `predict()` re-solves the concentrations as
-  PATworks' `predict` does. In a pipeline (one response per row) CLS and
-  PACLS fit a fixed library or one analyte; `gridSearch` does not take them.
+  PATworks' `predict` does. In a pipeline a fixed library reports one
+  `component`, where PATworks predicts them all.
 - **Baselines, smoothers, EISC, OPLEC, band features** (`smoothers`).
   SplineBaseline's `Indices` and SIMCADerivative's `OutputIndices` are
   0-based, and an index axis `0..p-1` from the data counts as no axis
@@ -12523,7 +12550,9 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/make_responses_reference.py` (NumPy: PLS2 with the spectra deflated
   by every score, PMP and TSR from their definitions) on synthetic spectra with
   three responses whose sizes differ by five decades, read by
-  `tools/check_responses.mjs`.
+  `tools/check_responses.mjs`. `wrapped_responses_reference.json` beside it is
+  written by `tools/make_wrapped_responses_reference.py` for the same data and
+  read by `tools/check_wrapped_responses.mjs`.
 - `crates/patworks-core/tests/fixtures/upstream_preprocessing.json` is copied
   by the same script: every case of the ported preprocessing classes from
   PATworks' `upstream_reference.json` (chemotools and scikit-learn oracles).

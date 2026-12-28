@@ -225,7 +225,9 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     };
     const infinite = [...new Set(Array.from(Y.keys()).filter((k) => Math.abs(Y[k]) === Infinity).map((k) => ids[Math.floor(k / responseNames.length)]))];
     if (infinite.length) refuse("These rows have infinite reference values: $. A missing one is NaN.", infinite);
-    if (without.length && steps[steps.length - 1].missingY !== "omit") refuse('pls() needs a finite reference value of every response, and these rows lack one: $. Leave them out with data.whereReferences(), or with missingY: "omit" of pls().');
+    const { op, missingY } = steps?.[steps.length - 1] ?? { op: "PredictionEnsemble" }; // (whose members' missingY leaves out nothing, as in PATworks)
+    const isPls = op === "pls1";
+    if (without.length && missingY !== "omit") refuse(`${isPls ? "pls()" : scriptName(op)} needs a finite reference value of every response, and these rows lack one: $. Leave them out with data.whereReferences()${isPls ? ', or with missingY: "omit" of pls()' : ""}.`);
     const learner = without.length && steps.slice(0, -1).find((step) => declared(step).response === "numeric");
     if (learner) refuse(`${scriptName(declared(learner).op)} learns from the reference values, and these rows lack one: $. missingY: "omit" leaves them out of the pls() after it alone: leave them out of both with data.whereReferences().`);
     return has.flatMap((all, i) => (all ? [i] : []));
@@ -310,6 +312,12 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     };
   }
 
+  /** What the cross-validation of `template` gives numbers for: `counts`, the numbers of components that one fit has (null of a model without them, and where each has an imputation of its own), and `curve`, whether there is an RMSE for each, of a cls() or pacls() for the one model. */
+  function pathOf(template) {
+    const { path, engine, library } = planOf(template, "fit").model;
+    return { counts: path ? template.steps[template.steps.length - 1].components : null, curve: Boolean(engine) || library !== undefined };
+  }
+
   /** `rmse(y, predicted, weights)` of each response, from the rows `at` of the references `Y` (q wide) and `places` of `predicted`. */
   const ofResponses = (rmse, Y, q, predicted, weights, at, places = at) => {
     const pair = [rowBlock(Y, q, at), rowBlock(predicted, q, places)];
@@ -334,7 +342,10 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
    * count with the lowest of them, or the best of `scores` where another
    * scoring is asked for. rmsePerResponse, rmsecvPerResponse, rmsecPerResponse
    * and bestComponentsPerResponse (its lowest RMSECV, whatever the scoring) have
-   * those of each response, in the order of the dataset. `folds`: the held-out rows of a partition given as splits.
+   * those of each response, in the order of the dataset. A model without
+   * components has the fields that it has with one response: of cls() and
+   * pacls() rmsecv and rmsec are one value, of a predictionEnsemble() null.
+   * `folds`: the held-out rows of a partition given as splits.
    */
   const crossValidate = (...args) =>
     viaCopies(
@@ -353,18 +364,19 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
         const held = (folds ?? heldOutRows(design.foldIds)).map(scored);
         if (scorer) scorer.folds = held;
 
-        const last = template.steps[template.steps.length - 1];
-        const imputes = last.missingX === "em"; // (no curve then)
+        const last = template.steps?.[template.steps.length - 1] ?? {}; // (an ensemble has none)
+        const { counts, curve } = pathOf(template);
         const em = emLog(design.numFolds);
         const path = await heldOutPath(template, dataset, design, em);
         const known = scored([...ids.keys()]);
         const weights = scorer?.weights;
         const cross = path.map((v) => (weights ? ofResponses(weightedRMSE, Y, q, v, weights, held.flat()) : ofResponses(pooledRMSE, Y, q, v, null, known)));
         let fitted = null;
-        if (!imputes) {
+        if (curve) {
           const model = await template.fit(dataset);
           try {
-            fitted = (await model.predictPath(dataset)).values.map((v) => ofResponses(pooledRMSE, Y, q, v, null, known));
+            const values = counts ? (await model.predictPath(dataset)).values : [(await model.predict(dataset)).values];
+            fitted = values.map((v) => ofResponses(pooledRMSE, Y, q, v, null, known));
           } finally {
             model.dispose();
           }
@@ -372,48 +384,47 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
         const means = (list) => list && Float64Array.from(list, mean);
         const ofEach = (list) => names.map((_, j) => Float64Array.from(list, (row) => row[j]));
         const lowest = (list) => list.indexOf(Math.min(...list)) + 1; // (of equal ones the fewest components)
-        const rmsecv = imputes ? null : means(cross);
+        const rmsecv = curve ? means(cross) : null;
         const own = cross[cross.length - 1];
         const result = {
           ...design.split,
           ...(design.split.method === "groups" ? { foldNames: design.names } : {}),
-          warnings: [...design.warnings, ...groupSpellingWarnings(dataset, design.names), ...mixedUnits(dataset, o, "rmse is the mean", ...(imputes ? ["it", "rmsePerResponse has each by itself"] : ["it and bestComponents", "rmsePerResponse and bestComponentsPerResponse have each by itself"])), ...em.warnings],
+          warnings: [...design.warnings, ...groupSpellingWarnings(dataset, design.names), ...mixedUnits(dataset, o, "rmse is the mean", ...(counts ? ["it and bestComponents", "rmsePerResponse and bestComponentsPerResponse have each by itself"] : ["it", "rmsePerResponse has each by itself"])), ...em.warnings],
           numFolds: design.numFolds,
           foldIds: Array.from(design.foldIds),
           predictions: heldOut(ids.slice(), path[path.length - 1].slice(), dataset),
-          ...(imputes ? {} : { outOfFold: path }),
+          ...(curve ? { outOfFold: path } : {}),
           rmse: mean(own),
-          components: last.components,
+          components: last.components ?? null,
           rmsecv,
           rmsec: means(fitted),
-          bestComponents: rmsecv && lowest(rmsecv),
+          bestComponents: counts && lowest(rmsecv),
           ...(q > 1 ? { rmsePerResponse: own } : {}),
-          ...(q > 1 && !imputes ? { rmsecvPerResponse: ofEach(cross), rmsecPerResponse: ofEach(fitted), bestComponentsPerResponse: ofEach(cross).map(lowest) } : {}),
+          ...(q > 1 && curve ? { rmsecvPerResponse: ofEach(cross), rmsecPerResponse: ofEach(fitted), ...(counts ? { bestComponentsPerResponse: ofEach(cross).map(lowest) } : {}) } : {}),
           ...unscored,
-          ...(imputes ? { curveNote: NO_CURVE } : {}),
+          ...(last.missingX === "em" ? { curveNote: NO_CURVE } : {}),
           ...em.fields(),
         };
-        return scoredCV(result, dataset, scorer, imputes ? null : path);
+        return scoredCV(result, dataset, scorer, curve ? path : null);
       },
       null,
       args,
     );
 
-  /** The held-out predictions of every row with 1, 2, ... components, every fold of `design` fitted once; with missingX: "em", which fills the gaps for each number anew, those with the template's own number alone. */
+  /** The held-out predictions of every row with 1, 2, ... components, every fold of `design` fitted once; of a model without them, and with missingX: "em", which fills the gaps for each number anew, those of the template as it is alone. */
   async function heldOutPath(template, dataset, design, em, onError) {
     const { splits } = design; // (a list of splits: one after the other, not by row)
     const rows = splits ? design.rows.length : dataset.rows;
     const { responseNames: names } = dataset;
     const q = names.length;
-    const { components, missingX } = template.steps[template.steps.length - 1];
-    const imputes = missingX === "em";
-    const path = Array.from({ length: imputes ? 1 : components }, () => new Float64Array(rows * q));
+    const { counts } = pathOf(template);
+    const path = Array.from({ length: counts ?? 1 }, () => new Float64Array(rows * q));
     let done = 0;
     const put = ({ values }, at) => {
-      (imputes ? [values] : values).forEach((v, a) => at.forEach((row, i) => path[a].set(v.subarray(i * q, (i + 1) * q), (splits ? done + i : row) * q)));
+      (counts ? values : [values]).forEach((v, a) => at.forEach((row, i) => path[a].set(v.subarray(i * q, (i + 1) * q), (splits ? done + i : row) * q)));
       done += at.length;
     };
-    await refitFolds(imputes ? template : withPaths(template), dataset, splits ?? foldDesign(design.foldIds), put, onError ?? refitFailure(dataset, design), null, em);
+    await refitFolds(counts ? withPaths(template) : template, dataset, splits ?? foldDesign(design.foldIds), put, onError ?? refitFailure(dataset, design), null, em);
     return path;
   }
 
@@ -436,7 +447,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
    * { predictions, em, fits: cross-validations run }. Those alike but for the
    * number of components of their pls() share one fit per fold, with the largest
    * (PATworks' crossValidateCandidates); where that one fails, each is fitted by
-   * itself. With missingX: "em" none are alike. The predictions are in row
+   * itself. With missingX: "em", and of other models, none are alike. The predictions are in row
    * order, or one split after the other where `plan` has splits (`onError`
    * then says which split failed).
    */
@@ -445,10 +456,11 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     const lastOf = ({ steps }) => steps[steps.length - 1];
     const functions = []; // (JSON has none: two steps with functions of the user's are alike only where it is the same one)
     const known = (_, value) => (typeof value !== "function" ? value : `function ${functions.includes(value) ? functions.indexOf(value) : functions.push(value) - 1}`);
-    const keyOf = (template) => (lastOf(template).missingX === "em" ? template : JSON.stringify([...template.steps.slice(0, -1), { ...lastOf(template), components: 0 }], known));
+    const countOf = (template) => pathOf(template).counts ?? 1;
+    const keyOf = (template) => (pathOf(template).counts === null ? template : JSON.stringify([...template.steps.slice(0, -1), { ...lastOf(template), components: 0 }], known));
     for (const template of templates) {
       const group = alike.get(keyOf(template)) ?? { most: 0, path: null };
-      group.most = Math.max(group.most, lastOf(template).components);
+      group.most = Math.max(group.most, countOf(template));
       alike.set(keyOf(template), group);
     }
     const run = async (template) => {
@@ -457,7 +469,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     };
     return async (template) => {
       const group = alike.get(keyOf(template));
-      const { components } = lastOf(template);
+      const components = countOf(template);
       let fits = 0;
       if (!group.path && components < group.most) {
         try {

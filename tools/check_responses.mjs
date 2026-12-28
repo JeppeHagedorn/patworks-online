@@ -430,7 +430,7 @@ const SPECTRA = {
 /** What needs the references, and takes one response here so far (or in PATworks too). */
 const REFUSES = {
   // ---- models
-  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), pcr: () => pw.pcr({ components: 2 }), mlr: () => pw.mlr(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: () => pw.lssvm(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
+  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), pcr: () => pw.pcr({ components: 2 }), mlr: () => pw.mlr(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: () => pw.lssvm(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
   // ---- steps that learn them
   ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), osc: () => pw.osc(), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), covSelSelector: () => pw.covSelSelector({ topK: 6 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
@@ -536,8 +536,8 @@ const SEVERAL = {
   "augmentation.augment": [({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })], { copies: 2 })],
 };
 
-/** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it). */
-const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
+/** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it; those around or beside pls() are in check_wrapped_responses.mjs). */
+const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "cls", "pacls", "predictionGateway"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -1631,13 +1631,13 @@ console.log("\nWhat the contract says of three responses\n");
     counted++;
     const [, name] = refusal?.message.match(/^(\w+)\(\) /) ?? [];
     const one = `, and ${HAS}`;
-    const wanted = takes === ONE ? `${name}() takes one response${one}${model ? ". Fit one model for each: template.fit(data.response(\"Moisture\"))." : ": give it data.response(\"Moisture\")."}` : `${name}() works with one response so far${one}: give it data.response("Moisture"). PATworks takes several${{ cls: ", and so does fitCLS() here", pacls: ", and so does fitPACLS() here" }[op] ?? ""}.`;
+    const wanted = takes === ONE ? `${name}() takes one response${one}${model ? ". Fit one model for each: template.fit(data.response(\"Moisture\"))." : ": give it data.response(\"Moisture\")."}` : `${name}() works with one response so far${one}: give it data.response("Moisture"). PATworks takes several.`;
     if (takes === ONE) ofPatworks++;
     if (typeof pw[name] !== "function" || refusal.message !== wanted || refusal.code !== "SEVERAL_RESPONSES" || refusal.upstream !== (takes === ONE) || refusal.opens !== (takes === ONE ? null : "A8")) wrong.push(`${op}: ${JSON.stringify(refusal)}`);
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted > 20 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\"", same(together, ["pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", and so do cls() and pacls()", same(together, ["pls1", "cls", "pacls"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
   check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).

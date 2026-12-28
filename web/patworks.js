@@ -75,7 +75,8 @@ function gapAdvice(plan) {
 function checkInput(plan, dataset, { response = plan.response === "numeric" } = {}) {
   const refusal = response && !plan.several && responsesRefusal(plan, dataset.responseNames);
   if (refusal) throw refused(refusal);
-  requireFinite(dataset, { response, missing: gapFiller(plan), advice: gapAdvice(plan) });
+  const rows = response && plan.response === "numeric" && dataset.responseNames?.length > 1 ? dataset.hasReference() : response; // (what learns none has no value for each of several)
+  requireFinite(dataset, { response: rows, missing: gapFiller(plan), advice: gapAdvice(plan) });
 }
 
 /** Refuse rows a fitted pipeline cannot take: infinite spectra, and NaN unless its first step or its model fills them. Returns whether there is such a NaN. */
@@ -225,11 +226,14 @@ function viaExtras(run, self, args) {
   return onceHere([extraPart], run, self, args);
 }
 
-/** viaExtras for what fits `steps`: it waits for the modules and files these need, and for no others. */
+/** viaExtras for what fits `steps` on the dataset `args` begin with: it waits for the modules and files these need, and for no others. */
 function viaSteps(steps, run, self, args) {
   const extra = steps.some((s) => (isAnyModel(s) ? declaredModel(s) : declared(s)).module === "extra");
-  return onceHere([...(extra ? [extraPart] : []), ...laterFiles(steps)], run, self, args);
+  return onceHere([...(extra ? [extraPart] : []), ...laterFiles(steps), ...severalFile(args[0])], run, self, args);
 }
+
+/** The part that knows several responses, where `dataset` has them: for onceHere. */
+const severalFile = (dataset) => (dataset?.responseNames?.length > 1 ? [severalPart] : []);
 
 function onceHere(parts, run, self, args) {
   if (parts.every((part) => part.now)) return run.apply(self, args);
@@ -3294,8 +3298,8 @@ const isSeveral = (model) => severalPart.now?.isFitted(model) ?? false;
 
 /** Refuse a model of several responses where `what` works with one so far. */
 function oneResponseModel(model, what) {
-  const names = isSeveral(model) && model.responseNames;
-  if (names) throw new PatworksError("SEVERAL_RESPONSES", `${what} works with a model of one response so far, and this one has ${countedResponses(names)}: give it one fitted on data.response(${JSON.stringify(names[0])}). PATworks takes several.`, { responses: names });
+  const names = model?.responseNames;
+  if (names?.length > 1) throw new PatworksError("SEVERAL_RESPONSES", `${what} works with a model of one response so far, and this one has ${countedResponses(names)}: give it one fitted on data.response(${JSON.stringify(names[0])}). PATworks takes several.`, { responses: names });
 }
 
 /** predict()'s option onError taken off its other options: [whether it is "row", the others]. */
@@ -13572,13 +13576,11 @@ export function spaSelect(...args) {
 // Matrices are { X: Float64Array, rows, cols } (row-major) or arrays of
 // rows; results use { X, rows, cols }. Component indices are 0-based.
 //
-// A pipeline (and so crossValidate) carries one response per row, so CLS
-// and PACLS are pipeline models in the forms that need at most one
-// calibration concentration: a fixed library (pureSpectra), whose
-// `component` (0-based) is the pipeline's prediction; or one analyte whose
-// spectrum is estimated from the dataset's reference values (for PACLS with
-// numResidualComponents, the residual shapes model what else varies). With
-// several known concentrations per row, use fitCLS / fitPACLS.
+// In a pipeline (and so crossValidate) CLS and PACLS have either a fixed
+// library (pureSpectra), whose `component` (0-based) is the pipeline's
+// prediction; or they estimate a spectrum for each response of the dataset
+// from its reference values and predict them all (for PACLS with
+// numResidualComponents, the residual shapes model what else varies).
 
 const CLS_ALGORITHMS = ["ls", "snnls", "cnnls", "nnls", "stepwise", "stepwisennls", "iot"];
 
@@ -13822,7 +13824,7 @@ function componentOption(component = 0, pure, factory) {
       "INVALID_OPTION",
       pure
         ? `component of ${factory} must be a whole number from 0 to ${count - 1} (a row of pureSpectra); got ${shown(component)}.`
-        : `component of ${factory} must be 0 without pureSpectra: a pipeline calibrates one analyte from the dataset's reference values (use fitCLS / fitPACLS for several); got ${shown(component)}.`,
+        : `component of ${factory} must be 0 without pureSpectra: a pipeline then predicts every response of the dataset, one or several; got ${shown(component)}.`,
     );
   }
   return component;
@@ -13839,8 +13841,9 @@ function flatRows(rows) {
  * pipeline. With `pureSpectra` (rows = components, in the space of the
  * preprocessed spectra) the library is fixed, the dataset's reference
  * values are not used to fit, and the pipeline predicts the concentration of
- * `component` (0-based, default 0). Without it, the spectrum of one analyte
- * is estimated from the dataset's reference values (one-component CLS).
+ * `component` (0-based, default 0). Without it, a spectrum is estimated for
+ * each response of the dataset, one or several, from its reference values, and
+ * the pipeline predicts them all.
  * Options as fitCLS: algorithm ("cnnls" default, "ls", "snnls", "nnls",
  * "stepwise", "stepwisennls", "iot"), nonnegativeComponents,
  * stepwiseConfidence (0.95), tolerance (1e-10), maxIterations (500),
@@ -13855,8 +13858,8 @@ export function cls(options = {}) {
  * pipeline: CLS whose library is augmented with interferent or drift shapes
  * (`augmentation`, rows) and with the leading `numResidualComponents` right
  * singular vectors of the calibration residuals. With `pureSpectra` the
- * library is fixed and `component` is reported; without it, one analyte's
- * spectrum is estimated from the reference values, and the residual shapes
+ * library is fixed and `component` is reported; without it, the spectrum of
+ * each response is estimated from the reference values, and the residual shapes
  * then model the rest of the variation. Options: pureSpectra, augmentation,
  * numAugmentationComponents, numResidualComponents (0), conditionTolerance
  * (1e-8), component.
@@ -14355,7 +14358,9 @@ class FittedMixturePipeline {
     this.component = last.component;
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
-    [this.responseName, this.responseUnit] = responseOf(dataset);
+    // Of several responses that it learned, each is a component, and it predicts them all.
+    if (!last.pureSpectra && dataset.responseNames?.length > 1) Object.assign(this, { component: null, responseNames: dataset.responseNames, responseUnits: dataset.responseUnits });
+    else [this.responseName, this.responseUnit] = responseOf(dataset);
     this.trainIds = dataset.ids.slice();
     this.model = handle;
     this.preprocessor = prepared.handle;
@@ -14398,15 +14403,15 @@ class FittedMixturePipeline {
     return readMixtureOutput(out, dataset.rows, this.model.columns, dataset.ids, this.modelType === "pacls");
   }
 
-  /** The concentration of `component` for every row of `dataset`. */
+  /** The concentration of `component` for every row of `dataset`, or, fitted on several responses, of each of them: values row by row. */
   async predict(dataset, options = {}) {
     const [apart, others] = errorOption("predict()", options);
     onlyOptions("predict()", others, []);
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const detail = this.#run(dataset);
     const { X, cols } = detail.concentrations;
-    const values = Float64Array.from({ length: dataset.rows }, (_, i) => X[i * cols + this.component]);
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit, rowWarnings(this.preprocessor));
+    const values = this.responseNames ? X : Float64Array.from({ length: dataset.rows }, (_, i) => X[i * cols + this.component]);
+    return predictionsOf(dataset.ids.slice(), values, this, [...rowWarnings(this.preprocessor), ...(detail.warnings ?? [])]);
   }
 
   /** Every component's concentration with the residuals (as fitCLS / fitPACLS predict()). */
@@ -14467,7 +14472,7 @@ class MixturePipeline {
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let handle;
       try {
-        const C = this.usesResponses ? { X: Float64Array.from(dataset.y), cols: 1 } : null;
+        const C = this.usesResponses ? { X: Float64Array.from(dataset.Y ?? dataset.y), cols: dataset.responseNames?.length ?? 1 } : null; // (fields that are no Dataset have y alone)
         handle = fitMixtureHandle(last, prepared.X, dataset.rows, prepared.cols, C);
       } catch (error) {
         prepared.handle?.free();

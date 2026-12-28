@@ -205,6 +205,8 @@ jobs:
         run: node tools/check_one_response.mjs
       - name: Datasets with several responses, given to every function of the module; none goes on with the first in silence
         run: node tools/check_responses.mjs
+      - name: Models of several responses around or beside pls(), against NumPy, SciPy and PATworks' tests
+        run: node tools/check_wrapped_responses.mjs
       # wave 12: the families of methods in the engine's third module (docs/ADDING_A_FAMILY.md), each under its line
       - name: What a family registers works on every route, tried with one made for this check
         run: node tools/check_families.mjs

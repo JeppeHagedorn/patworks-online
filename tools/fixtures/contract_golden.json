@@ -2317,8 +2317,8 @@
     "knn": "6bc6fa7e 02d8de03 4d73afa5 77cb90da d989ed7a 3af1689a !4f208271 !4b03ce15 !4b03ce15",
     "discriminantAnalysis": "46b3df91 8adc92d7 5b052467 12957c48 0025b14e e9a40de1 !4f208271 !4b03ce15 !4b03ce15",
     "knnRegression": "!99c15238 !99c15238 !99c15238 !99c15238 !99c15238 !fee7803e !040b5d99 !c93c756c !c93c756c",
-    "cls": "!dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !14b07482 !040b5d99 !c93c756c !c93c756c",
-    "pacls": "!54e5661a !54e5661a !54e5661a !54e5661a !54e5661a !b5928bc8 !040b5d99 !c93c756c !c93c756c",
+    "cls": "8224895a 7fdbdf0d 840751b3 0202b93f e24e0219 30d88864 !040b5d99 !c93c756c !c93c756c",
+    "pacls": "8224895a 7fdbdf0d 840751b3 0202b93f e24e0219 30d88864 !040b5d99 !c93c756c !c93c756c",
     "cls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !c93c756c !c93c756c",
     "pacls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !c93c756c !c93c756c",
     "huberPls": "!caa8d865 !caa8d865 !caa8d865 !caa8d865 !caa8d865 !a93cc209 !caa8d865 !caa8d865 !caa8d865",
@@ -2822,11 +2822,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": "patworks:modelSelection:FeatureIdentity",
    "message": "RecursivePLSSelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
-  },
-  "14b07482": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: cls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitCLS() here. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "165ffaac": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3387,11 +3382,6 @@
    "code": "CV_FAILED",
    "id": null,
    "message": "Branch \"b__held\": Every model and pipeline step must be unfitted before cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
-  },
-  "54e5661a": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "pacls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitPACLS() here."
   },
   "552bdf56": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4233,11 +4223,6 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in crossValidate(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
-  "b5928bc8": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pacls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitPACLS() here. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "b5e0b351": {
    "code": "INVALID_STEP",
    "id": null,
@@ -4577,11 +4562,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "selectSamples measures the spectra alone, but FoldPLSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
-  },
-  "dcd0dc44": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "cls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several, and so does fitCLS() here."
   },
   "dcd860e0": {
    "code": "FITTED_TEMPLATE",

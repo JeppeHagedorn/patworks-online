@@ -95,17 +95,17 @@ for (const useSlope of flat ? [false] : [false, true]) {
 - Title: CLS: classical least squares
 - Stage: studies
 - Purpose: Finds the amounts in a mixture from the pure spectra of everything in it.
-- Use it when: The signals add up, as in solutions, gases and many blends, and you know the spectrum of everything that absorbs. Then it needs no reference values. Amounts come out as multiples of the pure spectra. "iot" gives fractions that sum to one; with pure spectra of one path length they are shares of that path, so close to % by volume, not by weight, and nothing warns. For weight multiply each by its density and divide by the sum. In a pipeline it gives one component; fitCLS gives all.
-- Not when: Something is missing from pureSpectra: a substance, a baseline, a band that moves with temperature. Its signal is then shared out among the components, and "iot" still gives fractions that sum to one. Look at Q, which rises, though only with more channels than components. SNV and MSC are wrong here: after them the signals no longer add up. Give a derivative to the pure spectra too. Without pureSpectra it learns one spectrum from the reference values and knows of nothing else that varies; use PLS.
+- Use it when: The signals add up, as in solutions, gases and many blends, and you know the spectrum of everything that absorbs. Then it needs no reference values. Amounts come out as multiples of the pure spectra. "iot" gives fractions that sum to one; with pure spectra of one path length they are shares of that path, so close to % by volume, not by weight, and nothing warns. For weight multiply each by its density and divide by the sum. In a pipeline it gives one of them; fitCLS gives all.
+- Not when: Something is missing from pureSpectra: a substance, a baseline, a band that moves with temperature. Its signal is then shared out among the components, and "iot" still gives fractions that sum to one. Look at Q, which rises, though only with more channels than components. SNV and MSC are wrong here: after them the signals no longer add up. Give a derivative to the pure spectra too. Without pureSpectra it learns a spectrum for each response and knows of nothing else that varies; use PLS.
 - Also called: classical least squares, beer lambert, indirect, iot, pure component, mixture, unmixing, k matrix, fractions, cls regression model
 - Needs: pure spectra
 - Compare with: PACLS, MCR, SBC, PLS
-- Evidence: mixture_patworks.json#cases[estimateScaleRemovesAPathlengthFactor]; mixture_reference.json#cls[iot_estimateScale]
+- Evidence: mixture_patworks.json#cases[estimateScaleRemovesAPathlengthFactor]; mixture_reference.json#cls[iot_estimateScale]; wrapped_responses_reference.json#mixtures
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | algorithm | "ls" leaves the amounts free, "cnnls" allows none below zero, "iot" also makes them sum to one. "snnls" and "nnls" keep spectra that are learned from being negative; "stepwise" and "stepwisennls" leave out components a spectrum does not need | | | "iot" for whole mixtures, else "cnnls" |
-| pureSpectra | One spectrum for each component, after the same preprocessing as the samples. For fractions by weight divide each by the density of its material, and set estimateScale. Left out, one is learned from the reference values; fitCLS learns all from samples of known composition | | none | your pure spectra |
+| pureSpectra | One spectrum for each component, after the same preprocessing as the samples. For fractions by weight divide each by the density of its material, and set estimateScale. Left out, one is learned for each response of samples of known composition, and all are predicted | | none | your pure spectra |
 | component | Which row of pureSpectra the pipeline reports, counted from 0 | | | |
 | estimateScale (only with algorithm: "iot") | true lets each spectrum have a size of its own, for another path length or packing. It does not turn volume into weight | | | true if the path length is not fixed |
 | nonnegativeComponents | true or false for each component: false lets one that is no substance, such as a baseline, be negative. For "cnnls", "nnls" and "stepwisennls" | | none | leave out |
@@ -262,12 +262,12 @@ for (const regularization of [0, 1, 1e3, 1e6]) {
 - Title: PACLS: CLS with extra shapes
 - Stage: studies
 - Purpose: CLS that also fits the shapes of interferents, of drift, and of what the calibration leaves over.
-- Use it when: A calibrated CLS model meets something new whose spectrum you can measure: a solvent, water vapour, a drift. Put that shape in augmentation; the calibration samples need not be measured again. The shape must hold nothing of the analyte: from repeated scans of one sample subtract their mean first, or the analyte is fitted away without a warning. In a pipeline without pureSpectra it learns one analyte's spectrum from the reference values and numResidualComponents shapes from what is left over. fitPACLS takes known amounts of several components, or pure spectra.
+- Use it when: A calibrated CLS model meets something new whose spectrum you can measure: a solvent, water vapour, a drift. Put that shape in augmentation; the calibration samples need not be measured again. The shape must hold nothing of the analyte: from repeated scans of one sample subtract their mean first, or the analyte is fitted away without a warning. In a pipeline without pureSpectra it learns the spectrum of each response from the reference values and numResidualComponents shapes from what is left over.
 - Not when: The shape looks like the analyte's spectrum: only noise then tells them apart, and the amounts scatter. The number of residual shapes is a guess: on beer one shape gives four times the error of none, and four shapes less than half of it. Let the cross-validation choose; it learns the shapes anew in every fold. With pureSpectra the residual shapes change nothing in a pipeline, and a warning says so. PLS is the usual choice when references cover what varies.
 - Also called: prediction augmented classical least squares, augmented, interference, interferent, drift, haaland, hybrid
 - Needs: response
 - Compare with: CLS, PLS, EPO, DynamicOrthogonalProjection
-- Evidence: mixture_patworks.json#cases[augmentationRemovesInterferentBias_supplied]; mixture_reference.json#pacls[augmented_residual]
+- Evidence: mixture_patworks.json#cases[augmentationRemovesInterferentBias_supplied]; mixture_reference.json#pacls[augmented_residual]; wrapped_responses_reference.json#mixtures
 - Time: 7 s
 
 | Option | What it does | Unit | Default | Start with |
