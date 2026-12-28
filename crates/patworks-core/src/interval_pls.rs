@@ -37,7 +37,7 @@ use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::metrics::{definition, evaluate};
 use crate::pls::Pls;
-use crate::supervised_pipeline::{check_groups, Chain, SplitChain};
+use crate::supervised_pipeline::{check_groups, one_column, Chain, SplitChain};
 
 // ------------------------------------------------------------------ windows
 
@@ -484,6 +484,7 @@ fn prepare_sources(
 ) -> Result<Vec<Source>> {
     check_groups(groups, x.rows)?;
     let p = x.cols;
+    let responses = one_column(y);
     let mut sources = Vec::with_capacity(recipes.len());
     for recipe in recipes {
         if recipe.items.is_empty() {
@@ -509,7 +510,7 @@ fn prepare_sources(
         let mut folds = Vec::with_capacity(splits.len());
         for s in splits {
             let fold = split
-                .fit(Some(y), groups, &s.train)
+                .fit(Some(&responses), groups, &s.train)
                 .and_then(|(fitted, train)| {
                     check_recipe(train.cols, p)?;
                     Ok((train, split.apply(&fitted, groups, &s.test)?))

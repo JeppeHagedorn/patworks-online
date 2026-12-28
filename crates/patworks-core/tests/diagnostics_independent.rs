@@ -241,6 +241,7 @@ fn diagnostics_match_an_independent_recomputation() {
             chain: &chain,
             groups: None,
             rows: None,
+            responses: None,
         };
         let refit = regression_influence(model, &input, &y, None, Some(&plan)).unwrap();
         let last = refit.counts.len() - 1;

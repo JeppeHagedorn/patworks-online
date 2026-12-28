@@ -556,14 +556,15 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
   function limitOfDetection(...args) {
     const run = async (model, dataset, options = {}) => {
       const o = workflowOptions("limitOfDetection", options, LOD_OPTIONS);
-      const names = severalPart.now?.isFitted(model) ? model.responseNames : null; // (of several responses)
+      const names = severalPart.now?.isFitted(model) && model.modelType === "pls1" ? model.responseNames : null; // (of several responses)
+      if (!names) oneResponseModel(model, "limitOfDetection()");
       if (!(names || model instanceof FittedPipeline) || !model.model) {
         throw uncertaintyError("patworks:metrics:LODModel", names || model instanceof FittedPipeline ? "This fitted pipeline was disposed." : "Use a fitted pls(), pcr() or mlr() pipeline (after fit()).");
       }
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "limitOfDetection needs the calibration rows as a dataset.");
       /** The references of the rows of `data`, called `what`, of all that the model predicts, row by row. */
       const references = (data, what) => {
-        if (names) return severalPart.now.referencesOf(model, data, "limitOfDetection()", what, () => `Give ${what} with all of them; { response } then picks those whose limits you want.`);
+        if (names) return severalPart.now.referencesOf(model, data, "limitOfDetection()", { called: what, some: () => `Give ${what} with all of them; { response } then picks those whose limits you want.` });
         checkReferences(model, data, what);
         requireFinite(data, { response: true });
         return Float64Array.from(data.y);

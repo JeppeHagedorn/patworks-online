@@ -24,7 +24,7 @@
 - Needs: response
 - On the page: model
 - Compare with: PCR, MLR, LocallyWeightedPLS, HuberPLS
-- Evidence: patworks_reference.json#pls.cases[univariate_alg1_centered]; beer_reference.json#cases[SNV, 1100-1328 nm]; pls2_patworks_reference.json#cases[multivariate_alg1_centered]; responses_reference.json#cases[scaled]
+- Evidence: patworks_reference.json#pls.cases[univariate_alg1_centered]; beer_reference.json#cases[SNV, 1100-1328 nm]; pls2_patworks_reference.json#cases[multivariate_alg1_centered]; responses_reference.json#cases[scaled]; responses_reference.json#joint.simpls
 
 <!-- expect: .+: RMSECV \d+\.\d{4} SD with \d+ components? in one model of both, from \d+ of \d+ samples; \d+\.\d{4} SD with \d+ in one of its own, from \d+ -->
 <!-- expect: made up: RMSECV \d+\.\d{4} SD with \d+ components? in one model of both, from \d+ of \d+ samples; \d+\.\d{4} SD with \d+ in one of its own, from \d+ -->
@@ -61,12 +61,12 @@ for (const [j, name] of responseNames.entries()) {
 - Title: MLR
 - Stage: model
 - Purpose: Least squares on a few wavelengths.
-- Use it when: You have a few channels: a filter instrument, or wavelengths chosen for one. The formula is one factor for each channel and a constant, easy to explain and to build in. Take many more samples than channels, and channels that say different things. Put the choice of wavelengths in the pipeline as a step, so that every fold chooses again.
+- Use it when: You have a few channels: a filter instrument, or wavelengths chosen for one. The formula is one factor for each channel and a constant, easy to explain and to build in. Take many more samples than channels, and channels that say different things. Put the choice of wavelengths in the pipeline as a step, so that every fold chooses again. Several responses are each fitted by themselves.
 - Not when: The channels are about as many as the samples: noise then goes straight into the factors, and the error can be several times that of PLS. With whole spectra it fits the calibration exactly, so RMSEC is 0 and says nothing. Neighbouring wavelengths say nearly the same; their factors become large with opposite signs. Wavelengths chosen once with all samples make the error too low, as the example shows with references dealt out at random.
 - Also called: multiple linear regression, ols, ordinary least squares, few wavelengths, filter instrument
 - Needs: response
 - Compare with: CovSelSelector, SPASelector, IndexSelector, PLS
-- Evidence: selection_reference.json#mlr; model_api_reference.json#mlr.raw
+- Evidence: selection_reference.json#mlr; model_api_reference.json#mlr.raw; responses_reference.json#separate.mlr
 - Time: 8 s
 
 | Option | What it does | Unit | Start with |
@@ -120,13 +120,13 @@ else {
 - Title: PCR
 - Stage: model
 - Purpose: Least squares on principal component scores.
-- Use it when: You want the components to depend on the spectra alone: the scores are those of a PCA, the same for every response, and only the last step looks at the reference values. It is also a check of PLS: at their best numbers of components the two usually predict about equally well.
+- Use it when: You want the components to depend on the spectra alone: the scores are those of a PCA, the same for every response, and only the last step looks at the reference values. So several responses in one model get the values they get alone. It is also a check of PLS: at their best numbers of components the two usually predict about equally well.
 - Not when: You want few components. They come in the order of the variation in the spectra, not of their use: water, scatter or temperature first, a small content late, and PCR often needs more components than PLS. A component in between may add nothing, so do not stop at the first rise of RMSECV. Curved relations and wrong reference values trouble it as they do PLS.
 - Also called: principal component regression, pca, scores
 - Needs: response
 - On the page: model
 - Compare with: PLS, PCA, MLR
-- Evidence: selection_reference.json#pcr; model_api_reference.json#pcr.snv
+- Evidence: selection_reference.json#pcr; model_api_reference.json#pcr.snv; responses_reference.json#separate.pcr
 
 ## HuberPLS
 
@@ -186,12 +186,12 @@ print(`weight below 0.5: ${low(true)} of the ${bad} spectr${bad > 1 ? "a" : "um"
 - Title: Kernel PLS
 - Stage: model
 - Purpose: PLS for curved relations, through a kernel.
-- Use it when: One relation holds for all samples but is curved, as with strong absorption or a detector that saturates, and preprocessing did not make it straight. Choose the kernel, its width and the number of components together by cross-validation, and keep it only if it clearly beats PLS under the same folds.
+- Use it when: One relation holds for all samples but is curved, as with strong absorption or a detector that saturates, and preprocessing did not make it straight. Choose the kernel, its width and the number of components together by cross-validation, and keep it only if it clearly beats PLS under the same folds. Several responses share its components, and the one with the largest numbers leads.
 - Not when: You have few samples, or must predict outside the range of the calibration: far from it the rbf kernel falls back to one constant value. There are no coefficients to read. Noise and scatter count in the distances too, so a good range of wavelengths and preprocessing matter more than the kernel. The automatic width is only a start, often too small for spectra, as the example shows on beer.
 - Also called: nonlinear, rbf, gaussian, polynomial, curved, k-pls, nonlinear model
 - Needs: response
 - Compare with: PLS, LocallyWeightedPLS, LSSVM, plsInnerRelations
-- Evidence: regressors_patworks.json#kernelPls[rbf and polynomial kernels fit a quadratic response]; regressors_reference.json#kernelPls
+- Evidence: regressors_patworks.json#kernelPls[rbf and polynomial kernels fit a quadratic response]; regressors_reference.json#kernelPls; responses_reference.json#joint.kernelPls
 - Time: 20 s
 
 | Option | What it does | Unit | Start with |
@@ -237,13 +237,13 @@ for (const [name, scale] of [["automatic width", "auto"], ["10 times as wide", 1
 - Title: k-NN regression
 - Stage: model
 - Purpose: Predicts the mean response of the nearest spectra.
-- Use it when: You want a baseline without a formula, or have a large library that covers what you will measure closely. It follows any curve, and you can show the samples a value comes from: neighbors(dataset) of the fitted pipeline names them. A PLS model that does not beat it needs another look.
+- Use it when: You want a baseline without a formula, or have a large library that covers what you will measure closely. It follows any curve, and you can show the samples a value comes from: neighbors(dataset) of the fitted pipeline names them. It gives several responses at once, from the same neighbours. A PLS model that does not beat it needs another look.
 - Not when: You have tens of samples: the mean of the nearest few is coarse, and PLS usually predicts better. A prediction never leaves the range of the calibration references, so high contents come out too low and low ones too high. What varies most in the spectra decides who is near, which may be water or scatter, not the analyte. If other scans of the same sample or batch are among the neighbours, the error is too good: keep them in one fold.
 - Also called: nearest neighbour, nearest neighbor, knn, library, local, similarity
 - Needs: response
 - Script name: knnRegression
 - Compare with: LocallyWeightedPLS, PLS
-- Evidence: classifiers_reference.json#knnRegression[beer SNV extract, k 3]
+- Evidence: classifiers_reference.json#knnRegression[beer SNV extract, k 3]; responses_reference.json#separate.knn
 - Time: 6 s
 
 | Option | What it does | Unit | Start with |
@@ -279,12 +279,12 @@ print(`references from ${Math.min(...cal.y).toFixed(2)} to ${Math.max(...cal.y).
 - Title: Locally weighted PLS
 - Stage: model
 - Purpose: Fits a small PLS model near each new sample.
-- Use it when: One straight line does not fit all samples: the relation bends over a wide range, or products and raw materials each have their own. For each new sample a PLS model is fitted in which calibration samples count more the nearer they are. It takes samples all over the range you will meet.
+- Use it when: One straight line does not fit all samples: the relation bends over a wide range, or products and raw materials each have their own. For each new sample a PLS model is fitted in which calibration samples count more the nearer they are. It takes samples all over the range you will meet. Several responses share the neighbours and the components.
 - Not when: Plain PLS is as good under the same folds: it is one model, with coefficients to look at, and easier to keep under control. In a sparse region the local model rests on a few samples, and one wrong reference moves it. T² and Q of one model do not exist here. Neighbours that are scans of the same sample or batch make the error too good; keep them in one fold.
 - Also called: local, lwr, lw-pls, locally weighted regression, nonlinear, just in time, clusters
 - Needs: response
 - Compare with: PLS, KernelPLS, KNN regression, plsInnerRelations
-- Evidence: regressors_patworks.json#lwPls[a curved response is followed better than by global PLS]; regressors_reference.json#lwPls
+- Evidence: regressors_patworks.json#lwPls[a curved response is followed better than by global PLS]; regressors_reference.json#lwPls; responses_reference.json#joint.locallyWeightedPls
 - Time: 25 s
 
 | Option | What it does | Unit | Start with |
@@ -328,12 +328,12 @@ for (const localization of [3, 1, 0.3]) print(`localization ${localization}: RMS
 - Title: LS-SVM
 - Stage: model
 - Purpose: Kernel regression for curved relations.
-- Use it when: The relation is curved, the calibration has some tens to some thousands of samples, and cross-validation shows a clear gain over PLS. Two numbers must be tuned together: gamma, and the width of the kernel. It is the same as kernel ridge regression with a constant.
+- Use it when: The relation is curved, the calibration has some tens to some thousands of samples, and cross-validation shows a clear gain over PLS. Two numbers must be tuned together: gamma, and the width of the kernel. It is the same as kernel ridge regression with a constant. Several responses share both numbers; where one needs others, fit it alone.
 - Not when: You take the defaults: gamma and width are only starting points, and scaling, which is on, can hurt spectra after SNV. Far outside the calibration the rbf kernel falls back to one constant. A wrong reference counts with its square. A good range and preprocessing matter more than the kernel. The model gives leave-one-out errors at no cost, but they leave out one scan, not a sample or batch, so repeats make them too good.
 - Also called: least squares support vector machine, nonlinear, rbf, kernel ridge, krr, svm, svm regressor, nonlinear model
 - Needs: response
 - Compare with: KernelPLS, PLS, LocallyWeightedPLS
-- Evidence: regressors_patworks.json#lssvm[equals kernel ridge with an unpenalised bias]; regressors_reference.json#lssvm
+- Evidence: regressors_patworks.json#lssvm[equals kernel ridge with an unpenalised bias]; regressors_reference.json#lssvm; responses_reference.json#separate.lssvm
 - Time: 34 s
 
 | Option | What it does | Unit | Start with |
@@ -538,52 +538,52 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Title: Cook's distance
 - Stage: model
 - Purpose: How much the model changes when a sample is left out.
-- Use it when: You want to know on which samples the model rests. It joins the pull of a sample with its residual: both must be there to give a high value. Look first at the sample far above the others, and at its spectrum, reference value and laboratory record.
+- Use it when: You want to know on which samples the model rests. It joins the pull of a sample with its residual: both must be there to give a high value. A model of several responses has one for each. Look first at the sample far above the others, and at its spectrum, reference value and laboratory record.
 - Not when: You want a test. The line at 4/N is a habit, and a few good samples lie above it in most calibrations. A high value is a reason to look, not to leave out; leave out only what has a cause you can name. Several wrong samples can hide each other. The value on the page keeps the components as they are; regressionInfluence with method "refit" builds them again without each sample.
 - Also called: influence, influential, outlier, cook, d, leave one out
 - Needs: response
 - On the page: diagnostics-panel
 - Compare with: Leverage, StudentizedResiduals, regressionInfluence, mccvOutlierMap
-- Evidence: diagnostics_patworks.json#regressionInfluence[plsPathMatchesDeletedCalibrationScoreRegressions]; diagnostics_independent.json#cases[pls4_snv]
+- Evidence: diagnostics_patworks.json#regressionInfluence[plsPathMatchesDeletedCalibrationScoreRegressions]; diagnostics_independent.json#cases[pls4_snv]; diagnostics_independent.json#cases[pls24_snv_response2]; check_responses.mjs[plsPipelineRefitsMatchIndependentManualPredictions] with several responses
 
 ## StudentizedResiduals
 
 - Title: Studentized residuals
 - Stage: model
 - Purpose: Residuals corrected for the pull of each sample.
-- Use it when: You look for wrong reference values. A sample that pulls the model gets a smaller residual than it deserves; divided by its expected spread, residuals of all samples can be compared. Beyond 2 deserves a look, beyond 3 a new laboratory value.
+- Use it when: You look for wrong reference values. A sample that pulls the model gets a smaller residual than it deserves; divided by its expected spread, residuals of all samples can be compared. Beyond 2 deserves a look, beyond 3 a new laboratory value. With several responses each has its own, and they share one limit.
 - Not when: You expect none beyond 2: about 1 good sample in 20 is. At the edge of the calibration a wrong reference can still hide, because the components turn towards it: look at the error in cross-validation too. A large residual may also come from the spectrum or from a curved relation. Do not leave out samples until none is beyond the line: there are always new ones.
 - Also called: wrong reference, outlier, y residual, standardized residual, laboratory error, residual plot, standardized residuals
 - Needs: response
 - On the page: diagnostics-panel
 - Compare with: Leverage, CooksDistance, HuberPLS, mccvOutlierMap
-- Evidence: diagnostics_patworks.json#studentizedResiduals[studentizedMatchesOrdinaryLeastSquaresWithIntercept]; diagnostics_independent.json#cases[pls4_snv]
+- Evidence: diagnostics_patworks.json#studentizedResiduals[studentizedMatchesOrdinaryLeastSquaresWithIntercept]; diagnostics_independent.json#cases[pls4_snv]; diagnostics_independent.json#cases[pls24_snv_response2]; check_responses.mjs[studentizedMultipleResponsesFlattenSampleFirst] with several responses
 
 ## regressionInfluence
 
 - Title: Influence table
 - Stage: model
 - Purpose: Leverage, residual and Cook's distance of every sample.
-- Use it when: You want the three numbers side by side, for a report or to sort. High leverage with a small residual: a sample at the edge that fits, and helps. Low leverage with a large residual: the reference value is suspect, and the model hardly suffers. Both high: this sample shapes the model; check it first.
+- Use it when: You want the three numbers side by side, for a report or to sort. High leverage with a small residual: a sample at the edge that fits, and helps. Low leverage with a large residual: the reference value is suspect, and the model hardly suffers. Both high: this sample shapes the model; check it first. With several responses there is a table for each, and the leverage is the same in all.
 - Not when: You judge new samples: the table is about the calibration. For those use T², Q and the prediction interval. With as many components as samples nearly everything fits, and the residuals say nothing.
 - Also called: influence plot, outlier, williams plot, leverage, cook, table
 - Needs: response
 - On the page: diagnostics-panel
 - Compare with: Leverage, CooksDistance, StudentizedResiduals, sampleDiagnostics
-- Evidence: diagnostics_patworks.json#regressionInfluence[ordinaryLeastSquaresMatchesActualDeletedCaseRefits]; diagnostics_independent.json#cases[mlr_snv]
+- Evidence: diagnostics_patworks.json#regressionInfluence[ordinaryLeastSquaresMatchesActualDeletedCaseRefits]; diagnostics_independent.json#cases[mlr_snv]; check_responses.mjs[plsPathMatchesDeletedCalibrationScoreRegressions] with several responses
 
 ## sampleDiagnostics
 
 - Title: Which samples need a look?
 - Stage: model
 - Purpose: One table of every outlier measure, with a word for each sample.
-- Use it when: You have a first model and want a short list of samples to look at. "Good leverage": at the edge, but it fits. "Spectral residual": something in the spectrum the model does not know. "Influential assay suspect": the reference value does not fit and the sample moves the model.
+- Use it when: You have a first model and want a short list of samples to look at. "Good leverage": at the edge, but it fits. "Spectral residual": something in the spectrum the model does not know. "Influential assay suspect": the reference value does not fit and the sample moves the model. Of a model of several responses it is about one of them: say which with response.
 - Not when: You want a verdict: the word follows from fixed limits, with nothing known about the sample. At 95 % limits about 1 good sample in 20 lies beyond each of them. Change nothing before you have found a cause. After a sample is left out all limits move and others come up; stop after the first round unless you find causes. The words depend on the number of components.
 - Also called: outlier, triage, suspicious sample, good leverage, bad leverage, archetype
 - Needs: response
 - On the page: diagnostics-panel
 - Compare with: regressionInfluence, HotellingT2, QResiduals, mccvOutlierMap
-- Evidence: diagnostics_patworks.json#sampleDiagnostics[matchesIndependentReference]
+- Evidence: diagnostics_patworks.json#sampleDiagnostics[matchesIndependentReference]; diagnostics_independent.json#cases[pls24_snv_response2]; check_responses.mjs[missingTestReferenceGivesNaN] with several responses
 
 ## modelContributions
 
@@ -647,13 +647,13 @@ if (alarm.includes("Q")) {
 - Title: Inner relation: T against U
 - Stage: model
 - Purpose: Shows whether each component is linear in the response.
-- Use it when: You wonder whether PLS is the right model. For each component it gives the score t of the spectra and u, what is left of the response. A straight cloud is right; a bend that is clear in one of the first components says that a curved model, a transformed response or a narrower range may help. A point by itself is a sample to look at.
+- Use it when: You wonder whether PLS is the right model. For each component it gives the score t of the spectra and u, what is left of the response. A straight cloud is right; a bend that is clear in one of the first components says that a curved model, a transformed response or a narrower range may help. A point by itself is a sample to look at. With several responses u joins what is left of all.
 - Not when: You want proof of a good model. In the calibration the slope is 1 by construction, and late components can look tight because they follow noise; only cross-validation says how well it predicts. With few samples a bend comes by chance: see the share the example prints. It can also come from two groups of samples. PLS can use further components to follow a slight curve, so a bend is a reason to try, not to change.
 - Also called: t u scores, nonlinearity, curvature, linearity, inner relation, scores plot
 - Needs: response
 - Model: pls
 - Compare with: PLS, LocallyWeightedPLS, KernelPLS
-- Evidence: validation_patworks.json#innerRelations; validation_reference.json#contributions.inner
+- Evidence: validation_patworks.json#innerRelations; validation_reference.json#contributions.inner; responses_reference.json#cases[scaled]; check_responses.mjs[defaultScoresUseEarlierResponseResiduals] with several responses
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

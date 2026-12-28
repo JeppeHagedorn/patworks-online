@@ -44,13 +44,13 @@
 - Title: Kennard-Stone and DUPLEX
 - Stage: splits
 - Purpose: Chooses samples that cover the spectra evenly.
-- Use it when: You divide one set into calibration and test, or choose from many spectra the samples that go to the laboratory. Kennard-Stone takes the two spectra farthest apart, then always the one farthest from all chosen, so the calibration reaches the edges. DUPLEX chooses for calibration and test in turn, so both reach them. Neither needs reference values. Preprocess first: what varies most decides who is far. Keep the scans of a sample or batch together.
+- Use it when: You divide one set into calibration and test, or choose from many spectra the samples that go to the laboratory. Kennard-Stone takes the two spectra farthest apart, then always the one farthest from all chosen, so the calibration reaches the edges. DUPLEX chooses for calibration and test in turn, so both reach them. Neither needs reference values; { on: "y" } covers those instead. Preprocess first: what varies most decides who is far. Keep the scans of a sample or batch together.
 - Not when: You want to know the error of new samples from a Kennard-Stone division. The calibration took the extremes, so the test samples lie inside and are easy: with 26 of the 40 beer samples and 3 components after SNV, RMSEP is 0.38, at random 1.2 on average. DUPLEX is fairer; samples measured later, or a whole new batch, are best. Odd spectra are far from all others and are chosen first, so look for outliers before.
 - Also called: sample selection, calibration test split, design, representative, train test split, training set, validation set, test set, hold-out, representative samples, sample size, ks
 - Needs: nothing
 - On the page: split-card
 - Compare with: makeSplits, selectAssayBatch, nextReferenceSample
-- Evidence: sample_selection_reference.json#datasets
+- Evidence: sample_selection_reference.json#datasets; responses_reference.json#steps.samples
 
 ## gridSearch
 

@@ -1514,7 +1514,7 @@ impl MlrModel {
 }
 
 #[cfg(feature = "extra")]
-/// Fitted PLS of one or more responses (IKPLS algorithm 1 or 2). Port of
+/// Fitted PLS of one or more responses. Port of
 /// `patworks.regression.PLS` for q >= 1 responses. Responses cross as a
 /// row-major rows x q matrix.
 #[wasm_bindgen]
@@ -1524,7 +1524,8 @@ pub struct Pls2Model(core::Pls2);
 #[wasm_bindgen]
 impl Pls2Model {
     /// Fit `num_components` latent variables of the rows x `responses`
-    /// matrix `y` on the rows of `x`; `algorithm` is 1 or 2.
+    /// matrix `y` on the rows of `x`; `algorithm` is 1 or 2 (IKPLS), 3
+    /// (SIMPLS) or 4 (DSPLS).
     #[allow(clippy::too_many_arguments)]
     pub fn fit(
         x: &[f64],
@@ -1539,10 +1540,12 @@ impl Pls2Model {
         let algorithm = match algorithm {
             1.0 => core::pls2::Algorithm::Ikpls1,
             2.0 => core::pls2::Algorithm::Ikpls2,
+            3.0 => core::pls2::Algorithm::Simpls,
+            4.0 => core::pls2::Algorithm::Dspls,
             other => {
                 return Err(js_error(core::Error::new(
                     "patworks:regression:InvalidAlgorithm",
-                    format!("algorithm must be 1 or 2 (IKPLS algorithm 1 or 2); got {other}."),
+                    format!("algorithm must be 1 or 2 (IKPLS algorithm 1 or 2), 3 (SIMPLS) or 4 (DSPLS); got {other}."),
                 )))
             }
         };

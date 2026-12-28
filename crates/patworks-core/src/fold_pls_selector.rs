@@ -1,6 +1,6 @@
 //! Variable selection by a PLS model fitted on the data it selects from.
 //! Port of `+patworks/+featureSelection/FoldPLSSelector.m` and
-//! `+internal/scoreSupportMask.m`, for one response.
+//! `+internal/scoreSupportMask.m`, for one response or several.
 //!
 //! Unlike [`crate::feature_selection`]'s `VipSelector` and `SrSelector`,
 //! which score a model fitted beforehand, [`FoldPlsSelector::fit`] fits a
@@ -14,14 +14,22 @@
 //! refitted on every training fold (see [`crate::supervised_pipeline`]), so
 //! the selection never sees the held-out rows.
 //!
-//! Not ported: several responses, PLS-DA, RobustPLS and HuberPLS supporting
+//! Several responses ([`FoldPlsSelector::fit_several`]) are fitted together
+//! (PLS2) and give one score per variable: the VIP and the selectivity ratio
+//! pooled over them ([`pooled_vip`], [`pooled_selectivity_ratios`]), or the
+//! norm over the responses of the scaled coefficients.
+//!
+//! Not ported: PLS-DA, RobustPLS and HuberPLS supporting
 //! models, and `ModelFactory` (a function handle); the supporting model is
 //! given by its component count and `Scale`, as `SupportModel`.
 
 use crate::error::{Error, Result};
-use crate::feature_selection::{selectivity_ratios, vip_scores};
+use crate::feature_selection::{
+    pooled_selectivity_ratios, pooled_vip, selectivity_ratios, vip_scores,
+};
 use crate::matrix::Mat;
 use crate::pls::Pls;
+use crate::pls2::{Pls2, Pls2Options};
 
 /// `Method` of FoldPLSSelector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +163,42 @@ impl FoldPlsSelector {
             mask,
             model,
         })
+    }
+
+    /// [`FoldPlsSelector::fit`] on the n x q responses `y`, fitted together:
+    /// the score of every variable and whether it is kept.
+    pub fn fit_several(&self, x: &Mat, y: &Mat) -> Result<(Vec<f64>, Vec<bool>)> {
+        let options = Pls2Options {
+            num_components: self.components,
+            scale: self.scale,
+            ..Pls2Options::default()
+        };
+        let model = Pls2::fit(x, y, &options)?;
+        let scores = match self.method {
+            FoldPlsMethod::Vip => pooled_vip(&model),
+            FoldPlsMethod::Sr => {
+                pooled_selectivity_ratios(&model.coef, x, true, Some(model.coefficient_rank()))?
+            }
+            FoldPlsMethod::Coefficient => {
+                let response_sd: Vec<f64> = (0..y.cols)
+                    .map(|k| sample_sd(&y.column(k)))
+                    .map(|sd| if sd == 0.0 { 1.0 } else { sd })
+                    .collect();
+                (0..x.cols)
+                    .map(|j| {
+                        let sd = sample_sd(&x.column(j));
+                        let effects: Vec<f64> = response_sd
+                            .iter()
+                            .enumerate()
+                            .map(|(k, of)| model.coef.get(k, j) * sd / of)
+                            .collect();
+                        crate::matrix::norm(&effects)
+                    })
+                    .collect()
+            }
+        };
+        let mask = score_support_mask(&scores, self.threshold, self.top_k)?;
+        Ok((scores, mask))
     }
 }
 

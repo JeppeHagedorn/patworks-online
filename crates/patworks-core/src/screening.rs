@@ -40,7 +40,7 @@ use crate::pipeline::remap_row;
 use crate::pls2::Pls2Options;
 use crate::plsda::{validate_labels, Plsda};
 use crate::search::Folds;
-use crate::supervised_pipeline::{no_responses, Chain, Leading};
+use crate::supervised_pipeline::{no_responses, one_column, Chain, Leading};
 
 /// The statistics of one pipeline and count.
 #[derive(Clone, Debug, PartialEq)]
@@ -490,22 +490,22 @@ impl Screen {
             self.prefixes
                 .apply(&self.pipelines[k], &self.x, self.axis.as_deref())?;
         let y = match &self.task {
-            Task::Regression { y, .. } => Some(y.as_slice()),
+            Task::Regression { y, .. } => Some(one_column(y)),
             Task::Classes { .. } => None,
         };
         let groups = self.groups.as_deref();
         let pick = |rows: &[usize]| groups.map(|g| rows.iter().map(|&i| g[i]).collect::<Vec<_>>());
         // Calibration (all rows).
-        let (cal_fit, cal) = rest.fit_from(&xp, y, groups, state.clone())?;
+        let (cal_fit, cal) = rest.fit_from(&xp, y.as_ref(), groups, state.clone())?;
         // Every training fold.
         let mut folds = Vec::with_capacity(self.folds.count());
         for (train, test) in self.folds.train.iter().zip(&self.folds.test) {
-            let y_train: Option<Vec<f64>> = y.map(|y| train.iter().map(|&i| y[i]).collect());
+            let y_train = y.as_ref().map(|y| y.select_rows(train));
             let (g_train, g_test) = (pick(train), pick(test));
             let (fit, train_x) = rest
                 .fit_from(
                     &xp.select_rows(train),
-                    y_train.as_deref(),
+                    y_train.as_ref(),
                     g_train.as_deref(),
                     state.clone(),
                 )

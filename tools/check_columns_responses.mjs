@@ -281,6 +281,22 @@ console.log("\nBeside other functions\n");
   check("withReferences() of several responses and a column with decimal commas", joined.responseNames.join() === "Moisture,Fat" && same((await pw.fitSteps([divide("path")], joined)).transformed.X, (await pw.fitSteps([divide("Path length")], complete)).transformed.X));
 }
 
+console.log("\nBefore the models that learn each response by itself\n");
+for (const [name, { data, settings: [step], foldIds = folds }] of Object.entries(TRIED)) {
+  const different = [];
+  for (const [model, last] of Object.entries({ pcr: pw.pcr({ components: 2 }), mlr: pw.mlr(), lssvm: pw.lssvm(), knnRegression: pw.knnRegression({ neighbors: 3 }) })) {
+    const template = pw.pipeline(step, last);
+    const some = [4, 9, 14, 20];
+    const [all, cv] = [await (await template.fit(data)).predict(data.take(some)), await pw.crossValidate(template, data, { foldIds })];
+    for (const response of NAMES) {
+      const one = data.response(response);
+      if (!same(all.response(response).values, (await (await template.fit(one)).predict(one.take(some))).values)) different.push(`${model}, ${response}: predictions`);
+      if (!same(cv.predictions.response(response).values, (await pw.crossValidate(template, one, { foldIds })).predictions.values)) different.push(`${model}, ${response}: held-out predictions`);
+    }
+  }
+  check(`${name} before pcr(), mlr(), lssvm() and knnRegression(): what one response alone gets, bit for bit`, !different.length, different.join("; "));
+}
+
 // ------------------------------------------------------------------- refusals
 
 console.log("\nWhat works with one response so far says so, behind these steps too\n");
@@ -293,13 +309,13 @@ console.log("\nWhat works with one response so far says so, behind these steps t
   };
   for (const [name, { data, settings: [step] }] of Object.entries(TRIED)) {
     const answers = {};
-    for (const [model, last] of Object.entries({ pcr: pw.pcr({ components: 2 }), knnRegression: pw.knnRegression({ neighbors: 3 }), robustPls: pw.robustPls(), gaussianProcess: pw.gaussianProcess() })) {
+    for (const [model, last] of Object.entries({ svr: pw.svr(), robustPls: pw.robustPls(), gaussianProcess: pw.gaussianProcess() })) {
       for (const run of [() => pw.pipeline(step, last).fit(data), () => pw.crossValidate(pw.pipeline(step, last), data, { foldIds: folds })]) {
         const said = await refusal(run);
         if (!said.startsWith(`SEVERAL_RESPONSES: ${model}() `) || !said.includes(go)) answers[model] = said;
       }
     }
-    check(`${name} before pcr(), knnRegression(), robustPls() and gaussianProcess(): the model is named, and what to do`, !Object.keys(answers).length, JSON.stringify(answers));
+    check(`${name} before svr(), robustPls() and gaussianProcess(): the model is named, and what to do`, !Object.keys(answers).length, JSON.stringify(answers));
   }
   const step = byHeat();
   await refused("splitConformal()", () => pw.splitConformal(chain(step)).fit(complete), "SEVERAL_RESPONSES: splitConformal() works with one response so far", go);

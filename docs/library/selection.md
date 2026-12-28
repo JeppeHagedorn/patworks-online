@@ -121,12 +121,12 @@ print(`the lowest of ${2 * windows.length} numbers is too good to report: the sa
 - Title: Selection by VIP or SR as one step
 - Stage: select
 - Purpose: Fits PLS and keeps variables above a threshold, for stability studies.
-- Use it when: You want to know whether a choice by VIP, selectivity ratio or coefficient would come out the same with other samples: give it to selectionStability. To predict with the chosen wavelengths use FoldPLSSelector, which makes the same choice as a step of a pipeline.
+- Use it when: You want to know whether a choice by VIP, selectivity ratio or coefficient would come out the same with other samples: give it to selectionStability. To predict with the chosen wavelengths use FoldPLSSelector, which makes the same choice as a step of a pipeline. Several responses get one choice for all.
 - Not when: You take a stable choice for a good one: neighbouring wavelengths go together, so many come back even when the reference values are dealt out at random. Compare with that, as the example does. The preprocessing must be done before; give it preprocessed spectra, or start the function you pass on with it.
 - Also called: vip, sr, selection, regression coefficient
 - Needs: response
 - Compare with: selectionStability, FoldPLSSelector, VIPSelector
-- Evidence: selection_workflows_reference.json#plsSelectionWorkflow[vip defaults (> 1)]; selection_workflows_patworks.json#plsSelectionWorkflow[vipMeanSquareIsOne]
+- Evidence: selection_workflows_reference.json#plsSelectionWorkflow[vip defaults (> 1)]; selection_workflows_patworks.json#plsSelectionWorkflow[vipMeanSquareIsOne]; responses_reference.json#moreSteps.stability
 - Time: 35 s
 
 | Option | What it does | Unit | Default | Start with |
@@ -169,12 +169,12 @@ for (const method of ["vip", "sr", "coefficient"]) {
 - Title: Is the selection stable?
 - Stage: select
 - Purpose: Repeats a variable selection on resampled data and counts what stays.
-- Use it when: You have selected wavelengths and want to build on them: filters for an instrument, or a story about bands. It repeats the choice on parts of your samples. Give bandGroups as well: neighbours take each other's place from run to run, while the band can stay. Always run it on references dealt out at random too, as the example does: only the gap between the two says something.
+- Use it when: You have selected wavelengths and want to build on them: filters for an instrument, or a story about bands. It repeats the choice on parts of your samples, with all their responses. Give bandGroups as well: neighbours take each other's place from run to run, while the band can stay. Always run it on references dealt out at random too, as the example does: only the gap between the two says something.
 - Not when: You want to know whether the model predicts well: a stable choice can be useless, and an unstable one can predict well. That takes cross-validation with the choice in every fold. Several scans of a sample make everything look stable, unless you give groups. The threshold is no test: with references dealt out at random some wavelengths come back often too, and parts of the spectrum still more often: for six wavelengths on beer the parts are more stable with dealt-out references than with the real ones.
 - Also called: reproducible wavelengths, nogueira, jaccard, resampling, stability selection
 - Needs: response
 - Compare with: plsSelectionWorkflow, CovSelSelector, CARSSelector
-- Evidence: selection_workflows_patworks.json#selectionStability[explicitResamplesHaveAnalyticalFrequenciesAndJaccard]; selection_workflows_reference.json#selectionStability
+- Evidence: selection_workflows_patworks.json#selectionStability[explicitResamplesHaveAnalyticalFrequenciesAndJaccard]; selection_workflows_reference.json#selectionStability; responses_reference.json#moreSteps.stability
 - Time: 11 s
 
 | Option | What it does | Unit | Default | Start with |
@@ -335,19 +335,19 @@ if (whole && !byBatch) print("CARS drew samples one by one: a fold leaves fewer 
 
 - Title: CovSel
 - Stage: select
-- Purpose: Picks wavelengths one by one by covariance with the response.
-- Use it when: You want a handful of wavelengths, for a filter instrument or for MLR, and to know what they lose against the whole spectrum. It takes the wavelength that varies most along with the reference values, removes what that one says from all others, and goes on; so each says something new. As a step it chooses again in every fold.
+- Purpose: Picks wavelengths one by one by covariance with the responses.
+- Use it when: You want a handful of wavelengths, for a filter instrument or for MLR, and to know what they lose against the whole spectrum. It takes the wavelength that varies most along with the reference values, removes what that one says from all others, and goes on; so each says something new. As a step it chooses again in every fold. Of several responses it makes one set that serves all.
 - Not when: You need the best prediction from whole spectra: PLS averages the noise of all of them, a few points do not. A wavelength with small variation comes late, even when it follows the analyte closely. The number of wavelengths is a choice too: the lowest RMSECV of several numbers is a little too good. Single points suffer more from a shift of the axis between instruments.
 - Also called: covariance selection, roger, few wavelengths, filter sensor, variable selection, feature selection
 - Needs: response
 - Compare with: SPASelector, MLR, IndexSelector, selectionStability
-- Evidence: selection_workflows_patworks.json#covSel[recoversEachResponseBand]; selection_workflows_reference.json#covSel[SNV, one response, 15]
+- Evidence: selection_workflows_patworks.json#covSel[recoversEachResponseBand]; selection_workflows_reference.json#covSel[SNV, one response, 15]; responses_reference.json#steps.covSel
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | topK | How many wavelengths; fewer than the training samples | wavelengths | 2 to 8, compared by cross-validation |
 | scaleResponses | Divides each property by its SD, so that several count alike. With one property the choice stays the same | | true |
-| responseWeights | A weight for each property, when there are several (pw.covSel) | | leave out |
+| responseWeights | A weight for each property, when there are several; 0 leaves one out | | leave out |
 
 <!-- expect: the first \d, chosen with all samples: [\d.]+ -->
 <!-- expect: 1: \d+\.\d{4}, \d+\.\d{4} -->
@@ -373,12 +373,12 @@ print(`PLS at best ${Math.min(...all.rmsecv).toFixed(4)}, with ${all.bestCompone
 - Title: Keep important wavelengths, refitted per fold
 - Stage: select
 - Purpose: Keeps the variables with the highest VIP, coefficient or ratio, chosen again in every fold.
-- Use it when: You want PLS on the wavelengths that matter and an error that includes the choice: every training fold ranks and chooses for itself. It helps most when a large part of the spectrum is noise. Compare with PLS on all wavelengths under the same folds, as the example does.
+- Use it when: You want PLS on the wavelengths that matter and an error that includes the choice: every training fold ranks and chooses for itself. It helps most when a large part of the spectrum is noise. Compare with PLS on all wavelengths under the same folds, as the example does. Several responses get one choice for all, led by the one with the largest numbers unless the supporting model has scale: true.
 - Not when: You know which range to trust: cut that. Do not choose once with all samples and cross-validate afterwards: that makes the error too low, as the example shows with reference values dealt out at random. The PLS model behind the ranking needs enough components: with too few it ranks the wrong wavelengths, and the error can be several times that of plain PLS. Every method and number you try is a choice as well.
 - Also called: vip threshold, top k, nested selection, leakage, regression coefficient, selectivity ratio
 - Needs: response
 - Compare with: VIPSelector, IntervalPLSSelector, plsSelectionWorkflow, PLS
-- Evidence: plsfam_reference.json#foldPlsPipeline; plsfam_patworks.json#foldPls[vip: cross-validated pipeline equals the explicit fold-1 fits]
+- Evidence: plsfam_reference.json#foldPlsPipeline; plsfam_patworks.json#foldPls[vip: cross-validated pipeline equals the explicit fold-1 fits]; responses_reference.json#moreSteps.foldPLS
 - Time: 8 s
 
 | Option | What it does | Unit | Default | Start with |
@@ -489,12 +489,12 @@ if (whole) print("The inner folds divide the samples one by one, not in whole ba
 - Title: MC-UVE
 - Stage: select
 - Purpose: Removes wavelengths whose coefficients are unstable.
-- Use it when: Much of the spectrum is noise and you want to leave out the wavelengths whose regression coefficient changes from one part of the samples to the next. It fits PLS many times on random parts and compares the mean of each coefficient with its SD. It removes what is useless; it does not look for the fewest wavelengths.
+- Use it when: Much of the spectrum is noise and you want to leave out the wavelengths whose regression coefficient changes from one part of the samples to the next. It fits PLS many times on random parts and compares the mean of each coefficient with its SD. It removes what is useless; it does not look for the fewest wavelengths. Of several responses, a wavelength stays that is stable for one of them.
 - Not when: You leave numComponents at 2 while your model needs more: a coefficient can be very stable and still belong to the wrong wavelengths, and with topK the error can be several times that of plain PLS. The threshold of 1 removes little. Neighbours are stable together, so many wavelengths of one band stay. Give groupField when a sample has several scans.
 - Also called: monte carlo, uninformative variable elimination, stability, uve, variable selection, feature selection
 - Needs: response
 - Compare with: CARSSelector, FoldPLSSelector, selectionStability
-- Evidence: selectors_patworks.json#mcuve[moments equal per-draw PLS fits]; selectors_reference.json#beer.mcuve
+- Evidence: selectors_patworks.json#mcuve[moments equal per-draw PLS fits]; selectors_reference.json#beer.mcuve; responses_reference.json#steps.mcuve
 - Time: 38 s
 
 | Option | What it does | Unit | Default | Start with |

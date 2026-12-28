@@ -285,6 +285,7 @@ fn regression_influence_matches_patworks_cases() {
             chain: &chain,
             groups: None,
             rows: None,
+            responses: None,
         };
         if case["detector"].as_bool() == Some(true) {
             let threshold = case["options"]["threshold"].as_f64();

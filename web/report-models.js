@@ -837,7 +837,7 @@ export function functions(needs) {
   };
 
   /** What an item does without, as it does not apply to the model or the data: codes of this API, and identifiers of PATworks (notApplicable.m). */
-  const NOT_APPLICABLE = new Set(["UNSUPPORTED_MODEL", "NON_FINITE", "NOT_CALIBRATION", "patworks:diagnostics:InfluenceUnsupported", "patworks:diagnostics:InfluenceComponents", "patworks:diagnostics:InfluenceCalibrationOnly", "patworks:diagnostics:InfluencePrefix", "patworks:report:TooFewSamples"]);
+  const NOT_APPLICABLE = new Set(["UNSUPPORTED_MODEL", "UNKNOWN_RESPONSE", "NON_FINITE", "NOT_CALIBRATION", "patworks:diagnostics:InfluenceUnsupported", "patworks:diagnostics:InfluenceComponents", "patworks:diagnostics:InfluenceCalibrationOnly", "patworks:diagnostics:InfluencePrefix", "patworks:report:TooFewSamples"]);
 
   /** { notShown, warnings, guarded }: what an item that cannot be made leaves behind. */
   function guarding(heldBack) {
@@ -944,6 +944,7 @@ export function functions(needs) {
 
   /** calibrationEvidence() of data that nobody can change any more. */
   async function evidenceOf(NAME, fitted, cal, test, options) {
+    const whole = cal;
     const chosen = chosenResponse(cal, options.response ?? 0);
     cal = chosen.cal;
     const { units = cal.responseUnit ?? "", groupColumn = "" } = options;
@@ -1018,7 +1019,7 @@ export function functions(needs) {
     const coefficients = await of("interpretation", "Regression vector", async () => parts.coefficientsOf(fitted, chosen));
     const selection = search && (await of("selection", "Search result", async () => parts.selectionOf(search, units, searchCertain)));
     const uncertainty = bootstrap && (await of("uncertainty", "Bootstrap result", async () => parts.uncertaintyOf(bootstrap, vectorOf(fitted, chosen), bootstrapCertain)));
-    const cooks = await of("diagnostics", "Cook's distance of the calibration samples", () => parts.cooksOf(fitted, cal, sameIds));
+    const cooks = await of("diagnostics", "Cook's distance of the calibration samples", () => parts.cooksOf(fitted, fitted.responseNames ? whole : cal, sameIds, chosen));
     let interpretation = null;
     if (asked.has("interpretation")) {
       const vip = await of("interpretation", "Variable importance (VIP)", async () => {

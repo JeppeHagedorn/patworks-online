@@ -26,7 +26,8 @@ pub struct SmootherFit {
 #[wasm_bindgen]
 impl SmootherFit {
     /// Fit the step (a JSON step object) on `rows` x `cols` spectra with
-    /// their responses `y` (empty: none) and the data's axis (empty: none).
+    /// their responses `y` (empty: none; `responses` values a row, one unless
+    /// given) and the data's axis (empty: none).
     pub fn fit(
         step_json: &str,
         x: &[f64],
@@ -34,14 +35,20 @@ impl SmootherFit {
         rows: f64,
         cols: f64,
         axis: &[f64],
+        responses: Option<f64>,
     ) -> Result<SmootherFit, JsError> {
         let step =
             Smoother::from_json(&Value::parse(step_json).map_err(js_error)?).map_err(js_error)?;
         let x = matrix_of(x, rows, cols)?;
+        let y = if y.is_empty() {
+            None
+        } else {
+            Some(matrix_of(y, rows, responses.unwrap_or(1.0))?)
+        };
         let fitted = step
             .fit(
                 &x,
-                (!y.is_empty()).then_some(y),
+                y.as_ref(),
                 (!axis.is_empty()).then_some(axis),
             )
             .map_err(js_error)?;

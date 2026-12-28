@@ -1860,9 +1860,13 @@ export function plsdaSampleDiagnostics(model, x, rows, labels, other, other_rows
     }
 }
 
+function isLikeNone(x) {
+    return x === undefined || x === null;
+}
 /**
  * sampleDiagnostics of a KernelPLS model (the table layout; text
- * "kernelpls"). `y_other` NaN for a row without a reference.
+ * "kernelpls") for the response in place `response` (from 1; none: the first),
+ * of which `y` and `y_other` are the references, NaN for a row without one.
  * @param {RegressorModel} model
  * @param {Float64Array} x
  * @param {number} rows
@@ -1870,9 +1874,10 @@ export function plsdaSampleDiagnostics(model, x, rows, labels, other, other_rows
  * @param {Float64Array} other
  * @param {number} other_rows
  * @param {Float64Array} y_other
+ * @param {number | null} [response]
  * @returns {ModelsOutput}
  */
-export function kernelPlsSampleDiagnostics(model, x, rows, y, other, other_rows, y_other) {
+export function kernelPlsSampleDiagnostics(model, x, rows, y, other, other_rows, y_other, response) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         _assertClass(model, RegressorModel);
@@ -1884,7 +1889,7 @@ export function kernelPlsSampleDiagnostics(model, x, rows, y, other, other_rows,
         const len2 = WASM_VECTOR_LEN;
         const ptr3 = passArrayF64ToWasm0(y_other, wasm.__wbindgen_export_0);
         const len3 = WASM_VECTOR_LEN;
-        wasm.kernelPlsSampleDiagnostics(retptr, model.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, other_rows, ptr3, len3);
+        wasm.kernelPlsSampleDiagnostics(retptr, model.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, other_rows, ptr3, len3, !isLikeNone(response), isLikeNone(response) ? 0 : response);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -2676,13 +2681,10 @@ export function assessSpectralPrecision(x, rows, cols, study_json, model, values
     }
 }
 
-function isLikeNone(x) {
-    return x === undefined || x === null;
-}
 /**
  * Fit one `CARSSelector`, `MCUVESelector` or `SPASelector` step (JSON, as
- * in a chain) on `x` (rows x cols, row-major) and one response `y` (empty
- * for SPA); `groups` are one code per row for a `GroupField`. Returns JSON:
+ * in a chain) on `x` (rows x cols, row-major) and `y`, `responses` values
+ * per row (1 when not given; `y` empty for SPA); `groups` are one code per row for a `GroupField`. Returns JSON:
  * kind, support (one flag per variable), scores (MC-UVE's FeatureScores)
  * and details (the fitted properties; non-finite numbers as null,
  * "Infinity" or "-Infinity").
@@ -2692,9 +2694,10 @@ function isLikeNone(x) {
  * @param {number} rows
  * @param {number} cols
  * @param {Uint32Array | null} [groups]
+ * @param {number | null} [responses]
  * @returns {string}
  */
-export function fitVariableSelector(step_json, x, y, rows, cols, groups) {
+export function fitVariableSelector(step_json, x, y, rows, cols, groups, responses) {
     let deferred6_0;
     let deferred6_1;
     try {
@@ -2707,7 +2710,7 @@ export function fitVariableSelector(step_json, x, y, rows, cols, groups) {
         const len2 = WASM_VECTOR_LEN;
         var ptr3 = isLikeNone(groups) ? 0 : passArray32ToWasm0(groups, wasm.__wbindgen_export_0);
         var len3 = WASM_VECTOR_LEN;
-        wasm.fitVariableSelector(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3);
+        wasm.fitVariableSelector(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, !isLikeNone(responses), isLikeNone(responses) ? 0 : responses);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -5913,7 +5916,8 @@ export class GappedPls2 {
         return GappedPls2.__wrap(ret);
     }
     /**
-     * Fit the rows x `responses` matrix `y` (row-major); `algorithm` is 1 or 2.
+     * Fit the rows x `responses` matrix `y` (row-major); `algorithm` as
+     * PATworks' option.
      * @param {Float64Array} x
      * @param {number} rows
      * @param {number} cols
@@ -5921,20 +5925,22 @@ export class GappedPls2 {
      * @param {number} responses
      * @param {number} num_components
      * @param {boolean} scale
-     * @param {number} algorithm_number
+     * @param {string} algorithm
      * @param {string} options_json
      * @returns {GappedPls2}
      */
-    static fit(x, rows, cols, y, responses, num_components, scale, algorithm_number, options_json) {
+    static fit(x, rows, cols, y, responses, num_components, scale, algorithm, options_json) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
             const len0 = WASM_VECTOR_LEN;
             const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_0);
             const len1 = WASM_VECTOR_LEN;
-            const ptr2 = passStringToWasm0(options_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const ptr2 = passStringToWasm0(algorithm, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
             const len2 = WASM_VECTOR_LEN;
-            wasm.gappedpls2_fit(retptr, ptr0, len0, rows, cols, ptr1, len1, responses, num_components, scale, algorithm_number, ptr2, len2);
+            const ptr3 = passStringToWasm0(options_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.gappedpls2_fit(retptr, ptr0, len0, rows, cols, ptr1, len1, responses, num_components, scale, ptr2, len2, ptr3, len3);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -8272,9 +8278,10 @@ export class MlrModel {
      * @param {Uint32Array} groups
      * @param {Float64Array} nuisance
      * @param {Uint32Array} shapes
+     * @param {Float64Array | null} [learned]
      * @returns {Diagnostics}
      */
-    regressionInfluence(x, rows, y, components, detector, threshold, refit, steps_json, raw, raw_cols, axis, refit_rows, groups, nuisance, shapes) {
+    regressionInfluence(x, rows, y, components, detector, threshold, refit, steps_json, raw, raw_cols, axis, refit_rows, groups, nuisance, shapes, learned) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -8297,7 +8304,9 @@ export class MlrModel {
             const len8 = WASM_VECTOR_LEN;
             const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
             const len9 = WASM_VECTOR_LEN;
-            wasm.mlrmodel_regressionInfluence(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, detector, threshold, refit, ptr3, len3, ptr4, len4, raw_cols, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9);
+            var ptr10 = isLikeNone(learned) ? 0 : passArrayF64ToWasm0(learned, wasm.__wbindgen_export_0);
+            var len10 = WASM_VECTOR_LEN;
+            wasm.mlrmodel_regressionInfluence(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, detector, threshold, refit, ptr3, len3, ptr4, len4, raw_cols, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -10556,9 +10565,10 @@ export class PcrModel {
      * @param {Uint32Array} groups
      * @param {Float64Array} nuisance
      * @param {Uint32Array} shapes
+     * @param {Float64Array | null} [learned]
      * @returns {Diagnostics}
      */
-    regressionInfluence(x, rows, y, components, detector, threshold, refit, steps_json, raw, raw_cols, axis, refit_rows, groups, nuisance, shapes) {
+    regressionInfluence(x, rows, y, components, detector, threshold, refit, steps_json, raw, raw_cols, axis, refit_rows, groups, nuisance, shapes, learned) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -10581,7 +10591,9 @@ export class PcrModel {
             const len8 = WASM_VECTOR_LEN;
             const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
             const len9 = WASM_VECTOR_LEN;
-            wasm.pcrmodel_regressionInfluence(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, detector, threshold, refit, ptr3, len3, ptr4, len4, raw_cols, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9);
+            var ptr10 = isLikeNone(learned) ? 0 : passArrayF64ToWasm0(learned, wasm.__wbindgen_export_0);
+            var len10 = WASM_VECTOR_LEN;
+            wasm.pcrmodel_regressionInfluence(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, detector, threshold, refit, ptr3, len3, ptr4, len4, raw_cols, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -10668,9 +10680,10 @@ export class PcrModel {
      * @param {Uint32Array} groups
      * @param {Float64Array} nuisance
      * @param {Uint32Array} shapes
+     * @param {Float64Array | null} [learned]
      * @returns {Diagnostics}
      */
-    sampleDiagnostics(x, rows, y, other, other_rows, other_y, confidence, response, refit, steps_json, raw, raw_cols, axis, groups, nuisance, shapes) {
+    sampleDiagnostics(x, rows, y, other, other_rows, other_y, confidence, response, refit, steps_json, raw, raw_cols, axis, groups, nuisance, shapes, learned) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -10693,7 +10706,9 @@ export class PcrModel {
             const len8 = WASM_VECTOR_LEN;
             const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
             const len9 = WASM_VECTOR_LEN;
-            wasm.pcrmodel_sampleDiagnostics(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, other_rows, ptr3, len3, confidence, response, refit, ptr4, len4, ptr5, len5, raw_cols, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9);
+            var ptr10 = isLikeNone(learned) ? 0 : passArrayF64ToWasm0(learned, wasm.__wbindgen_export_0);
+            var len10 = WASM_VECTOR_LEN;
+            wasm.pcrmodel_sampleDiagnostics(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, other_rows, ptr3, len3, confidence, response, refit, ptr4, len4, ptr5, len5, raw_cols, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -11005,7 +11020,7 @@ const Pls2ModelFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_pls2model_free(ptr >>> 0, 1));
 /**
- * Fitted PLS of one or more responses (IKPLS algorithm 1 or 2). Port of
+ * Fitted PLS of one or more responses. Port of
  * `patworks.regression.PLS` for q >= 1 responses. Responses cross as a
  * row-major rows x q matrix.
  */
@@ -11163,7 +11178,8 @@ export class Pls2Model {
     }
     /**
      * Fit `num_components` latent variables of the rows x `responses`
-     * matrix `y` on the rows of `x`; `algorithm` is 1 or 2.
+     * matrix `y` on the rows of `x`; `algorithm` is 1 or 2 (IKPLS), 3
+     * (SIMPLS) or 4 (DSPLS).
      * @param {Float64Array} x
      * @param {Float64Array} y
      * @param {number} rows
@@ -11481,6 +11497,39 @@ export class Pls2Model {
         }
     }
     /**
+     * As that of `PlsModel`, of the rows x q responses `y`; the response
+     * loadings are q x k.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {Float64Array} y
+     * @param {Float64Array} components
+     * @param {string} mode
+     * @returns {ValidationOut}
+     */
+    innerRelations(x, rows, y, components, mode) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArrayF64ToWasm0(components, wasm.__wbindgen_export_0);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passStringToWasm0(mode, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.pls2model_innerRelations(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, ptr3, len3);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ValidationOut.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * Refuse `program` unless it computes what this model does on
      * the calibration rows: `raw` unprocessed, `input` as model
      * input.
@@ -11534,6 +11583,57 @@ export class Pls2Model {
         }
     }
     /**
+     * As that of `PlsModel`; the Y loadings are responses x A.
+     * @returns {Float64Array}
+     */
+    latentState() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pls2model_latentState(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * p scales of X, ones without scaling.
+     * @returns {Float64Array}
+     */
+    get xStd() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pls2model_xStd(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * q scales of the responses, ones without scaling.
+     * @returns {Float64Array}
+     */
+    get yStd() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pls2model_yStd(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * regressionInfluence (or, with `detector`, CooksDistance with
      * `threshold`, NaN for 4/N) of the calibration rows `x` (model
      * input) and their responses `y` (rows x q). `components`:
@@ -11555,9 +11655,10 @@ export class Pls2Model {
      * @param {Uint32Array} groups
      * @param {Float64Array} nuisance
      * @param {Uint32Array} shapes
+     * @param {Float64Array | null} [learned]
      * @returns {Diagnostics}
      */
-    regressionInfluence(x, rows, y, components, detector, threshold, refit, steps_json, raw, raw_cols, axis, refit_rows, groups, nuisance, shapes) {
+    regressionInfluence(x, rows, y, components, detector, threshold, refit, steps_json, raw, raw_cols, axis, refit_rows, groups, nuisance, shapes, learned) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -11580,7 +11681,9 @@ export class Pls2Model {
             const len8 = WASM_VECTOR_LEN;
             const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
             const len9 = WASM_VECTOR_LEN;
-            wasm.pls2model_regressionInfluence(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, detector, threshold, refit, ptr3, len3, ptr4, len4, raw_cols, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9);
+            var ptr10 = isLikeNone(learned) ? 0 : passArrayF64ToWasm0(learned, wasm.__wbindgen_export_0);
+            var len10 = WASM_VECTOR_LEN;
+            wasm.pls2model_regressionInfluence(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, detector, threshold, refit, ptr3, len3, ptr4, len4, raw_cols, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -11680,9 +11783,10 @@ export class Pls2Model {
      * @param {Uint32Array} groups
      * @param {Float64Array} nuisance
      * @param {Uint32Array} shapes
+     * @param {Float64Array | null} [learned]
      * @returns {Diagnostics}
      */
-    sampleDiagnostics(x, rows, y, other, other_rows, other_y, confidence, response, refit, steps_json, raw, raw_cols, axis, groups, nuisance, shapes) {
+    sampleDiagnostics(x, rows, y, other, other_rows, other_y, confidence, response, refit, steps_json, raw, raw_cols, axis, groups, nuisance, shapes, learned) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -11705,7 +11809,9 @@ export class Pls2Model {
             const len8 = WASM_VECTOR_LEN;
             const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
             const len9 = WASM_VECTOR_LEN;
-            wasm.pls2model_sampleDiagnostics(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, other_rows, ptr3, len3, confidence, response, refit, ptr4, len4, ptr5, len5, raw_cols, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9);
+            var ptr10 = isLikeNone(learned) ? 0 : passArrayF64ToWasm0(learned, wasm.__wbindgen_export_0);
+            var len10 = WASM_VECTOR_LEN;
+            wasm.pls2model_sampleDiagnostics(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, other_rows, ptr3, len3, confidence, response, refit, ptr4, len4, ptr5, len5, raw_cols, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -12136,9 +12242,10 @@ export class PlsModel {
      * @param {Uint32Array} groups
      * @param {Float64Array} nuisance
      * @param {Uint32Array} shapes
+     * @param {Float64Array | null} [learned]
      * @returns {Diagnostics}
      */
-    regressionInfluence(x, rows, y, components, detector, threshold, refit, steps_json, raw, raw_cols, axis, refit_rows, groups, nuisance, shapes) {
+    regressionInfluence(x, rows, y, components, detector, threshold, refit, steps_json, raw, raw_cols, axis, refit_rows, groups, nuisance, shapes, learned) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -12161,7 +12268,9 @@ export class PlsModel {
             const len8 = WASM_VECTOR_LEN;
             const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
             const len9 = WASM_VECTOR_LEN;
-            wasm.plsmodel_regressionInfluence(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, detector, threshold, refit, ptr3, len3, ptr4, len4, raw_cols, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9);
+            var ptr10 = isLikeNone(learned) ? 0 : passArrayF64ToWasm0(learned, wasm.__wbindgen_export_0);
+            var len10 = WASM_VECTOR_LEN;
+            wasm.plsmodel_regressionInfluence(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, detector, threshold, refit, ptr3, len3, ptr4, len4, raw_cols, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -12261,9 +12370,10 @@ export class PlsModel {
      * @param {Uint32Array} groups
      * @param {Float64Array} nuisance
      * @param {Uint32Array} shapes
+     * @param {Float64Array | null} [learned]
      * @returns {Diagnostics}
      */
-    sampleDiagnostics(x, rows, y, other, other_rows, other_y, confidence, response, refit, steps_json, raw, raw_cols, axis, groups, nuisance, shapes) {
+    sampleDiagnostics(x, rows, y, other, other_rows, other_y, confidence, response, refit, steps_json, raw, raw_cols, axis, groups, nuisance, shapes, learned) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -12286,7 +12396,9 @@ export class PlsModel {
             const len8 = WASM_VECTOR_LEN;
             const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
             const len9 = WASM_VECTOR_LEN;
-            wasm.plsmodel_sampleDiagnostics(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, other_rows, ptr3, len3, confidence, response, refit, ptr4, len4, ptr5, len5, raw_cols, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9);
+            var ptr10 = isLikeNone(learned) ? 0 : passArrayF64ToWasm0(learned, wasm.__wbindgen_export_0);
+            var len10 = WASM_VECTOR_LEN;
+            wasm.plsmodel_sampleDiagnostics(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, other_rows, ptr3, len3, confidence, response, refit, ptr4, len4, ptr5, len5, raw_cols, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -13830,7 +13942,7 @@ export class RegressorModel {
     }
     /**
      * LocallyWeightedPLS; `neighbors` and `localization` may be Infinity,
-     * `global_components` NaN is "as components".
+     * `global_components` NaN is "as components". `y` as for KernelPLS.
      * @param {Float64Array} x
      * @param {Float64Array} y
      * @param {number} rows
@@ -13842,9 +13954,10 @@ export class RegressorModel {
      * @param {string} distance
      * @param {number} global_components
      * @param {boolean} scale
+     * @param {number | null} [responses]
      * @returns {RegressorModel}
      */
-    static fitLwPls(x, y, rows, cols, components, neighbors, localization, distance_space, distance, global_components, scale) {
+    static fitLwPls(x, y, rows, cols, components, neighbors, localization, distance_space, distance, global_components, scale, responses) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -13855,7 +13968,7 @@ export class RegressorModel {
             const len2 = WASM_VECTOR_LEN;
             const ptr3 = passStringToWasm0(distance, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
             const len3 = WASM_VECTOR_LEN;
-            wasm.regressormodel_fitLwPls(retptr, ptr0, len0, ptr1, len1, rows, cols, components, neighbors, localization, ptr2, len2, ptr3, len3, global_components, scale);
+            wasm.regressormodel_fitLwPls(retptr, ptr0, len0, ptr1, len1, rows, cols, components, neighbors, localization, ptr2, len2, ptr3, len3, global_components, scale, !isLikeNone(responses), isLikeNone(responses) ? 0 : responses);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -13927,7 +14040,8 @@ export class RegressorModel {
         }
     }
     /**
-     * KernelPLS; `kernel_scale` NaN is "auto".
+     * KernelPLS; `kernel_scale` NaN is "auto". `y` holds `responses` values
+     * a row (one unless given).
      * @param {Float64Array} x
      * @param {Float64Array} y
      * @param {number} rows
@@ -13938,9 +14052,10 @@ export class RegressorModel {
      * @param {number} degree_value
      * @param {number} offset
      * @param {boolean} scale
+     * @param {number | null} [responses]
      * @returns {RegressorModel}
      */
-    static fitKernelPls(x, y, rows, cols, components, kernel, kernel_scale, degree_value, offset, scale) {
+    static fitKernelPls(x, y, rows, cols, components, kernel, kernel_scale, degree_value, offset, scale, responses) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -13949,7 +14064,7 @@ export class RegressorModel {
             const len1 = WASM_VECTOR_LEN;
             const ptr2 = passStringToWasm0(kernel, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
             const len2 = WASM_VECTOR_LEN;
-            wasm.regressormodel_fitKernelPls(retptr, ptr0, len0, ptr1, len1, rows, cols, components, ptr2, len2, kernel_scale, degree_value, offset, scale);
+            wasm.regressormodel_fitKernelPls(retptr, ptr0, len0, ptr1, len1, rows, cols, components, ptr2, len2, kernel_scale, degree_value, offset, scale, !isLikeNone(responses), isLikeNone(responses) ? 0 : responses);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -14041,7 +14156,8 @@ export class RegressorModel {
         }
     }
     /**
-     * Predictions for row-major rows of the fitted width.
+     * Predictions for row-major rows of the fitted width, every response of
+     * a row beside each other.
      * @param {Float64Array} x
      * @param {number} rows
      * @returns {Float64Array}
@@ -14914,16 +15030,18 @@ export class SmootherFit {
     }
     /**
      * Fit the step (a JSON step object) on `rows` x `cols` spectra with
-     * their responses `y` (empty: none) and the data's axis (empty: none).
+     * their responses `y` (empty: none; `responses` values a row, one unless
+     * given) and the data's axis (empty: none).
      * @param {string} step_json
      * @param {Float64Array} x
      * @param {Float64Array} y
      * @param {number} rows
      * @param {number} cols
      * @param {Float64Array} axis
+     * @param {number | null} [responses]
      * @returns {SmootherFit}
      */
-    static fit(step_json, x, y, rows, cols, axis) {
+    static fit(step_json, x, y, rows, cols, axis, responses) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(step_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -14934,7 +15052,7 @@ export class SmootherFit {
             const len2 = WASM_VECTOR_LEN;
             const ptr3 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_0);
             const len3 = WASM_VECTOR_LEN;
-            wasm.smootherfit_fit(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3);
+            wasm.smootherfit_fit(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, !isLikeNone(responses), isLikeNone(responses) ? 0 : responses);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -15104,7 +15222,7 @@ export class SupervisedPreprocessor {
      * `GroupField` draw by, and the fitted rows' groups for GLSW
      * `Mode="grouped"` without `XExternal`) and the filters' nuisance
      * matrices (`nuisance`, `shapes`: see `nuisance_of`; both empty for
-     * none).
+     * none). `y` holds `responses` values per row (1 when not given).
      * @param {string} steps_json
      * @param {Float64Array} x
      * @param {Float64Array} y
@@ -15114,9 +15232,10 @@ export class SupervisedPreprocessor {
      * @param {Uint32Array} groups
      * @param {Float64Array} nuisance
      * @param {Uint32Array} shapes
+     * @param {number | null} [responses]
      * @returns {SupervisedPreprocessor}
      */
-    static fitGrouped(steps_json, x, y, rows, cols, axis, groups, nuisance, shapes) {
+    static fitGrouped(steps_json, x, y, rows, cols, axis, groups, nuisance, shapes, responses) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -15133,7 +15252,7 @@ export class SupervisedPreprocessor {
             const len5 = WASM_VECTOR_LEN;
             const ptr6 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
             const len6 = WASM_VECTOR_LEN;
-            wasm.supervisedpreprocessor_fitGrouped(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6);
+            wasm.supervisedpreprocessor_fitGrouped(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, !isLikeNone(responses), isLikeNone(responses) ? 0 : responses);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

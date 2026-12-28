@@ -104,9 +104,9 @@ fn run_cases(fixture: &Value) -> usize {
         }
         let step = step.unwrap_or_else(|e| panic!("{name}: {e}"));
         let x = resolve(&case["fit"]["X"], &Mat::zeros(0, 0), &beer);
-        let y = case["fit"].get("y").map(flat);
+        let y = case["fit"].get("y").map(flat).map(|v| Mat::new(v.len(), 1, v).unwrap());
         let axis = axis_of(&case["fit"]).unwrap_or_else(|| index_axis(x.cols));
-        let fitted = step.fit(&x, y.as_deref(), Some(&axis));
+        let fitted = step.fit(&x, y.as_ref(), Some(&axis));
         if case["errorAt"] == "fit" {
             assert_eq!(
                 fitted.unwrap_err().id,
@@ -302,7 +302,7 @@ fn run_cases(fixture: &Value) -> usize {
             let components = pipe["components"].as_f64().unwrap() as usize;
             let chain =
                 Chain::from_json(&Json::parse(&format!("[{}]", case["step"])).unwrap()).unwrap();
-            let y = y.clone().unwrap();
+            let y = y.clone().unwrap().data;
             let (_, out) = chain.fit_transform(&x, &y, Some(&axis)).unwrap();
             let pls = patworks_core::Pls::fit(&out, &y, components, false).unwrap();
             let predicted = pls.predict(&out).unwrap();

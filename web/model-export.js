@@ -194,7 +194,9 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
   /** What an export was given: patworks.js hands over what is no FittedPipeline in parts. */
   function asPipeline(given) {
     if (!given || typeof given !== "object" || !exportRows.get(given)?.parts) return given;
-    return given.fitted.modelType ? new FittedMachine(given) : new FittedScores(given);
+    const { fitted, model } = given;
+    if (isSeveral(fitted)) return Object.assign(Object.create(Object.getPrototypeOf(fitted)), fitted, { model }); // (an lssvm() of several responses, which exportStages refuses)
+    return fitted.modelType ? new FittedMachine(given) : new FittedScores(given);
   }
 
   /** Whether `fitted` is a pipeline of several responses (responses.js), and how many outputs its program has: one for each, in their order, or one for each component. */
@@ -206,6 +208,8 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
 
   /** Whether the steps of `fitted` are the start module's, which does not know the stages of a program: they are fitted again (refitStages). */
   const isRefitted = ({ preprocessor }) => Boolean(preprocessor) && typeof preprocessor.portable !== "function";
+
+  const notExported = (what, name) => exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); ${name} cannot be exported.`);
 
   /**
    * exportPlan, requireDisclosure and exportEMCheck: the numbers of the fitted
@@ -219,9 +223,13 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     if (!(fitted instanceof FittedPipeline || fitted instanceof FittedScores || fitted instanceof FittedMachine || isSeveral(fitted))) {
       const last = Array.isArray(fitted?.steps) ? fitted.steps[fitted.steps.length - 1] : null;
       const name = !fitted || typeof fitted !== "object" ? shown(fitted) : typeof last?.op === "string" ? `a ${last.op} pipeline` : fitted.constructor?.name ?? "this object";
-      throw exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); ${name} cannot be exported.`);
+      throw notExported(what, name);
     }
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (isSeveral(fitted) && fitted.modelType !== "pls1") {
+      if (["knnRegression", "KernelPLS", "LocallyWeightedPLS"].includes(fitted.modelType)) throw notExported(what, `a ${fitted.modelType} pipeline`); // (of one response neither)
+      throw exportFail("UnsupportedExport", `${what} writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response(${JSON.stringify(fitted.responseNames[0])})), and export these.`);
+    }
     if (fitted instanceof FittedMachine) fitted.checked(allowTrainingData);
     let stages = isRefitted(fitted) ? null : new Float64Array(0);
     try {

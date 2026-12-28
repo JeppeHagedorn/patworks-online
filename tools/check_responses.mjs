@@ -29,11 +29,21 @@
 //    b) textbook PLS2, PMP and TSR in NumPy, to 1e-12
 //       (tools/make_responses_reference.py);
 //    c) properties: a path holds what a fit with each count predicts, a
-//       response given twice is the model of one, rows apart are as together.
-//    d) what it says of the variables and of small contents: vip(),
+//       response given twice is the model of one, rows apart are as together;
+//    d) its latent variables, and what it says of rows against their
+//       references (inner relations, influence, Cook's distance, studentized
+//       residuals, the outlier table): PATworks' own tests (InnerRelationsDataTest,
+//       NativeCooksDistanceTest, OutliersTest, SampleDiagnosticsTest), the same
+//       NumPy, and for a response given three times the numbers of one.
+//       check_diagnostics.mjs has them for two responses of beer;
+//    e) what it says of the variables and of small contents: vip(),
 //       selectivityRatio(), vipSelector(), srSelector() and limitOfDetection()
 //       against PATworks' cases (ModelSelectionReferenceTest.m) and NumPy.
 //    The other functions take such a model, or say that they do not yet.
+//    And pcr(), mlr(), lssvm() and knnRegression(), whose every method,
+//    cross-validation and search give of each response what a model of it alone
+//    gives, to the last bit; the same NumPy to 1e-12, and PATworks' tests with
+//    two responses (NativeCooksDistanceTest, NativeMixturesTest, LSSVMTest).
 // 4. Rows without a reference, which pls({ missingY: "omit" }) leaves out:
 //    PATworks' tests of them (MissingDataTest, MissingDataFitTest), a step
 //    before the model that learns from all rows against the same NumPy, and
@@ -433,17 +443,17 @@ const SPECTRA = {
 /** What needs the references, and takes one response here so far (or in PATworks too). */
 const REFUSES = {
   // ---- models
-  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), pcr: () => pw.pcr({ components: 2 }), mlr: () => pw.mlr(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: () => pw.lssvm(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
+  ...Object.fromEntries(Object.entries({ cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), svr: () => pw.svr(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
   // ---- steps that learn them
-  ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), osc: () => pw.osc(), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), covSelSelector: () => pw.covSelSelector({ topK: 6 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
+  ...Object.fromEntries(Object.entries({ oplec: () => pw.oplec(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
     .map(([name, step]) => [name, ({ cal }) => P(step(), pw.pls({ components: 2 })).fit(cal)])),
-  "featureUnion (a branch that learns them)": ({ cal }) => P(pw.featureUnion([["all", "passthrough"], ["picked", pw.covSelSelector({ topK: 3 })]]), pw.pls({ components: 2 })).fit(cal),
-  "fitStep (eisc)": ({ cal }) => pw.fitStep(pw.eisc(), cal),
+  "featureUnion (a branch that learns them)": ({ cal }) => P(pw.featureUnion([["all", "passthrough"], ["picked", pw.intervalPLSSelector({ width: 10, components: 2 })]]), pw.pls({ components: 2 })).fit(cal),
+  "fitStep (oplec)": ({ cal }) => pw.fitStep(pw.oplec(), cal),
   // ---- routes
-  "crossValidate (refitted here)": ({ cal }) => pw.crossValidate(P(pw.lssvm()), cal, folds),
+  "crossValidate (refitted here)": ({ cal }) => pw.crossValidate(P(pw.svr()), cal, folds),
   "crossValidate (pure spectra, whose score needs them)": ({ cal }) => pw.crossValidate(P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })), cal, folds),
-  "permutationTest (refitted here)": ({ cal }) => pw.permutationTest(P(pw.lssvm()), cal, { numPermutations: 3 }),
+  "permutationTest (refitted here)": ({ cal }) => pw.permutationTest(P(pw.svr()), cal, { numPermutations: 3 }),
   bootstrapPLS: ({ cal }) => pw.bootstrapPLS(pls, cal, { numBootstraps: 50 }),
   screenPLS: ({ cal }) => pw.screenPLS({ scatter: [pw.snv(), null] }, [1, 2], cal, folds),
   intervalPLSSearch: ({ cal }) => pw.intervalPLSSearch(cal, { width: 10, components: [1, 2], ...folds }),
@@ -471,12 +481,7 @@ const REFUSES = {
   challengeModel: ({ test, model }) => pw.challengeModel(model, test, "offset", [0, 0.01], { limit: 0.5 }),
   // ---- variables and samples chosen by them
   carsSelect: ({ cal }) => pw.carsSelect(cal, { numIterations: 8, numComponents: 2 }),
-  mcuveSelect: ({ cal }) => pw.mcuveSelect(cal, { numResamples: 20, numComponents: 2 }),
-  covSel: ({ cal }) => pw.covSel(cal, { topK: 4 }),
   recursivePLS: ({ cal }) => pw.recursivePLS(cal),
-  plsSelectionWorkflow: ({ cal }) => pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 })(cal, {}),
-  selectionStability: ({ cal }) => pw.selectionStability(pw.plsSelectionWorkflow({ numComponents: 2, topK: 5 }), cal, { numResamples: 5 }),
-  "selectSamples (on the references)": ({ cal }) => pw.selectSamples(cal, { count: 5, on: "y" }),
   nextReferenceSample: ({ cal, test }) => pw.nextReferenceSample(cal, cal, test, test),
   selectAssayBatch: ({ cal, test }) => pw.selectAssayBatch(cal, test, test.ids, { batchSize: 2 }),
 };
@@ -499,8 +504,15 @@ const rowsFor = (result, name) => Object.fromEntries(Object.entries(result).map(
 const ofOutput = (result, name) => Object.fromEntries(Object.entries({ ...result, value: result.perOutput[NAMES.indexOf(name)] }).map(([key, v]) => [key, Array.isArray(v) ? [v[NAMES.indexOf(name)]] : v]));
 const named = (d, name) => (d.responseNames.length > 1 ? {} : { responseNames: [name] });
 
+/** The models that learn each response by itself: a call that fits one, behind SNV and on some of the channels. */
+const EACH = { pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3, distanceWeight: "inverse" }) };
+const eachOf = (model) => [async ({ cal, test }) => (await P(pw.snv(), pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(filled(cal))).predict(test), (predictions, name) => predictions.response(name)];
+
 /** What takes several: a call (with the name of the response that is looked at), and how to find that one in what it gives (a dataset: its response of that name). */
 const SEVERAL = {
+  // ---- models of each response by itself
+  ...Object.fromEntries(Object.entries(EACH).map(([name, model]) => [name, eachOf(model)])),
+  // ---- the dataset
   "Dataset (row)": [({ cal }) => cal.ids.map((id) => cal.row(id)), (rows, name) => rows.map(({ references, spectrum, ...row }) => ({ ...row, reference: references[name], spectrum }))],
   "Dataset (average)": [({ cal }) => cal.average({ by: "SampleID" })],
   "Dataset (average, median)": [({ cal }) => cal.average({ by: "Batch", statistic: "median" })],
@@ -539,8 +551,8 @@ const SEVERAL = {
   "augmentation.augment": [({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })], { copies: 2 })],
 };
 
-/** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it). */
-const TOGETHER = ["pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
+/** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it), and so is a step. */
+const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "mcuveSelector", "mcuveSelect", "eisc", "foldPLSSelector", "plsSelectionWorkflow", "selectionStability", "kernelPls", "locallyWeightedPls", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -712,9 +724,9 @@ for (const [name, run] of Object.entries(REFUSES)) {
     if (error?.message !== 'yCal has 3 responses ("Moisture", "Protein", "Fat"), and this function takes only one: choose the one that is meant, as in yCal.response("Moisture").' || (await errorOf(() => run(first)))) wrong.push(`${name}: ${error?.message ?? "it runs"}`);
     continue;
   }
-  const worded = (WORDED.includes(name.replace(/ \((splits|refitted here)\)$/, "")) || learners.includes(name.replace(/ \(.*/, "").toLowerCase()));
+  const worded = (WORDED.includes(name.replace(/ \((splits|refitted here|pure spectra.*)\)$/, "")) || learners.includes(name.replace(/ \(.*/, "").toLowerCase()));
   if (worded !== (/^\w+\(/.test(error?.message))) wrong.push(`${name}: ${worded ? "the contract words this one" : "expected the words of the dataset"}: ${error?.message}`);
-  if (error?.code !== "SEVERAL_RESPONSES" || !/^(This|[a-z]\w+\((\{ algorithm: "\w+" \}\), unlike pls\(\),|\)) (takes|works with) one response( so far)?, and this) dataset has 3 .*data\.response\("Moisture"\)/.test(error.message)) wrong.push(`${name}: ${error ? `${error.code ?? error.name}: ${error.message}` : "it runs"}`);
+  if (error?.code !== "SEVERAL_RESPONSES" || !/^(This|[a-z]\w+\((\{ algorithm: "\w+" \}\), unlike pls\(\),|\)) (takes|works with) one response( so far)?, and this|cls\(\) with given spectra predicts one value of a spectrum, and this) dataset has 3 .*data\.response\("Moisture"\)/.test(error.message)) wrong.push(`${name}: ${error ? `${error.code ?? error.name}: ${error.message}` : "it runs"}`);
   const fine = await errorOf(() => run(first));
   if (fine) wrong.push(`${name} with one response: ${fine.code ?? fine.name}: ${fine.message}`);
 }
@@ -933,6 +945,44 @@ const q3 = numbers.responseNames.length;
       const { rows } = await model.diagnostics(test3);
       near(name, "T² and Q", rows.map((r) => r.t2), c.t2, { columns: 1 });
       near(name, "T² and Q", rows.map((r) => r.q), c.q, { columns: 1 });
+      // The sign of a component is free: that of the first weight vector is taken.
+      const latents = await model.latentVariables();
+      const signs = Array.from({ length: A }, (_, a) => (latents.xWeights.reduce((sum, v, k) => sum + (k % A === a ? v * c.latents.xWeights[k] : 0), 0) < 0 ? -1 : 1));
+      const signed = (values) => Array.from(values, (v, k) => v * signs[k % A]);
+      for (const [key, expected] of Object.entries(c.latents)) near(`${name}, ${key}`, "latent variables", key.startsWith("explained") ? latents[key] : signed(latents[key]), expected, { columns: key.startsWith("explained") ? 1 : A });
+      if (!same([latents.algorithm, latents.numComponents, latents.maxStableComponents, latents.responseNames], [algorithm, A, A, numbers.responseNames])) wrong.push(`${name}: latentVariables() says ${JSON.stringify([latents.algorithm, latents.numComponents, latents.maxStableComponents, latents.responseNames])}`);
+      for (const mode of ["deflated", "unit-direction", "direct-scores", "projection"]) {
+        const got = await model.plsInnerRelations(test3, { yScoreMode: mode });
+        const all = (rows) => rows.flatMap((row) => Array.from(row));
+        near(`${name}, ${mode}: t`, "inner relations", signed(all(got.xScores)), c.relations[mode === "direct-scores" ? "tDirect" : "t"], { columns: A });
+        near(`${name}, ${mode}: u`, "inner relations", signed(all(got.yScores)), c.relations[mode === "direct-scores" ? "unit-direction" : mode], { columns: A });
+        near(`${name}, ${mode}: before`, "inner relations", all(got.residualYSSBefore), c.relations.before, { columns: A });
+        near(`${name}, ${mode}: after`, "inner relations", all(got.residualYSSAfter), c.relations.after, { columns: A });
+        near(`${name}, ${mode}: loadings`, "inner relations", signed(all(got.responseLoadings)), c.latents.yLoadings, { columns: A });
+        if (!same([got.numResponses, got.responseNames, got.validComponents, got.ids], [3, numbers.responseNames, Array(A).fill(true), test3.ids]) || !same(got.rawResponseLoadings.map(list), got.responseLoadings.map(list)) || !(got.regressionMapRelativeResidual < 1e-12)) wrong.push(`${name}, ${mode}: ${JSON.stringify([got.numResponses, got.responseNames, got.validComponents, got.regressionMapRelativeResidual])}`);
+      }
+      const byRow = ({ perResponse }, rowsOf) => perResponse.map(rowsOf).reduce((columns, rows) => rows.map((v, i) => [...(columns[i] ?? []), v]), []).flat();
+      const influence = await model.regressionInfluence(cal3);
+      near(name, "Cook's distance", byRow(influence, (one) => one.paths[A - 1].rows.map((row) => row.cooksDistance)), c.influence.cook, { columns: q3 });
+      near(name, "leverage", influence.perResponse[1].paths[A - 1].rows.map((row) => row.leverage), c.influence.leverage, { columns: 1 });
+      const residuals = await model.studentizedResiduals(cal3, { dataset: test3 });
+      near(name, "studentized", byRow(residuals, (one) => one.calibration.map((row) => row.value)), c.influence.studentized, { columns: q3 });
+      near(name, "studentized", byRow(residuals, (one) => one.rows.map((row) => row.value)), c.influence.newStudentized, { columns: q3 });
+      near(name, "studentized", [residuals.criticalValue], c.influence.limit, { columns: 1 });
+      const both = new pw.Dataset({ ...test3, X: Float64Array.from([...test3.X, ...cal3.X]), Y: Float64Array.from([...test3.Y, ...cal3.Y]), ids: [...test3.ids, ...cal3.ids], roles: [...test3.roles, ...cal3.ids.map(() => "calibration")], sourceRows: [...test3.sourceRows, ...cal3.sourceRows] });
+      for (const [j, response] of numbers.responseNames.entries()) {
+        const table = await model.sampleDiagnostics(both, { response });
+        const column = (key, training) => table.rows.filter((row) => row.training === training).map((row) => row[key]);
+        const own = (values) => values.filter((_, k) => k % q3 === j);
+        near(`${name}, table`, "outlier table", column("cooksDistance", true), own(c.influence.cook), { columns: 1 });
+        near(`${name}, table`, "outlier table", column("studentizedResidual", true), own(c.influence.studentized), { columns: 1 });
+        near(`${name}, table`, "outlier table", column("studentizedResidual", false), own(c.influence.newStudentized), { columns: 1 });
+        near(`${name}, table`, "outlier table", column("leverage", false), c.influence.newLeverage, { columns: 1 });
+        near(`${name}, table`, "outlier table", column("t2", false), c.t2, { columns: 1 });
+        near(`${name}, table`, "outlier table", column("q", false), c.q, { columns: 1 });
+        near(`${name}, table`, "outlier table", column("predicted", false), own(c.path[A - 1]), { columns: 1 });
+        if (table.response !== response || !same(column("reference", false), list(own(test3.Y))) || !column("cooksDistance", false).every(Number.isNaN)) wrong.push(`${name}: the table of ${response} is of ${table.response}`);
+      }
       near(name, "R²", [await model.score(test3), await model.score(test3, { sampleWeights: numbers.sampleWeights })], [c.score, c.weightedScore], { columns: 1 });
       for (const [missingX, expected] of Object.entries(c.gapped ?? {})) {
         const { values } = await model.predictPath(holes, { missingX });
@@ -1002,11 +1052,11 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
 
   // What is still to come
-  const later = ["latentVariables", "latentDiagnostics", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "modelContributions"];
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "vip", "selectivityRatio", "dispose"].includes(name)).map(([name]) => name);
+  const later = ["latentDiagnostics", "modelContributions"];
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "vip", "selectivityRatio", "dispose"].includes(name)).map(([name]) => name);
   check(`the other ${later.length} methods of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
   for (const method of known) await refused(`${method}() is not here yet`, () => model[method](test3), "UNSUPPORTED_MODEL", `${method}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response("Glucose") for it.`);
 }
@@ -1051,6 +1101,439 @@ const q3 = numbers.responseNames.length;
     "summarizeWorkflow()": () => pw.summarizeWorkflow(model, three.cal), "challengeModel()": () => REFUSES.challengeModel(given), "A slope and bias correction": () => pw.biasCorrected(model).fit(three.cal),
   })) await refused(`${what} says which models it takes`, run, "SEVERAL_RESPONSES", words(what));
   await refused("... also correctBias()", () => pw.correctBias(model, three.cal), "SEVERAL_RESPONSES", words("A slope and bias correction"));
+}
+
+// ------------------------------------------------------------ what a model of several says of rows with references
+
+console.log("\nInner relations, influence and outliers of a model of several responses\n");
+/** The models of the engine's that learn each response by itself, by the name of their kind in the fixtures. */
+const LINEAR = { pcr: (options) => pw.pcr(options), mlr: (options) => pw.mlr(options) };
+{
+  // InnerRelationsDataTest.m, its data() and tolerances
+  const curves = (ts) => [ts.map((t) => [t, t * t, Math.sin(2 * t), Math.cos(3 * t), Math.exp(0.4 * t)]), ts.map((t) => [2 * t - 0.1 * t * t + 0.6 * Math.sin(2 * t), -t + 0.4 * Math.cos(3 * t)])];
+  const own = matrixData(...curves(Array.from({ length: 40 }, (_, i) => -1 + (2 * i) / 39)));
+  const held = matrixData(...curves([-0.91, -0.27, 0.37, 1.12]));
+  const wrong = [];
+  for (const algorithm of ["ikpls1", "ikpls2"]) for (const scale of [true, false]) {
+    const model = await fitted({ components: 3, scale, algorithm }, own);
+    const { yLoadings: Q } = await model.latentVariables();
+    const std = (j) => { const v = Array.from(own.Y).filter((_, k) => k % 2 === j); const m = v.reduce((a, b) => a + b) / 40; return [m, scale ? Math.sqrt(v.reduce((sum, x) => sum + (x - m) ** 2, 0) / 39) : 1]; };
+    const scales = [std(0), std(1)];
+    for (const [d, tolerance] of [[own, 2e-8], [held, 2e-9]]) {
+      const { scores: T } = await model.transform(d);
+      const expected = Array.from({ length: d.rows }, (_, i) => [0, 1, 2].map((c) => {
+        const left = scales.map(([m, sd], k) => (d.Y[2 * i + k] - m) / sd - Array.from({ length: c }, (__, a) => T[3 * i + a] * Q[3 * k + a]).reduce((a, b) => a + b, 0));
+        return (left[0] * Q[c] + left[1] * Q[3 + c]) / (Q[c] ** 2 + Q[3 + c] ** 2);
+      }));
+      const r = await model.plsInnerRelations(d);
+      if (!within(r.xScores.flatMap(list), list(T), 2e-11) || !within(r.yScores.flatMap(list), expected, tolerance, 2e-9) || !same([r.components, r.validComponents], [[1, 2, 3], [true, true, true]])) wrong.push(`${algorithm}, scale ${scale}, ${d.rows} rows`);
+    }
+  }
+  check("defaultScoresUseEarlierResponseResiduals and heldoutScoresUseOnlyTrainingFactors, both algorithms, centred and scaled", !wrong.length, wrong.join("; "));
+  const model = await fitted({ components: 3 }, own);
+  const [full, some] = [await model.plsInnerRelations(own), await model.plsInnerRelations(own, { components: [3, 1] })];
+  const picked = (rows) => rows.flatMap((row) => [row[2], row[0]]);
+  check("nonconsecutiveComponentsStillDeflateTheirPredecessors", same(some.components, [3, 1]) && ["xScores", "yScores", "residualYSSBefore", "residualYSSAfter", "responseLoadings"].every((key) => within(some[key].flatMap(list), picked(full[key]), 1e-13)));
+  const one = await model.plsInnerRelations(held.take([0]));
+  check("singletonMultiresponseRowsRemainOneSample", one.xScores.length === 1 && one.xScores[0].length === 3 && one.yScores[0].length === 3 && one.numResponses === 2);
+  const piped = await fitted({ components: 3 }, own, pw.standardScale());
+  const scaler = await pw.fitSteps([pw.standardScale()], own);
+  const inside = await (await fitted({ components: 3 }, await scaler.transform(own))).plsInnerRelations(await scaler.transform(held));
+  const outside = await piped.plsInnerRelations(held);
+  check("fittedPipelinePrefixIsAppliedWithoutRefitting", within(outside.xScores.flatMap(list), inside.xScores.map(list), 1e-12) && within(outside.yScores.flatMap(list), inside.yScores.map(list), 1e-12));
+  const flat = matrixData([[-1, -2], [-1, 2], [1, -2], [1, 2]], [[1, 5], [1, 5], [1, 5], [1, 5]]);
+  const none = await (await fitted({ components: 2 }, flat)).plsInnerRelations(flat);
+  check("zeroResponseComponentsAreExplicitlyUndefined, of two constant responses", same(none.validComponents, [false, false]) && none.yScores.every((row) => row.every(Number.isNaN)) && none.invalidReasons.every(Boolean) && none.residualYSSAfter.every((row) => row.every((v) => v === 0)));
+  for (const components of [[1, 1], [1, 4]]) await refused(`rejectsDuplicateOrOutOfRangeComponents: [${components}]`, () => model.plsInnerRelations(own, { components }), "INVALID_OPTION", undefined, "patworks:diagnostics:InvalidComponent");
+  await refused("rejectsResponseSizeMismatch: of the names, which find the responses here", () => model.plsInnerRelations(own.response("y1")), "UNKNOWN_RESPONSE", undefined, "patworks:data:UnknownResponse");
+}
+{
+  // NativeCooksDistanceTest.m and OutliersTest.m, by a deletion written out here
+  const theirs = JSON.parse(readFileSync(`${root}crates/patworks-core/tests/fixtures/diagnostics_patworks.json`, "utf8"));
+  const caseOf = (list_, name) => list_.find((c) => c.name === name);
+  const cook = (result, path) => result.perResponse[0].paths[path].rows.flatMap((_, i) => result.perResponse.map((of) => of.paths[path].rows[i].cooksDistance));
+  /** Solve the normal equations of the columns `D` (lists of rows) for each column of Y. */
+  const solve = (D, Y) => {
+    const p = D[0].length;
+    const M = Array.from({ length: p }, (_, a) => [...Array.from({ length: p }, (__, b) => D.reduce((sum, row) => sum + row[a] * row[b], 0)), ...Y[0].map((__, k) => D.reduce((sum, row, i) => sum + row[a] * Y[i][k], 0))]);
+    for (let a = 0; a < p; a++) {
+      const pivot = M.slice(a).reduce((best, row, i) => (Math.abs(row[a]) > Math.abs(M[best][a]) ? a + i : best), a);
+      [M[a], M[pivot]] = [M[pivot], M[a]];
+      for (let b = 0; b < p; b++) if (b !== a) { const f = M[b][a] / M[a][a]; M[b] = M[b].map((v, c) => v - f * M[a][c]); }
+    }
+    return M.map((row, a) => row.slice(p).map((v) => v / row[a]));
+  };
+  const times = (D, B) => D.map((row) => B[0].map((_, k) => row.reduce((sum, v, a) => sum + v * B[a][k], 0)));
+  const change = (P, R, s2, p) => P[0].map((_, k) => P.reduce((sum, row, i) => sum + (row[k] - R[i][k]) ** 2, 0) / (p * s2[k]));
+  const variance = (Y, P, df) => Y[0].map((_, k) => Y.reduce((sum, row, i) => sum + (row[k] - P[i][k]) ** 2, 0) / df);
+
+  const paths = caseOf(theirs.regressionInfluence, "plsPathMatchesDeletedCalibrationScoreRegressions");
+  const d = matrixData(paths.X, paths.Y);
+  const model = await fitted({ components: 2, scale: true }, d);
+  const got = await model.regressionInfluence(d);
+  const { scores } = await model.transform(d);
+  const byDeletion = (count) => {
+    const D = paths.X.map((_, i) => [1, ...scores.subarray(2 * i, 2 * i + count)]);
+    const P = times(D, solve(D, paths.Y));
+    const s2 = variance(paths.Y, P, D.length - count - 1);
+    return D.flatMap((_, i) => { const keep = (row, k) => k !== i; return change(P, times(D, solve(D.filter(keep), paths.Y.filter(keep))), s2, count + 1); });
+  };
+  const predicted = (await model.predict(d)).values;
+  check("plsPathMatchesDeletedCalibrationScoreRegressions: each response, 1 and 2 components", [1, 2].every((count) => within(cook(got, count - 1), byDeletion(count), paths.expect.cookAbsTol)) && got.threshold === 0.125 && same(got.perResponse[0].paths.map((path) => path.components), [1, 2]) && got.perResponse.every((of, j) => within(of.paths[1].rows.map((row) => row.fitted), list(predicted).filter((_, k) => k % 2 === j), paths.expect.predictionsAbsTol)));
+  check("... named, with what they share told once and in each", same([got.method, got.definition, got.responseNames, got.perResponse.map((of) => of.response), got.refitFailures], ["conditional", got.perResponse[1].definition, ["y1", "y2"], ["y1", "y2"], []]) && !("criticalValue" in got) && !("criticalValue" in got.perResponse[0]) && got.perResponse[0].paths[1].errorVariance !== got.perResponse[1].paths[1].errorVariance, JSON.stringify(Object.keys(got)));
+
+  // The cases with an mlr() or a pcr(), whose responses are fitted each by itself
+  const linear = theirs.regressionInfluence.filter((c) => c.model.kind in LINEAR && c.Y[0].length > 1);
+  const off = [];
+  for (const { name, model: { kind, ...options }, X, Y, expect, options: asked = {}, detector } of linear) {
+    const data_ = matrixData(X, Y);
+    const model_ = await P(LINEAR[kind](options)).fit(data_);
+    const result = await model_[detector ? "cooksDistance" : "regressionInfluence"](data_, asked);
+    const own = result.perResponse.map((of) => of.paths);
+    const wrong_ = [];
+    const holds = (what, ok) => ok || wrong_.push(what);
+    (expect.cooksDistance ?? []).forEach((rows, path) => holds("Cook's distance", within(cook(result, path), rows, expect.cookAbsTol)));
+    if (name === "pcrPathMatchesDeletedCalibrationScoreRegressions") {
+      const { scores: T } = await model_.transform(data_);
+      asked.components.forEach((count, path) => {
+        const D = X.map((_, i) => [1, ...T.subarray(3 * i, 3 * i + count)]);
+        const fit_ = times(D, solve(D, Y));
+        const s2_ = variance(Y, fit_, D.length - count - 1);
+        holds("Cook's distance by deletion", within(cook(result, path), D.flatMap((_, i) => { const keep = (row, k) => k !== i; return change(fit_, times(D, solve(D.filter(keep), Y.filter(keep))), s2_, count + 1); }), expect.cookAbsTol));
+      });
+    }
+    if (detector) {
+      const plain_ = await model_.regressionInfluence(data_, { components: asked.components });
+      holds("the detector's distances", asked.components.every((_, path) => same(list(cook(result, path)), list(cook(plain_, path)))) && result.criticalValue === expect.criticalValue && own.flat().every((path) => path.rows.every((row) => row.label === (row.cooksDistance > expect.criticalValue ? -1 : 1))));
+    }
+    if (expect.leverage) holds("leverage", own.every((paths_) => within(paths_[0].rows.map((row) => row.leverage), expect.leverage, expect.leverageAbsTol)));
+    if (expect.leverageSum) holds("sum of leverages", within(own.map((paths_) => paths_[0].rows.reduce((sum, row) => sum + row.leverage, 0)), own.map(() => expect.leverageSum), expect.leverageSumAbsTol));
+    if (expect.designRank) holds("rank", own.every((paths_) => paths_[0].designRank === expect.designRank[0]));
+    if (expect.residualDf) holds("degrees of freedom", own.every((paths_) => paths_[0].residualDf === expect.residualDf[0]));
+    if (kind === "pcr") holds("numbers of components", own.every((paths_) => same(paths_.map((path) => path.components), expect.counts)));
+    if (expect.perfectFit) holds("one response that is fitted exactly", same(own.map((paths_) => paths_[0].perfectFit), expect.perfectFit[0]) && own[0][0].rows.every((row) => Number.isNaN(row.cooksDistance)) && own[1][0].rows.every((row) => row.defined));
+    if (expect.allDefined) holds("defined", own.flat().every((path) => path.rows.every((row) => row.defined)));
+    if (expect.allStatus) holds("refits", own.flat().every((path) => path.rows.every((row) => row.refitStatus === expect.allStatus)) && result.method === "refit");
+    if (expect.definition) holds("definition", result.definition === expect.definition);
+    if (wrong_.length) off.push(`${name}: ${wrong_.join(", ")}`);
+  }
+  check(`its ${linear.length} cases with ${Object.keys(LINEAR).map((kind) => `${kind}()`).join(" or ")} and two responses`, linear.length === 9 && !off.length, off.join("\n         "));
+
+  const final = caseOf(theirs.regressionInfluence, "detectorDefaultSelectsFinalPathAndRequiresResponses");
+  const e = matrixData(final.X, final.Y);
+  const plain = await fitted({ components: 2 }, e);
+  const [detector, everyPath, strict] = [await plain.cooksDistance(e), await plain.regressionInfluence(e), await plain.cooksDistance(e, { threshold: 0.3, components: [1] })];
+  check("detectorDefaultSelectsFinalPathAndRequiresResponses, with the labels of each response", detector.criticalValue === 0.125 && same(list(cook(detector, 0)), list(cook(everyPath, 1))) && detector.perResponse.every((of) => of.paths.length === 1 && of.rows === of.paths[0].rows && of.rows.every((row) => row.label === (row.cooksDistance > 0.125 ? -1 : 1))) && detector.perResponse.some((of) => of.rows.some((row) => row.label === -1)) && strict.criticalValue === 0.3 && strict.threshold === 0.125 && same(list(cook(strict, 0)), list(cook(everyPath, 0))));
+
+  const piped = caseOf(theirs.regressionInfluence, "plsPipelineRefitsMatchIndependentManualPredictions");
+  const f = matrixData(piped.X, piped.Y);
+  const whole = await fitted({ components: 2 }, f, pw.standardScale());
+  const refit = await whole.regressionInfluence(f, { method: "refit", components: [2] });
+  const rowsOf = ({ values }) => Array.from({ length: f.rows }, (_, i) => [values[2 * i], values[2 * i + 1]]);
+  const all = rowsOf(await whole.predict(f));
+  const s2 = refit.perResponse.map((of) => of.paths[0].errorVariance);
+  const manual = [];
+  for (let i = 0; i < f.rows; i++) manual.push(change(all, rowsOf(await (await fitted({ components: 2 }, f.take([...f.ids.keys()].filter((k) => k !== i)), pw.standardScale())).predict(f)), s2, refit.perResponse[0].paths[0].designRank));
+  check("plsPipelineRefitsMatchIndependentManualPredictions: the scaler and the model refitted without each row", within(cook(refit, 0), manual, piped.expect.cookAbsTol) && refit.perResponse.every((of) => of.paths[0].rows.every((row) => row.refitStatus === "ok")) && refit.definition === "deleted-case-prediction-influence");
+  const two = await whole.regressionInfluence(f, { method: "refit", refitRows: ["s3", "s7"] });
+  check("... of the rows asked for alone the same", two.perResponse.every((of, j) => of.paths[1].rows.every((row, i) => ([2, 6].includes(i) ? row.cooksDistance === refit.perResponse[j].paths[0].rows[i].cooksDistance : Number.isNaN(row.cooksDistance) && row.refitStatus === "not-requested"))));
+  const refitted = await whole.sampleDiagnostics(new pw.Dataset({ ...f, roles: f.ids.map(() => "calibration") }), { method: "refit", response: 1 });
+  check("... and in the outlier table", same(refitted.rows.map((row) => row.cooksDistance), refit.perResponse[1].paths[0].rows.map((row) => row.cooksDistance)) && refitted.method === "refit");
+
+  const flatten = caseOf(theirs.studentizedResiduals, "studentizedMultipleResponsesFlattenSampleFirst");
+  const g = matrixData(flatten.X, flatten.Y);
+  const line = await fitted({ components: flatten.components }, g);
+  const at = (await line.predict(matrixData(flatten.new.X, flatten.new.residual))).values;
+  const news = matrixData(flatten.new.X, flatten.new.residual.map((row, i) => row.map((v, j) => v + at[2 * i + j])));
+  const studentized = await line.studentizedResiduals(g, { dataset: news });
+  check("studentizedMultipleResponsesFlattenSampleFirst", within(news.ids.flatMap((_, i) => studentized.perResponse.map((of) => of.rows[i].value)), flatten.new.expected, flatten.new.absTol ?? 1e-10) && same(studentized.responseNames, ["y1", "y2"]));
+  const values = studentized.perResponse.flatMap((of) => of.calibration.map((row) => row.value)).sort((a, b) => a - b);
+  const place = 0.95 * (values.length - 1);
+  const limit = values[Math.floor(place)] + (place % 1) * (values[Math.ceil(place)] - values[Math.floor(place)]);
+  check("the limit is one for all responses, the percentile of all their values", Math.abs(studentized.criticalValue - limit) < 1e-12 && studentized.perResponse.every((of) => of.criticalValue === studentized.criticalValue && of.calibration.every((row) => row.beyond === row.value > limit)) && studentized.perResponse[0].spread !== studentized.perResponse[1].spread && (await line.studentizedResiduals(g)).perResponse[1].rows === null);
+  await refused("Cook's distance is of the calibration rows (differentCohortOrResponseFitIsRejected)", () => plain.cooksDistance(new pw.Dataset({ ...e, Y: e.Y.map((v, k) => (k === 5 ? v + 1 : v)) })), "NOT_CALIBRATION", undefined, "patworks:diagnostics:InfluenceCalibrationOnly");
+}
+{
+  // The outlier table: which response, which rows need which references, and SampleDiagnosticsTest.m where it can have a second response
+  const both = new pw.Dataset({ ...cal3, X: Float64Array.from([...cal3.X, ...test3.X]), Y: Float64Array.from([...cal3.Y, ...test3.Y]), ids: [...cal3.ids, ...test3.ids], roles: [...cal3.ids.map(() => "calibration"), ...test3.ids.map(() => "test")], sourceRows: [...cal3.sourceRows, ...test3.sourceRows] });
+  const model = await fitted({ components: 4 }, cal3, pw.snv());
+  const [first, second, last] = [await model.sampleDiagnostics(both), await model.sampleDiagnostics(both, { response: "Lactate" }), await model.sampleDiagnostics(both, { response: 2 })];
+  check("the first response is that of the table when none is asked for, else the one by its name or place", same([first.response, second.response, last.response], numbers.responseNames) && same(second, await model.sampleDiagnostics(both, { response: 1 })) && second.rows.every((row, i) => row.reference === both.Y[3 * i + 1]));
+  check("T², Q and the leverage are the same for each", ["t2", "q", "leverage"].every((key) => same(first.rows.map((row) => row[key]), last.rows.map((row) => row[key]))) && same(first.limits, last.limits));
+  const residuals = await model.studentizedResiduals(cal3, { dataset: test3 });
+  check("studentizedResidualIsTheDetectors, and Cook's distance that of cooksDistance()", same(second.rows.map((row) => row.studentizedResidual), [...residuals.perResponse[1].calibration, ...residuals.perResponse[1].rows].map((row) => row.value)) && same(second.rows.slice(0, 26).map((row) => row.cooksDistance), (await model.cooksDistance(cal3)).perResponse[1].rows.map((row) => row.cooksDistance)));
+  const lacking = (...places) => new pw.Dataset({ ...both, Y: both.Y.map((v, k) => (places.includes(k) ? NaN : v)) });
+  const [here, there] = [await model.sampleDiagnostics(lacking(3 * 28 + 1), { response: "Lactate" }), await model.sampleDiagnostics(lacking(3 * 28 + 1))];
+  const [{ reference, predicted, residual, studentizedResidual, t2 }] = [here.rows[28]];
+  check("missingTestReferenceGivesNaN, of that response alone", [reference, residual, studentizedResidual].every(Number.isNaN) && predicted === second.rows[28].predicted && t2 === second.rows[28].t2 && same(there, first) && same(here.rows.filter((_, i) => i !== 28), second.rows.filter((_, i) => i !== 28)));
+  await refused("a training row needs the reference of every response", () => model.sampleDiagnostics(lacking(3 * 4 + 1)), "NON_FINITE", "Every training row needs a finite reference value of every response: C5.");
+  await refused("a response that is not there", () => model.sampleDiagnostics(both, { response: "Fat" }), "UNKNOWN_RESPONSE", 'No response is called "Fat" (Glucose, Lactate, Cells).');
+  await refused("... by its place", () => model.sampleDiagnostics(both, { response: 3 }), "UNKNOWN_RESPONSE", "There is no response 3, counted from 0 (Glucose, Lactate, Cells).");
+  await refused("... several at once", () => model.sampleDiagnostics(both, { response: ["Lactate", "Cells"] }), "INVALID_OPTION", 'response of sampleDiagnostics() must be the name of a response or its place, counted from 0; got ["Lactate","Cells"].');
+  await refused("... an option it does not have", () => model.sampleDiagnostics(both, { target: 1 }), "INVALID_OPTION");
+  const order = [2, 0, 1];
+  const turned = new pw.Dataset({ ...both, Y: both.Y.map((_, k) => both.Y[3 * Math.floor(k / 3) + order[k % 3]]), responseNames: order.map((j) => numbers.responseNames[j]), responseUnits: order.map((j) => numbers.responseUnits[j]) });
+  const turnedCal = turned.role("calibration");
+  check("the references are found by their names", same(await model.sampleDiagnostics(turned, { response: "Lactate" }), second) && same(await model.cooksDistance(turnedCal), await model.cooksDistance(cal3)) && same(await model.studentizedResiduals(turnedCal), await model.studentizedResiduals(cal3)) && same(await model.plsInnerRelations(turnedCal), await model.plsInnerRelations(cal3)));
+  for (const method of ["sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations"]) await refused(`${method}() needs all of them`, () => model[method](method === "sampleDiagnostics" ? both.response("Lactate") : cal3.response("Lactate")), "UNKNOWN_RESPONSE", `${method}() needs the references of all that the model predicts, 3 ("Glucose", "Lactate", "Cells"), and data has "Lactate". Give data with all of them.`);
+
+  // One response given three times: the numbers of its own model
+  const twice = (d) => new pw.Dataset({ ...d, Y: d.Y.map((_, k) => d.Y[k - (k % 3)]) });
+  const [many, one] = [await fitted({ components: 4 }, twice(cal3)), await fitted({ components: 4 }, cal3.response("Glucose"))];
+  const glucose = both.response("Glucose");
+  const alike = (a, b) => (typeof b === "number" ? Object.is(a, b) || Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)) : b !== null && typeof b === "object" ? Object.keys(b).every((key) => alike(a?.[key], b[key])) : a === b);
+  const [ownCal, ownTest] = [glucose.role("calibration"), glucose.role("test")];
+  const wrong = [];
+  for (const options of [{}, { method: "refit" }, { components: [2] }]) for (const method of ["regressionInfluence", "cooksDistance"]) {
+    const [a, b] = [await many[method](twice(cal3), options), await one[method](ownCal, options)];
+    if (!a.perResponse.every(({ response: _, ...of }) => alike(of, b) && same(Object.keys(of).sort(), Object.keys(b).sort()))) wrong.push(`${method}(${JSON.stringify(options)})`);
+  }
+  const [a, b] = [await many.studentizedResiduals(twice(cal3), { dataset: twice(test3) }), await one.studentizedResiduals(ownCal, { dataset: ownTest })];
+  // (three copies of each value: the percentile lies at another place among them)
+  if (!a.perResponse.every(({ response: _, criticalValue: _limit, ...of }) => ["calibration", "rows"].every((key) => alike(of[key].map((row) => row.value), b[key].map((row) => row.value))) && alike(of.spread, b.spread))) wrong.push("studentizedResiduals()");
+  for (const response of [0, 2]) {
+    const { response: _, ...table } = await many.sampleDiagnostics(twice(both), { response });
+    if (!alike(table, await one.sampleDiagnostics(glucose))) wrong.push(`sampleDiagnostics(${response})`);
+  }
+  // SampleDiagnosticsTest.m's rankDeficientPLSUsesItsStableComponentsThroughout: spectra of rank 2, a model asked for 3
+  const thin = Array.from({ length: 12 }, (_, i) => { const [u, v] = [Math.sin(i), Math.cos(1.7 * i)]; return [u, v, u + v, u - 2 * v, 3 * u]; });
+  const deficient = matrixData(thin, thin.map(([u, v], i) => Array(3).fill(2 * u - v + 0.1 * Math.sin(5 * i))), { roles: thin.map((_, i) => (i < 10 ? "calibration" : "test")) });
+  const [three_, single] = [deficient, deficient.response("y1")];
+  const [manyThin, oneThin] = [await fitted({ components: 3 }, three_.role("calibration")), await fitted({ components: 3 }, single.role("calibration"))];
+  const withoutQ = (table) => ({ ...table, rows: table.rows.map(({ reducedQ: _, ...row }) => row) }); // (Q is rounding here, over a limit of 0)
+  const { response: _named, ...thinTable } = await manyThin.sampleDiagnostics(three_, { response: "y2" });
+  if (thinTable.limits.stableComponents !== 2 || !alike(withoutQ(thinTable), withoutQ(await oneThin.sampleDiagnostics(single))) || !thinTable.rows.slice(0, 10).every((row) => Number.isFinite(row.cooksDistance))) wrong.push("sampleDiagnostics() of fewer stable components");
+  check("a response given three times has in each the numbers and the fields of its own model, to 1e-9", !wrong.length, wrong.join("; "));
+
+  // Rows that the model left out, and what it is given and read at once
+  const omitting = await fitted({ components: 3, missingY: "omit" }, new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => ([4, 30].includes(k) ? NaN : v)) }));
+  const gappy = lacking(4, 30);
+  const table = await omitting.sampleDiagnostics(gappy, { trainingRows: omitting.calibration.ids, response: "Cells" });
+  await refused("the rows a model left out are no training rows", () => omitting.sampleDiagnostics(gappy), "NON_FINITE", 'Every training row needs a finite reference value of every response: C2, C11. The model learned without such rows (missingY: "omit"): give those it learned from, { trainingRows: model.calibration.ids }.');
+  check("... and are judged as new ones beside them", table.rows.filter((row) => !row.training).length === 11 && Number.isFinite(table.rows[1].studentizedResidual) && Number.isNaN(table.rows[1].cooksDistance));
+  const changing = new pw.Dataset({ ...cal3, Y: cal3.Y.slice() });
+  const waiting = ["cooksDistance", "studentizedResiduals", "plsInnerRelations"].map((method) => model[method](changing));
+  changing.Y.fill(0);
+  const still = [await model.cooksDistance(cal3), await model.studentizedResiduals(cal3), await model.plsInnerRelations(cal3)];
+  check("the references are read when they are called", same(await Promise.all(waiting), still));
+}
+
+// ------------------------------------------------------------ models of each response by itself
+
+console.log("\nModels that learn each response by itself\n");
+{
+  const names = numbers.responseNames;
+  const channels = [2, 9, 17, 24, 30];
+  /** Each of them, what goes before it, and its methods that need no word of their own below. */
+  const TRIED = {
+    "pcr()": [[pw.snv(), pw.pcr({ components: 4 })], ["transform", "diagnostics", "latentDiagnostics", "modelContributions"]],
+    "pcr() without an intercept": [[pw.standardScale(), pw.pcr({ components: 3, fitIntercept: false, scale: true })], ["transform", "latentDiagnostics"]],
+    "mlr()": [[pw.selectFeatures({ features: channels }), pw.mlr()], []],
+    "mlr() on more channels than rows": [[pw.mlr({ scale: true })], []],
+    "lssvm()": [[pw.snv(), pw.lssvm()], []],
+    "lssvm() with the linear kernel": [[pw.lssvm({ kernel: "linear", gamma: 50 })], []],
+    "knnRegression()": [[pw.snv(), pw.knnRegression({ neighbors: 4, distanceWeight: "inverse" })], ["neighbors"]],
+    "knnRegression() by Mahalanobis distances": [[pw.knnRegression({ neighbors: 40, distance: "mahalanobis", distanceWeight: "squaredinverse" })], ["neighbors"]],
+  };
+  const both = new pw.Dataset({ ...cal3, X: Float64Array.from([...cal3.X, ...test3.X]), Y: Float64Array.from([...cal3.Y, ...test3.Y]), ids: [...cal3.ids, ...test3.ids], roles: [...cal3.ids.map(() => "calibration"), ...test3.ids.map(() => "test")], sourceRows: [...cal3.sourceRows, ...test3.sourceRows] });
+  const average = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+  const close = (a, b) => a.length === b.length && Array.from(a).every((v, i) => Object.is(v, b[i]) || Math.abs(v - b[i]) <= 1e-13 * Math.abs(b[i]));
+  const place = (values, j) => list(values).filter((_, k) => k % q3 === j);
+  /** Whether `a` has the fields of `b`, each to the last bit. */
+  const equal = (a, b) => same(Object.keys(a).sort(), Object.keys(b).sort()) && Object.keys(b).every((key) => inWords(a[key]) === inWords(b[key]));
+  const drop = (object, ...keys) => Object.fromEntries(Object.entries(object).filter(([key]) => !keys.includes(key)));
+  for (const [name, [steps, methods]] of Object.entries(TRIED)) {
+    const template = P(...steps);
+    const { op } = steps.at(-1);
+    const wrong = [];
+    const holds = (what, ok) => ok || wrong.push(what);
+    const all = await template.fit(cal3);
+    const ones = await Promise.all(names.map((one) => template.fit(cal3.response(one))));
+    const predicted = await all.predict(test3);
+    holds("its names and units", same([all.responseNames, all.responseUnits, predicted.cols, predicted.rows], [names, numbers.responseUnits, 3, 9]) && !("responseName" in all) && !("responseUnit" in all));
+    const HELD = ["responseName", "responseUnit", "responseNames", "responseUnits", "coef", "intercept", "details", "model", "preprocessor"];
+    holds("what it tells of the fit", equal(drop(all, ...HELD), drop(ones[0], ...HELD)));
+    const evaluated = await pw.evaluate(test3, predicted);
+    for (const [j, one] of ones.entries()) {
+      const [response, own] = [names[j], test3.response(names[j])];
+      holds("predictions", equal(predicted.response(response), await one.predict(own)));
+      if (all.coef) holds("coefficients", same(list(all.coef.subarray(j * one.coef.length, (j + 1) * one.coef.length)), list(one.coef)) && all.intercept[j] === one.intercept);
+      if (op === "LSSVM") holds("details", equal({ ...drop(all.details, "perResponse"), ...drop(all.details.perResponse[j], "response") }, one.details) && all.details.perResponse[j].response === response);
+      if (op === "pcr") {
+        const [path, ofOne] = [await all.predictPath(test3), await one.predictPath(own)];
+        holds("predictPath()", path.values.length === ofOne.values.length && ofOne.values.every((v, a) => same(place(path.values[a], j), list(v))));
+        const [latents, latentsOfOne] = [await all.latentVariables(), await one.latentVariables()];
+        holds("latentVariables()", equal(drop(latents, "scoreCoefficients", "responseNames"), drop(latentsOfOne, "scoreCoefficients")) && same(place(latents.scoreCoefficients, j), list(latentsOfOne.scoreCoefficients)) && same(latents.responseNames, names));
+        if (steps.at(-1).fitIntercept) for (const options of [{}, { method: "refit", confidence: 0.9 }]) {
+          const { response: of, ...table } = await all.sampleDiagnostics(both, { ...options, response });
+          holds("sampleDiagnostics()", of === response && equal(table, await one.sampleDiagnostics(both.response(response), options)));
+        }
+      }
+      if (all.coef) {
+        for (const [method, options] of [["regressionInfluence", {}], ["regressionInfluence", { method: "refit", refitRows: ["C3", "C9"] }], ["cooksDistance", { threshold: 0.3 }]]) {
+          const { perResponse, responseNames: _, ...shared } = await all[method](cal3, options);
+          const ofOne = await one[method](cal3.response(response), options);
+          holds(`${method}()`, equal(drop(perResponse[j], "response"), ofOne) && perResponse[j].response === response && Object.keys(shared).every((key) => inWords(shared[key]) === inWords(ofOne[key])));
+        }
+        const [d, ofOne] = [await all.predictionDiagnostics(test3), await one.predictionDiagnostics(own)];
+        holds("predictionDiagnostics()", same([place(d.predictions, j), place(d.residuals, j)], [list(ofOne.predictions), list(ofOne.residuals)]) && equal(drop(d.metrics[j], "response"), ofOne.metrics));
+      }
+    }
+    for (const method of methods) holds(`${method}()`, equal(await all[method](test3), await ones[0][method](test3.response(names[0]))));
+    if (all.coef) holds("score()", Math.abs((await all.score(test3)) - average(await Promise.all(ones.map((one, j) => one.score(test3.response(names[j])))))) <= 1e-13 && Math.abs((await all.score(test3)) - evaluated.r2) <= 1e-12);
+    const apart = await all.predict(holes, { onError: "row" });
+    for (const [j, one] of ones.entries()) holds('onError: "row"', equal(apart.response(names[j]), await one.predict(holes.response(names[j]), { onError: "row" })) && same(apart.failed.map(({ row }) => row), gapRows));
+
+    // Cross-validation, by the folds of one response
+    const weights = cal3.ids.map((_, i) => 1 + (i % 3));
+    for (const options of [{ folds: 5 }, { method: "kfold", folds: 4, seed: 3, scoring: "mae", weights, aggregation: "mean-fold" }]) {
+      const cv = await pw.crossValidate(template, cal3, options);
+      const own = [];
+      for (const one of names) own.push(await pw.crossValidate(template, cal3.response(one), options));
+      for (const [j, one] of own.entries()) {
+        holds("crossValidate()", equal(cv.predictions.response(names[j]), one.predictions) && close([cv.rmsePerResponse[j]], [one.rmse]) && same([cv.foldIds, cv.numFolds, cv.components], [one.foldIds, one.numFolds, one.components]) && same(cv.warnings.filter((text) => !text.startsWith("rmse is the mean")), one.warnings));
+        if (one.rmsecv) {
+          holds("... its curves", close(cv.rmsecvPerResponse[j], one.rmsecv) && close(cv.rmsecPerResponse[j], one.rmsec) && one.outOfFold.every((v, a) => same(place(cv.outOfFold[a], j), list(v))) && cv.outOfFold.length === one.outOfFold.length);
+          if (!options.scoring) holds("... its numbers of components", (cv.bestComponentsPerResponse?.[j] ?? null) === one.bestComponents);
+        } else holds("... without a curve", [cv.rmsecv, cv.rmsec, cv.bestComponents].every((v) => v === null) && !("outOfFold" in cv) && !("rmsecvPerResponse" in cv) && !("curveNote" in cv));
+      }
+      holds("... the means of them", close([cv.rmse], [average(own.map((one) => one.rmse))]) && (!cv.rmsecv || close(cv.rmsecv, own[0].rmsecv.map((_, a) => average(own.map((one) => one.rmsecv[a]))))) && (op === "pcr" ? options.scoring || cv.bestComponents === cv.rmsecv.indexOf(Math.min(...cv.rmsecv)) + 1 : cv.bestComponents === null));
+      if (options.scoring) holds("... its scores", close([cv.score, ...cv.foldScores], [average(own.map((one) => one.score)), ...own[0].foldScores.map((_, k) => average(own.map((one) => one.foldScores[k])))]));
+      else holds("... a warning of units", cv.warnings.some((text) => text.startsWith(op === "pcr" ? "rmse is the mean over responses in different units, so the one with the largest numbers decides it and bestComponents." : "rmse is the mean over responses in different units, so the one with the largest numbers decides it. ")));
+    }
+    // The report on one of them
+    const [report, ofOne] = [await pw.report.calibration(all, cal3, test3, { response: names[1] }), await pw.report.calibration(ones[1], cal3.response(names[1]), test3.response(names[1]))];
+    const tables = ({ files }) => Object.entries(files).filter(([file]) => file.endsWith(".csv"));
+    holds("report.calibration()", tables(ofOne).length > 3 && same(tables(report), tables(ofOne)) && same(report.metrics, ofOne.metrics) && same(report.checks, ofOne.checks));
+    const gateway = await pw.predictionGateway(all, { response: 1 });
+    holds("predictionGateway()", same(list((await gateway.predict(test3)).values), list((await (await pw.predictionGateway(ones[1])).predict(test3.response(names[1]))).values)));
+
+    // A search, a permutation test and a recipe
+    const options = { folds: 5 };
+    const cv = await pw.crossValidate(template, cal3, options);
+    const changed = (k) => P(...steps.slice(0, -1), op === "pcr" ? pw.pcr({ ...drop(steps.at(-1), "op", "version"), components: k }) : steps.at(-1));
+    const search = await pw.gridSearch(({ k }) => changed(k), { k: [1, 3] }, cal3, options);
+    holds("gridSearch()", close(search.results.map((r) => r.score), op === "pcr" ? [cv.rmsecv[0], cv.rmsecv[2]] : [cv.rmse, cv.rmse]) && search.bestEstimator.responseNames.length === 3 && search.numCrossValidations === (op === "pcr" ? 1 : 2));
+    const orders = [cal3.ids.map((_, i) => (i * 7) % 26)];
+    const shuffled = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => cal3.Y[3 * orders[0][Math.floor(k / 3)] + (k % 3)]) });
+    const test = await pw.permutationTest(template, cal3, { permutations: orders, cv: options });
+    holds("permutationTest()", close([test.observedStatistic, ...test.nullStatistics], [cv.rmse, (await pw.crossValidate(template, shuffled, options)).rmse]));
+    const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => changed(k), { k: [2] }, train, inner), cal3, { folds: 3 });
+    holds("nestedValidate()", close([nested.score], [(await pw.crossValidate(changed(2), cal3, { folds: 3 })).rmse]));
+    const opened = pw.openRecipe(JSON.stringify(pw.recipe({ study: new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") }), window: [1000, 1330], template })));
+    holds("a recipe", same(opened.recipe.input.responses.map((r) => r.name), names) && same(list((await (await opened.template.fit(cal3)).predict(test3)).values), list(predicted.values)));
+
+    // What it refuses
+    const refusal = async (what, run, code, start) => {
+      const error = await errorOf(run);
+      holds(`${what}: ${error?.code} ${error?.message}`, error?.code === code && error.message.startsWith(start));
+    };
+    const script = contract.scriptName(op);
+    await refusal("a missing reference", () => template.fit(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 13 ? NaN : v)) })), "NON_FINITE", `${script} needs a finite reference value of every response, and these rows lack one: C5. Leave them out with data.whereReferences().`);
+    await refusal("one row", () => template.fit(cal3.take([0])), op === "pcr" ? "COMPONENTS_UNAVAILABLE" : (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.code, (await errorOf(() => template.fit(cal3.take([0]).response(names[0]))))?.message);
+    await refusal("exportModel()", () => pw.exportModel(all), "UNSUPPORTED_EXPORT", op === "knnRegression" ? "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); a knnRegression pipeline cannot be exported." : 'exportModel() writes a pls() of several responses, and no other model of several yet: fit one for each response, template.fit(data.response("Glucose")), and export these.');
+    await refusal("limitOfDetection()", () => pw.limitOfDetection(all, cal3), "SEVERAL_RESPONSES", 'limitOfDetection() works with a model of one response so far, and this one has 3 ("Glucose", "Lactate", "Cells")');
+    await refusal("correctBias()", () => pw.correctBias(all, cal3), "SEVERAL_RESPONSES", "A slope and bias correction works with a model of one response so far");
+    for (const method of ["vip", "selectivityRatio"]) {
+      const [theirs, ours] = [await errorOf(() => ones[0][method]?.()), await errorOf(() => all[method]?.())];
+      holds(`${method}() is refused as with one response: ${ours?.message}`, theirs?.code === ours?.code && theirs?.message === ours?.message);
+    }
+    for (const method of ["studentizedResiduals", "plsInnerRelations", ...(op === "mlr" ? ["transform", "predictPath", "diagnostics", "latentVariables", "sampleDiagnostics", "latentDiagnostics", "modelContributions"] : [])]) {
+      const [theirs, ours] = [await errorOf(() => ones[0][method]?.(cal3.response(names[0]))), await errorOf(() => all[method]?.(cal3))];
+      holds(`${method}() is refused as with one response: ${ours?.message}`, theirs?.code === ours?.code && theirs?.message === ours?.message);
+    }
+    const waiting = all.predict(test3);
+    all.dispose();
+    all.dispose();
+    holds("dispose()", same(list((await waiting).values), list(predicted.values)));
+    await refusal("... after which it is gone", () => all.predict(test3), "STALE_HANDLE", "This fitted");
+    check(`${name}: of each response all that a model of it alone gives, and the refusals`, !wrong.length, [...new Set(wrong)].join("\n         "));
+  }
+
+  // NumPy, relative to the largest value of a response
+  const largest = {};
+  const far = [];
+  const numpy = (what, kind, actual, expected, tolerance = numbers.tolerance) => {
+    for (let j = 0; j < q3; j++) {
+      const [a, b] = [place(actual, j), expected.filter((_, k) => k % q3 === j)];
+      const off = Math.max(...a.map((v, i) => Math.abs(v - b[i]))) / Math.max(...b.map(Math.abs));
+      largest[kind] = Math.max(largest[kind] ?? 0, off);
+      if (!(off <= tolerance) || actual.length !== expected.length) far.push(`${what}, ${names[j]}: ${off}`);
+    }
+  };
+  const byRow = (rows) => rows[0].map((_, i) => rows.map((row) => row[i])).flat(); // (a list per response, turned)
+  const turned = (flat) => byRow(names.map((_, j) => list(flat).slice((j * flat.length) / q3, ((j + 1) * flat.length) / q3)));
+  const features = (at) => (at.length === numbers.channels ? [] : [pw.selectFeatures({ features: at })]);
+  for (const [k, c] of numbers.separate.pcr.entries()) {
+    const model = await P(pw.pcr({ components: A, fitIntercept: c.fitIntercept, scale: c.scale })).fit(cal3);
+    (await model.predictPath(test3)).values.forEach((v, a) => numpy(`pcr ${k}, ${a + 1} components`, "pcr()", v, c.path[a]));
+    numpy(`pcr ${k}, coefficients`, "pcr()", turned(model.coef), turned(c.coefficients));
+    if (c.fitIntercept) numpy(`pcr ${k}, intercepts`, "pcr()", model.intercept, c.intercept);
+    else if (!model.intercept.every((v) => v === 0)) far.push(`pcr ${k}: an intercept`);
+    if (!within(model.explainedVarianceRatio, c.explainedVarianceRatio, 1e-12)) far.push(`pcr ${k}: explainedVarianceRatio`);
+  }
+  for (const [k, c] of numbers.separate.mlr.entries()) {
+    const model = await P(...features(c.channels), pw.mlr({ fitIntercept: c.fitIntercept, scale: c.scale })).fit(cal3);
+    numpy(`mlr ${k}`, "mlr()", (await model.predict(test3)).values, c.predictions);
+    numpy(`mlr ${k}, coefficients`, "mlr()", turned(model.coef), turned(c.coefficients));
+    if (model.rank !== c.rank) far.push(`mlr ${k}: rank ${model.rank}, not ${c.rank}`);
+  }
+  for (const [k, c] of numbers.separate.lssvm.entries()) {
+    const model = await P(pw.lssvm({ kernel: c.kernel, gamma: c.gamma, kernelScale: c.kernelScale, scale: c.scale, degree: c.degree })).fit(cal3);
+    const { perResponse, fittedKernelScale } = model.details;
+    numpy(`lssvm ${k}`, "lssvm()", (await model.predict(test3)).values, c.predictions);
+    for (const key of ["alpha", "looResiduals"]) numpy(`lssvm ${k}, ${key}`, "lssvm()", byRow(perResponse.map((own) => own[key])), c[key]);
+    numpy(`lssvm ${k}, bias`, "lssvm()", perResponse.map((own) => own.bias), c.bias);
+    if (c.coefficients) {
+      // (Sums of the spectra times alpha, which is gamma = 50 times the residuals: what cancels costs digits that the predictions keep.)
+      numpy(`lssvm ${k}, coefficients`, "its coefficients", byRow(perResponse.map((own) => own.coef)), turned(c.coefficients), 1e-11);
+      const byCoef = test3.ids.flatMap((_, i) => perResponse.map(({ coef, intercept }) => coef.reduce((sum, b, v) => sum + b * test3.X[i * numbers.channels + v], intercept)));
+      numpy(`lssvm ${k}, its predictions by the coefficients (linearKernelGivesOriginalUnitCoefficients)`, "lssvm()", byCoef, c.predictions);
+    }
+    if (!(c.fittedKernelScale === null ? fittedKernelScale === null : Math.abs(fittedKernelScale / c.fittedKernelScale - 1) < 1e-13)) far.push(`lssvm ${k}: kernel scale ${fittedKernelScale}`);
+  }
+  for (const [k, c] of numbers.separate.knn.entries()) {
+    const model = await P(pw.knnRegression({ neighbors: c.neighbors, distance: c.distance, distanceWeight: c.distanceWeight, scale: c.scale })).fit(cal3);
+    numpy(`knn ${k}`, "knnRegression()", (await model.predict(test3)).values, c.predictions);
+    if (!same((await model.neighbors(test3)).neighbors, c.nearest.map((row) => row.map((i) => cal3.ids[i])))) far.push(`knn ${k}: other neighbours`);
+  }
+  check(`NumPy: ${Object.entries(largest).map(([kind, off]) => `${kind} ${off.toExponential(1)}`).join(", ")} of the largest value`, !far.length, far.join("\n         "));
+
+  // NativeMixturesTest.m, mlrMatchesIndependentInterceptLeastSquares; pcrAllComponentsAgreeWithMlr with a second response
+  const t = Array.from({ length: 9 }, (_, i) => i + 1);
+  const seven = t.slice(0, 7).map((v) => [v, Math.sin(v)]);
+  const exact = seven.map(([a, b]) => [2 + 3 * a - 2 * b, -1 + 4 * a + 0.5 * b]);
+  const line = matrixData(seven, exact);
+  const mlr = await P(pw.mlr()).fit(line);
+  check("mlrMatchesIndependentInterceptLeastSquares", within((await mlr.predict(line)).values, exact, 1e-11) && Math.abs((await mlr.score(line)) - 1) <= 1e-12 && within(mlr.coef, [3, -2, 4, 0.5], 1e-11) && within(mlr.intercept, [2, -1], 1e-11));
+  const waves = t.map((v) => [v, Math.sin(v), Math.cos(v)]);
+  const three_ = matrixData(waves, waves.map(([a, b, c]) => [2 + 3 * a - 2 * b + 0.5 * c, Math.sin(5 * a)]));
+  check("pcrAllComponentsAgreeWithMlr", within((await (await P(pw.pcr({ components: 3 })).fit(three_)).predict(three_)).values, list((await (await P(pw.mlr()).fit(three_)).predict(three_)).values), 1e-11));
+
+  // LSSVMTest.m, closedFormLeaveOneOutEqualsExplicitRefits, on data of its form (its random numbers are MATLAB's)
+  const X = Array.from({ length: 18 }, (_, i) => [2 * ((i * 0.618034 + 0.31) % 1) - 1, 2 * ((i * 0.754878 + 0.77) % 1) - 1]);
+  const pair = matrixData(X, X.map(([a, b], i) => [Math.sin(3 * a) + b + 0.05 * Math.sin(17 * i), a - 2 * b * b]));
+  const unlike = [];
+  for (const kernel of ["rbf", "polynomial", "linear"]) {
+    const template = P(pw.lssvm({ gamma: 3, kernel, kernelScale: 1.1, degree: 2, scale: false }));
+    const { perResponse } = (await template.fit(pair)).details;
+    const explicit = [];
+    for (let i = 0; i < 18; i++) {
+      const { values } = await (await template.fit(pair.take([...Array(18).keys()].filter((k) => k !== i)))).predict(pair.take([i]));
+      explicit.push([0, 1].map((j) => pair.Y[2 * i + j] - values[j]));
+    }
+    perResponse.forEach((own, j) => {
+      const left = explicit.map((row) => row[j]);
+      if (!within(own.looResiduals, left, 1e-9) || !within(own.looPredictions, left.map((v, i) => pair.Y[2 * i + j] - v), 1e-9) || !within([own.rmseLoo], [Math.sqrt(left.reduce((sum, v) => sum + v * v, 0) / 18)], 1e-9)) unlike.push(`${kernel}, ${own.response}`);
+    });
+  }
+  check("closedFormLeaveOneOutEqualsExplicitRefits, of both responses with three kernels", !unlike.length, unlike.join("; "));
+
+  // A dataset that is changed after the call
+  const changing = new pw.Dataset({ ...cal3, Y: cal3.Y.slice() });
+  const [before, promise] = [await P(pw.pcr({ components: 3 })).fit(cal3), P(pw.pcr({ components: 3 })).fit(changing)];
+  changing.Y.fill(0);
+  check("the references are read when fit() is called", same([list((await promise).coef), (await promise).intercept], [list(before.coef), before.intercept]));
 }
 
 // ------------------------------------------------------------ rows without a reference
@@ -1608,10 +2091,403 @@ console.log("\nCross-validation of several responses\n");
   await refused("an infinite reference", () => cv(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? Infinity : v)) }), { folds: 5 }, omit), "NON_FINITE");
   const few = await errorOf(() => cv(new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k > 8 ? NaN : v)) }), { folds: 5 }, omit));
   check("too few complete rows in a fold are said with the fold", /fold/i.test(few?.message ?? "") && few.code === "COMPONENTS_UNAVAILABLE", `${few?.code}: ${few?.message}`);
-  await refused("a step that takes one response", () => pw.crossValidate(P(pw.osc(), pw.pls({ components: 2 })), cal3, { folds: 5 }), "SEVERAL_RESPONSES");
+  await refused("a step that takes one response", () => pw.crossValidate(P(pw.intervalPLSSelector({ width: 10 }), pw.pls({ components: 2 })), cal3, { folds: 5 }), "SEVERAL_RESPONSES");
   await refused("a step that learns the references of all rows", () => pw.crossValidate(P(pw.osc(), pw.pls(omit)), lacking, { folds: 5 }), "NON_FINITE");
 }
 
+// ------------------------------------------------------------ steps that learn from all responses
+
+console.log("\nSteps that learn from all responses\n");
+const { steps: learned } = numbers;
+/** A pls() of three components behind `step`, fitted on the 26 rows of three responses. */
+const behind = (step, d = cal3) => P(step, pw.pls({ components: learned.components })).fit(d);
+const threefold = (d) => new pw.Dataset({ ...d.response(0), y: undefined, responseName: undefined, responseUnit: undefined, Y: Float64Array.from({ length: 3 * d.rows }, (_, k) => d.response(0).y[Math.floor(k / 3)]), responseNames: ["a", "b", "c"] });
+const reordered = cal3.response([2, 0, 1]);
+/** What a filter removes and a selector keeps, for one response, for it three times, and for three in another order: `read(model)` is the same for each pair. */
+const indifferent = async (what, step, read, tolerance = 1e-9) => {
+  const [one, thrice, all, turned] = await Promise.all([cal3.response(0), threefold(cal3), cal3, reordered].map(async (d) => read(await behind(step, d))));
+  check(`${what}: a response given three times is as that response, and the order of the responses is nothing to it`, near(thrice, one, tolerance) && near(turned, all, tolerance) && !near(all, one, 1e-3), JSON.stringify([one, thrice, all, turned].map((v) => v.slice(0, 4))));
+};
+const FILTERS = { wold: () => pw.osc({ numComponents: 2 }), sjoblom: () => pw.osc({ numComponents: 2, method: "sjoblom", tolerance: 1e-12, maxIterations: 20000 }), fearn: () => pw.osc({ numComponents: 2, method: "fearn" }), opls: () => pw.oplsFilter({ numComponents: 2 }), do: () => pw.directOrthogonalization({ numComponents: 2 }) };
+/** Lists of weights, one per component, with the largest value of each positive. */
+const signed = (lists) => lists.flatMap((w) => { const top = w.reduce((m, v) => (Math.abs(v) > Math.abs(m) ? v : m), 0); return list(w).map((v) => v * Math.sign(top)); });
+for (const c of learned.filters) {
+  const name = { opls: "oplsFilter()", do: "directOrthogonalization()" }[c.kind] ?? `osc({ method: "${c.kind}" })`;
+  const model = await behind(FILTERS[c.kind]());
+  const [filter] = model.filters;
+  const theirs = Array.from({ length: c.numComponents }, (_, k) => c.weights.filter((_, i) => i % c.numComponents === k));
+  const tolerance = c.kind === "sjoblom" ? 1e-9 : 1e-10; // (an iteration that ends at a change of 1e-12; the others lose a few digits in E'E, whose condition is that of E squared)
+  check(`${name} of three responses against NumPy: directions, share removed, predictions behind it`, near(signed(filter.weights), signed(theirs), tolerance) && near([filter.removedVarianceRatio], [c.removed], tolerance) && near((await model.predict(test3)).values, c.predictions, tolerance), JSON.stringify([filter.removedVarianceRatio, c.removed, list((await model.predict(test3)).values).slice(0, 3), c.predictions.slice(0, 3)]));
+  await indifferent(name, FILTERS[c.kind](), (m) => signed(m.filters[0].weights), c.kind === "sjoblom" ? 1e-8 : 1e-9);
+}
+{
+  // ProjectionTest directProjectionSupportsMultipleResponses: of [Y, 3 n], n without a part in Y, the last variable alone is removed.
+  const Y = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+  const [filter] = (await P(pw.directOrthogonalization(), pw.pls({ components: 1 })).fit(matrixData(Y.map((row, i) => [...row, [3, -3, -3, 3][i]]), Y))).filters;
+  check("directProjectionSupportsMultipleResponses", within(signed(filter.weights), [0, 0, 1], 1e-12) && within(signed(filter.loadings), [0, 0, 1], 1e-12));
+}
+for (const c of learned.covSel) {
+  const options = { topK: c.topK, scaleResponses: c.scaleResponses, ...(c.responseWeights ? { responseWeights: c.responseWeights } : {}) };
+  const alone = await pw.covSel(cal3, options);
+  const model = await behind(pw.covSelSelector(options));
+  check(`covSel() and covSelSelector() of three responses against NumPy, ${JSON.stringify(options)}`, same([alone.selectionOrder, model.selectors[0].selectionOrder, alone.responseNames], [c.order, c.order, numbers.responseNames]) && near(alone.contributions.flatMap(list), c.contributions, 1e-11) && near(alone.responseScale, c.responseScale) && near((await model.predict(test3)).values, c.predictions, 1e-10));
+  check("... and covSel() of the same numbers as responses", inWords({ ...alone, responseNames: 0 }) === inWords({ ...(await pw.covSel(cal3.response(1), { ...options, responses: { values: cal3.Y, rows: 26, cols: 3 } })), responseNames: 0 }));
+}
+{
+  await indifferent("covSelSelector()", pw.covSelSelector({ topK: 5 }), (m) => m.selectors[0].selectionOrder);
+  // CovSelSelectorTest, as it is written, on a dataset of two responses.
+  const H = [[1, 1, 1], [-1, 1, -1], [1, -1, -1], [-1, -1, 1], [1, 1, 1], [-1, 1, -1], [1, -1, -1], [-1, -1, 1]];
+  const problem = (Y) => matrixData(H.map(([a, b, c]) => [a, a, b, c, 1]), Y);
+  const both = problem(H.map(([a, b]) => [a, b]));
+  const found = await pw.covSel(both, { topK: 2, responseWeights: [4, 1] });
+  const kept = (await P(pw.covSelSelector({ topK: 2, responseWeights: [4, 1] }), pw.pls({ components: 1 })).fit(both)).selectors[0];
+  check("recoversEachResponseBandAndRejectsACollinearDuplicate", same([found.selectionOrder, kept.selectionOrder, kept.columns], [[0, 2], [0, 2], [0, 2]]) && within(found.contributions.flatMap(list), [4 * 8 / 7, 0, 0, 8 / 7], 1e-12));
+  const rank = "patworks:featureSelection:CovSelRank";
+  await refused("... its third wavelength", () => pw.covSel(both, { topK: 3 }), "RANK_DEFICIENT", undefined, rank);
+  const units = problem(H.map(([a, b]) => [a, 100 * b + 50]));
+  const [scaled, raw, onlyFirst] = await Promise.all([{ topK: 2, responseWeights: [2, 1] }, { topK: 2, scaleResponses: false }, { responseWeights: [1, 0] }].map((options) => pw.covSel(units, options)));
+  check("responseUnitsAndWeightsControlTheRanking", same([scaled.selectionOrder, raw.selectionOrder, onlyFirst.selectionOrder, onlyFirst.contributions[0][1]], [[0, 2], [2, 0], [0], 0]) && within(scaled.responseScale, [Math.sqrt(8 / 7), 100 * Math.sqrt(8 / 7)], 1e-12));
+  await refused("invalidWeightsConstantTargetsAndWidthGiveSpecificErrors: a weight for each", () => pw.covSel(both.response(0), { responseWeights: [0, 1] }), "INVALID_OPTION", undefined, "patworks:featureSelection:CovSelWeights");
+  await refused("... a weighted response that does not vary", () => pw.covSel(problem(H.map(([a]) => [a, 1])), { responseWeights: [0, 1] }), "CONSTANT_RESPONSE", undefined, "patworks:featureSelection:CovSelResponse");
+  await refused("... more wavelengths than there are", () => pw.covSel(both, { topK: 6 }), "RANK_DEFICIENT", undefined, rank);
+}
+{
+  const { mcuve } = learned;
+  const options = { numResamples: mcuve.numResamples, sampleFraction: mcuve.sampleFraction, seed: mcuve.seed, topK: mcuve.topK, numComponents: mcuve.numComponents };
+  const alone = await pw.mcuveSelect(cal3, { ...options, returnSamples: true });
+  const model = await behind(pw.mcuveSelector(options));
+  const [step] = model.selectors;
+  const flat = (lists) => lists.flatMap(list);
+  check("mcuveSelect() of three responses against NumPy: means, deviations and scores of each, the variables kept", near(flat(alone.coefficientMean), mcuve.mean, 1e-11) && near(flat(alone.coefficientSD), mcuve.sd, 1e-11) && near(flat(alone.responseScores), mcuve.scores, 1e-9) && same([alone.selected.columns, alone.responseNames], [mcuve.kept, numbers.responseNames]));
+  check("... the score of a variable is the best of its three", same(list(alone.scores), list(alone.scores).map((_, j) => Math.max(...alone.responseScores.map((row) => row[j])))));
+  check("... and mcuveSelector() gives the same in a pipeline, whose predictions are NumPy's", ["scores", "responseScores", "coefficientMean", "coefficientSD"].every((key) => inWords(step[key]) === inWords(alone[key])) && same(step.columns, mcuve.kept) && near((await model.predict(test3)).values, mcuve.predictions, 1e-10));
+  // scoresReproducePLSSlopesAndFindKnownSignal, with the rows it drew and a pls() of three responses.
+  const slopes = [];
+  for (const rows of alone.sampleRows) slopes.push(list((await P(pw.pls({ components: 2 })).fit(cal3.take(rows))).coef));
+  const mean = slopes[0].map((_, k) => meanOf(slopes.map((b) => b[k])));
+  const sd = mean.map((m, k) => Math.sqrt(slopes.reduce((sum, b) => sum + (b[k] - m) ** 2, 0) / (slopes.length - 1)));
+  check("scoresReproducePLSSlopes: the moments of the coefficients of pls() on the rows it drew", near(flat(alone.coefficientMean), mean, 1e-12) && near(flat(alone.coefficientSD), sd, 1e-12) && alone.sampleRows.every((rows) => rows.length === 20) && alone.sampleIds.length === 30);
+  await indifferent("mcuveSelector()", pw.mcuveSelector(options), (m) => m.selectors[0].scores, 1e-8);
+  // responsewiseScoresIncludeMultipleResponses, on data of its form (its random numbers are MATLAB's).
+  const next = normals(77);
+  const X = Array.from({ length: 80 }, () => [...Array.from({ length: 5 }, next), 0]);
+  const y = X.map((row) => 4 * row[2] + 0.02 * next());
+  const f = await pw.mcuveSelect(matrixData(X, X.map((row, i) => [y[i], 10 * row[1] + 0.001 * row[0], 1])), { topK: 2, numComponents: 2, numResamples: 20 });
+  check("responsewiseScoresIncludeMultipleResponses", same([f.responseScores.length, f.responseScores[0].length, list(f.responseScores[2]), f.selected.columns, "sampleRows" in f], [3, 6, [0, 0, 0, 0, 0, 0], [1, 2], false]));
+  await refused("no response that varies", () => pw.mcuveSelect(matrixData(X, X.map(() => [1, 2]))), "SELECTION_FAILED", undefined, "patworks:featureSelection:MonteCarloResponse");
+}
+for (const c of numbers.moreSteps.eisc) {
+  const step = pw.eisc({ order: c.order, method: c.method });
+  const fitted = await pw.fitStep(step, cal3);
+  const told = await fitted.details(test3);
+  const flat = (lists) => lists.flatMap(list);
+  // (The constituents of the three have sizes five decades apart: each by its own largest value.)
+  const each = fitted.properties.FittedConstituents.every((row, j) => { const wanted = c.constituents.slice(j * cal3.cols, (j + 1) * cal3.cols); const size = Math.max(...wanted.map(Math.abs)); return near(list(row).map((v) => v / size), wanted.map((v) => v / size), 1e-10); });
+  check(`eisc() of three responses against NumPy, order ${c.order}, ${c.method}: a constituent for each, the corrected spectra and their numbers, predictions behind it`, each && fitted.properties.FittedConstituents.length === 3 && near((await fitted.transform(test3)).X, c.corrected, 1e-11) && near(told.multiplicative, c.multiplicative, 1e-11) && near(flat(told.polynomial), c.polynomial, 1e-10) && near(flat(told.constituent).map((v, k) => v / c.constituent[k]), c.constituent.map(() => 1), 1e-7) && near((await (await behind(step)).predict(test3)).values, c.predictions, 1e-10));
+}
+{
+  const corrected = async (d) => list((await (await pw.fitStep(pw.eisc({ order: 1 }), d)).transform(test3)).X);
+  const [one, thrice, all, turned] = await Promise.all([cal3.response(0), threefold(cal3), cal3, reordered].map(corrected));
+  check("eisc(): a response given three times is as that response, and the order of the responses is nothing to it", near(thrice, one, 1e-10) && near(turned, all, 1e-10) && !near(all, one, 1e-4));
+  // pinv() of the references and of the constituents: what adds nothing new to them changes nothing.
+  const pair = cal3.response(["Glucose", "Cells"]);
+  const sum = new pw.Dataset({ ...pair, Y: Float64Array.from({ length: 78 }, (_, k) => [pair.Y[2 * Math.floor(k / 3)], pair.Y[2 * Math.floor(k / 3) + 1], pair.Y[2 * Math.floor(k / 3)] + pair.Y[2 * Math.floor(k / 3) + 1]][k % 3]), responseNames: ["Glucose", "Cells", "Sum"], responseUnits: ["", "", ""] });
+  check("... nor is one that is the sum of the others", near(await corrected(sum), await corrected(pair), 1e-9));
+  await refused("... and it needs every reference", () => pw.fitStep(pw.eisc(), new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) })), "NON_FINITE");
+  await refused("... at least one", () => pw.fitStep(pw.eisc(), new pw.Dataset({ ...cal3, Y: cal3.Y.map(() => NaN) })), "MISSING_RESPONSE", undefined, "patworks:preprocessing:MissingResponse");
+  const given = await Promise.all([cal3, cal3.response(0)].map(async (d) => list((await (await pw.fitStep(pw.eisc({ constituentSpectra: [list(cal3.X.slice(0, 34))] }), d)).transform(test3)).X)));
+  check("... unless it is given the constituents, which are then all it takes", same(...given));
+}
+const selecting = (c) => ({ method: c.method, supportModel: pw.pls({ components: c.components, scale: c.scale }), ...(c.topK ? { topK: c.topK } : {}) });
+for (const c of numbers.moreSteps.foldPLS) {
+  const model = await behind(pw.foldPLSSelector(selecting(c)));
+  const [kept] = model.selectors;
+  check(`foldPLSSelector() of three responses against NumPy, ${c.method} of ${c.components} components${c.scale ? ", scaled" : ""}: a score for each channel, those kept, predictions behind it`, near(list(kept.scores).map((v, j) => v / c.scores[j]), c.scores.map(() => 1), 1e-9) && same(kept.columns, c.kept) && near((await model.predict(test3)).values, c.predictions, 1e-10), JSON.stringify([list(kept.scores).slice(0, 4), c.scores.slice(0, 4), kept.columns, c.kept]));
+  const alone = await pw.plsSelectionWorkflow({ method: c.method, numComponents: c.components, scale: c.scale, ...(c.topK ? { topK: c.topK } : {}) })(cal3, {});
+  check("... and plsSelectionWorkflow() makes that choice, with these scores", same([alone.selectedIndices, list(alone.featureScores), alone.method], [kept.columns, list(kept.scores), c.method]));
+}
+for (const method of ["vip", "sr", "coefficient"]) await indifferent(`foldPLSSelector({ method: "${method}" })${method === "coefficient" ? ", but for the root of three" : ""}`, pw.foldPLSSelector({ method, topK: 9, supportModel: pw.pls({ components: 3, scale: true }) }), (m) => { const s = m.selectors[0]; const top = Math.max(...s.scores); return list(s.scores).map((v) => v / top); }, 1e-8);
+{
+  // FoldPLSSelectorTest supportsMultipleRegressionResponses: the scores of VIPSelector and SRSelector for the supporting model, here from what pls() tells of it.
+  const t = Array.from({ length: 24 }, (_, i) => i + 1);
+  const X = t.map((v) => [Math.sin(v / 3), Math.cos(v / 4), Math.sin(v / 7), Math.cos(v / 2), Math.sin(v / 5), v / 24]);
+  const d = matrixData(X, X.map((x) => [2 * x[0] - x[1] + 0.25 * x[2], 2 * x[1] - x[3]]));
+  const support = await P(pw.pls({ components: 2 })).fit(d);
+  const { xWeights: w, yLoadings: q, xScores } = await support.latentVariables();
+  const sumOf = (n, f) => Array.from({ length: n }, (_, i) => f(i)).reduce((sum, v) => sum + v, 0);
+  const share = [0, 1].map((a) => sumOf(2, (k) => q[k * 2 + a] ** 2) * sumOf(24, (i) => xScores[i * 2 + a] ** 2));
+  const vip = X[0].map((_, j) => Math.sqrt((6 * sumOf(2, (a) => share[a] * w[j * 2 + a] ** 2)) / (share[0] + share[1])));
+  // The projection on the two scores X b, which are made orthogonal first.
+  const E = X.map((row) => row.map((v, j) => v - meanOf(X.map((x) => x[j]))));
+  const [first_, second] = [0, 1].map((k) => E.map((row) => sumOf(6, (j) => row[j] * support.coef[k * 6 + j])));
+  const dot = (a, b) => sumOf(24, (i) => a[i] * b[i]);
+  const along = dot(first_, second) / dot(first_, first_);
+  const basis = [first_, second.map((v, i) => v - along * first_[i])];
+  const sr = X[0].map((_, j) => { const x = E.map((row) => row[j]); const explained = basis.reduce((sum, u) => sum + dot(u, x) ** 2 / dot(u, u), 0); return explained / (dot(x, x) - explained); });
+  for (const [method, wanted] of Object.entries({ vip, sr })) {
+    const [kept] = (await P(pw.foldPLSSelector({ method, threshold: 1 }), pw.pls({ components: 1 })).fit(d)).selectors;
+    check(`supportsMultipleRegressionResponses, ${method}`, near(kept.scores, wanted, 1e-10) && same(kept.columns, wanted.flatMap((v, j) => (v > 1 ? [j] : []))), JSON.stringify([list(kept.scores), wanted]));
+  }
+  const flat = matrixData(X, X.map((x) => [x[0], 5]));
+  const [beside, alone] = await Promise.all([flat, flat.response(0)].map(async (data) => (await P(pw.foldPLSSelector({ method: "coefficient", topK: 2 }), pw.pls({ components: 1 })).fit(data)).selectors[0]));
+  check("a response that does not vary adds nothing", near(beside.scores, alone.scores, 1e-12) && same(beside.columns, alone.columns));
+  // Of three shares that add up to 100 two are independent: the third adds rounding to the projection, not a direction.
+  const shares = matrixData(X, X.map((x) => [30 + 5 * x[0] + x[4], 40 + 3 * x[1] - x[3]].flatMap((v, k, both) => (k ? [v, 100 - both[0] - v] : [v]))));
+  const [plain, other] = await Promise.all([shares, shares.response([2, 0, 1])].map(async (data) => (await P(pw.foldPLSSelector({ method: "sr", topK: 3, supportModel: pw.pls({ components: 4 }) }), pw.pls({ components: 1 })).fit(data)).selectors[0]));
+  check("shares that add up to 100 have the ratios of two directions", near(other.scores, plain.scores, 1e-8) && Math.max(...plain.scores) < 1e6, JSON.stringify([list(plain.scores), list(other.scores)]));
+  await refused("... and where none varies nothing is kept", () => P(pw.foldPLSSelector(), pw.pls({ components: 1 })).fit(matrixData(X, X.map(() => [1, 2]))), "INVALID_STEP");
+  await refused("... more channels than there are", () => P(pw.foldPLSSelector({ topK: 7 }), pw.pls({ components: 1 })).fit(d), "INVALID_STEP");
+  await refused("... a supporting model with more components than channels", () => P(pw.foldPLSSelector({ supportModel: pw.pls({ components: 7 }) }), pw.pls({ components: 1 })).fit(d), "INVALID_STEP");
+}
+{
+  const { stability } = numbers.moreSteps;
+  const selector = pw.plsSelectionWorkflow({ numComponents: stability.numComponents, topK: stability.topK });
+  const found = await pw.selectionStability(selector, cal3, { resamples: stability.resamples });
+  check("selectionStability() of three responses against NumPy: how often each channel is taken on given subsets", near(found.selectionFrequency, stability.frequency, 1e-15) && found.successfulResamples === 8);
+  const drawn = await pw.selectionStability(selector, cal3, { numResamples: 6, seed: 4 });
+  const each = [];
+  for (const rows of drawn.trainIndices) each.push((await P(pw.foldPLSSelector({ topK: stability.topK }), pw.pls({ components: 1 })).fit(cal3.take(rows))).selectors[0].columns);
+  check("... and on drawn ones it is foldPLSSelector() fitted on each", same(drawn.supports.map((mask) => list(mask).flatMap((v, j) => (v ? [j] : []))), each));
+  const own = await pw.selectionStability(async (train) => (await pw.covSel(train, { topK: 4 })).selectionOrder, cal3, { numResamples: 6 });
+  check("... a function of one's own gets the rows with all their responses", own.selectedCounts.every((n) => n === 4));
+  await refused("... every one of which it needs", () => pw.selectionStability(selector, new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) }), { numResamples: 3 }), "NON_FINITE");
+}
+for (const c of learned.samples) {
+  const picked = await pw.selectSamples(cal3, { on: "y", count: c.count, scale: c.scale, method: c.method });
+  // (PATworks' order of the first two is that of their rows; the others are as they are picked.)
+  check(`selectSamples() on three responses against distances in NumPy, ${c.method}${c.scale ? ", scaled" : ""}`, same(picked.order, c.order.map((i) => `C${i + 1}`)), picked.order.join());
+}
+{
+  // The same as rows of any matrix: PATworks' function knows no responses.
+  const asSpectra = matrixData(numbers.Y.reduce((rows, v, k) => (k % 3 ? rows.at(-1).push(v) : rows.push([v]), rows), []), numbers.Y.flatMap((v, k) => (k % 3 ? [] : [[v]])));
+  const [references, spectra] = await Promise.all([[cal3, "y"], [asSpectra, "x"]].map(([d, on]) => pw.selectSamples(d, { on, count: 9, scale: true })));
+  check("... they are the rows it chooses of a matrix of these numbers", same(references.positions, spectra.positions));
+  const lacks = new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 7 ? NaN : v)) });
+  await refused("... a row that lacks one of them", () => pw.selectSamples(lacks, { on: "y", count: 4 }), "NON_FINITE", "These rows have missing or infinite reference values: C3.");
+  check("... and one that is no candidate may", (await pw.selectSamples(lacks, { on: "y", count: 4, included: lacks.ids.filter((id) => id !== "C3") })).ids.length === 4);
+  for (const [what, run] of Object.entries({ "covSel()": () => pw.covSel(lacks), "mcuveSelect()": () => pw.mcuveSelect(lacks), "a step in a pipeline": () => behind(pw.oplsFilter(), lacks), "a step before a model without references": () => P(pw.oplsFilter(), pw.oneClassSvm()).fit(lacks) })) await refused(`${what} needs every reference`, run, "NON_FINITE");
+}
+{
+  // The routes: every fold, deletion and order of the references fits the step anew, on all responses.
+  const LEARNING = { osc: () => pw.osc({ numComponents: 1 }), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), covSelSelector: () => pw.covSelSelector({ topK: 5 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 12, topK: 12 }), eisc: () => pw.eisc({ order: 1 }), foldPLSSelector: () => pw.foldPLSSelector({ topK: 12 }), featureUnion: () => pw.featureUnion([["all", "passthrough"], ["picked", [pw.snv(), pw.covSelSelector({ topK: 3 })]]]) };
+  const AFTER = { pls: () => pw.pls({ components: 3 }), pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), kernelPls: () => pw.kernelPls({ components: 3 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), simpls: () => pw.pls({ components: 3, algorithm: "simpls" }) };
+  const foldIds = cal3.ids.map((_, i) => i % 5);
+  const design = partition(foldIds);
+  const wrong = [];
+  for (const [name, step] of Object.entries(LEARNING)) {
+    for (const [last, model] of Object.entries(AFTER)) {
+      const template = P(pw.standardScale(), step(), model());
+      const cv = await pw.crossValidate(template, cal3, { foldIds });
+      if (!same(list(cv.predictions.values), inOrder(await byHand(template, cal3, design), design, 3))) wrong.push(`${name}, ${last}`);
+    }
+    const search = await pw.gridSearch(({ components }) => P(step(), pw.pls({ components })), { components: [1, 2, 3] }, cal3, { foldIds });
+    const { rmsecv } = await pw.crossValidate(P(step(), pw.pls({ components: 3 })), cal3, { foldIds });
+    if (!near(search.results.map(({ score }) => score), list(rmsecv))) wrong.push(`${name}, gridSearch()`);
+  }
+  check(`crossValidate() and gridSearch() behind ${Object.keys(LEARNING).join(", ")} give what fit() and predict() give of each fold, to the last bit`, !wrong.length, wrong.join("; "));
+  for (const [name, held] of Object.entries(learned.heldOut)) check(`crossValidate() with ${name}() fitted in each fold, against NumPy`, near((await pw.crossValidate(P(LEARNING[name](), pw.pls({ components: 3 })), cal3, { foldIds })).predictions.values, held, 1e-10));
+  for (const [name, cook] of Object.entries(learned.cook)) {
+    const model = await behind(LEARNING[name]());
+    const { perResponse, refitFailures } = await model.regressionInfluence(cal3, { method: "refit", components: [3] });
+    const table = await model.sampleDiagnostics(cal3, { method: "refit", response: "Cells", trainingRows: cal3.ids });
+    check(`Cook's distances from fits without each row, ${name}() among what is refitted, against NumPy`, !refitFailures.length && near(cal3.ids.flatMap((_, i) => perResponse.map(({ paths }) => paths[0].rows[i].cooksDistance)), cook, 1e-9) && near(table.rows.map((row) => row.cooksDistance), cook.filter((_, k) => k % 3 === 2), 1e-9), JSON.stringify([refitFailures.slice(0, 1), perResponse[0].paths[0].rows[0].cooksDistance, cook[0]]));
+  }
+  // pcr() and mlr() have a model for each response, and the steps before them all learn from the three.
+  for (const [last, components] of [["pcr", 4], ["mlr", 6]]) {
+    const template = P(LEARNING.covSelSelector(), AFTER[last]());
+    const model = await template.fit(cal3);
+    const { perResponse } = await model.regressionInfluence(cal3, { method: "refit", refitRows: ["C3", "C9"] });
+    const all = (await model.predict(cal3)).values;
+    const distance = async (row) => {
+      const without = (await (await template.fit(cal3.take(rowsOf(cal3).filter((i) => i !== row)))).predict(cal3)).values;
+      return [0, 1, 2].map((j) => {
+        const of = (f) => rowsOf(cal3).reduce((sum, i) => sum + f(i * 3 + j), 0);
+        return of((k) => (all[k] - without[k]) ** 2) / ((components * of((k) => (cal3.Y[k] - all[k]) ** 2)) / (26 - components));
+      });
+    };
+    check(`${last}() behind covSelSelector(): Cook's distances are those of fit() without the row`, near([2, 8].flatMap((row) => perResponse.map(({ paths }) => paths.at(-1).rows[row].cooksDistance)), [...(await distance(2)), ...(await distance(8))], 1e-9), JSON.stringify([perResponse.map(({ paths }) => paths.at(-1).rows[2].cooksDistance), await distance(2)]));
+  }
+  // Whole rows of references are moved, and the step sees them so.
+  const template = P(LEARNING.covSelSelector(), AFTER.pls());
+  const orders = [cal3.ids.map((_, i) => 25 - i), cal3.ids.map((_, i) => (i * 7) % 26)];
+  const moved = await pw.permutationTest(template, cal3, { permutations: orders, cv: { foldIds, scoring: "r2" } });
+  const each = [];
+  for (const order of [rowsOf(cal3), ...orders]) each.push((await pw.crossValidate(template, new pw.Dataset({ ...cal3, Y: Float64Array.from(cal3.Y, (_, k) => cal3.Y[order[Math.floor(k / 3)] * 3 + (k % 3)]) }), { foldIds, scoring: "r2" })).score);
+  check("permutationTest() behind such a step is crossValidate() of the shuffled references", near([moved.observedStatistic, ...moved.nullStatistics], each), JSON.stringify([moved.observedStatistic, list(moved.nullStatistics), each]));
+  const nested = await pw.nestedValidate((d) => pw.gridSearch(({ topK }) => P(pw.covSelSelector({ topK }), pw.pls({ components: 2 })), { topK: [3, 6] }, d, { folds: 3 }), cal3, { folds: 4 });
+  check("nestedValidate() chooses how many wavelengths serve all three", nested.predictions.cols === 3 && nested.predictions.values.every(Number.isFinite));
+
+  // A model without references behind such a step.
+  const detector = await P(LEARNING.covSelSelector(), pw.oneClassSvm()).fit(cal3);
+  check("a model that learns no references may stand behind such a step", same(detector.selectors[0].selectionOrder, (await pw.covSel(cal3, { topK: 5 })).selectionOrder) && (await detector.predict(test3)).labels.length === 9);
+  const given = P(LEARNING.osc(), pw.cls({ pureSpectra: [0, 1].map((i) => list(cal3.X.slice(i * 34, (i + 1) * 34))), component: 0, algorithm: "ls" }));
+  check("... also cls() with given spectra, which is not scored against several", (await (await given.fit(cal3)).predict(test3)).values.length === 9 && (await errorOf(() => pw.crossValidate(given, cal3, { foldIds }))).code === "SEVERAL_RESPONSES");
+
+  // (check_export.mjs runs the exported program of one.)
+  const study = new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") });
+  const text = JSON.stringify(pw.recipe({ study, window: [cal3.axis[0], cal3.axis[cal3.cols - 1]], template: P(pw.covSelSelector({ topK: 5, responseWeights: [1, 2, 1] }), pw.pls({ components: 3 })) }));
+  const opened = pw.openRecipe(text);
+  check("a recipe with such a step opens as it was", same(list((await (await opened.template.fit(cal3)).predict(test3)).values), list((await (await P(pw.covSelSelector({ topK: 5, responseWeights: [1, 2, 1] }), pw.pls({ components: 3 })).fit(cal3)).predict(test3)).values)));
+}
+
+// ------------------------------------------------------------ models that learn all responses another way
+
+console.log("\nKernel PLS, locally weighted PLS and SIMPLS of all responses\n");
+const { joint } = numbers;
+/** Numbers against others, each response (`cols` beside each other) by its own largest value. */
+const alike = (got, wanted, tolerance, cols = 3) => {
+  const size = Array.from({ length: cols }, (_, j) => Math.max(...wanted.filter((_v, k) => k % cols === j).map(Math.abs)));
+  return near(Array.from(got, (v, k) => v / size[k % cols]), wanted.map((v, k) => v / size[k % cols]), tolerance);
+};
+/** Rows of LocalKernelModelsTest's linearData, with a second response made as the first one. */
+const linearRows = (steps) => steps.map((t) => Array.from({ length: 12 }, (_, j) => { const v = j + 1; return Math.sin((0.37 * t * v) / 12 + 0.2 * v) + 0.3 * Math.cos(0.9 * t + 0.5 * v) + (0.05 * t) / 30; }));
+const linearX = linearRows(Array.from({ length: 30 }, (_, i) => i + 1));
+const linear2 = matrixData(linearX, linearX.map((x, i) => [x.reduce((sum, v, j) => sum + v * (1 - (1.5 * j) / 11), 0) + 0.02 * Math.sin(2.3 * (i + 1)), x[3] - 2 * x[8] + 0.02 * Math.cos(1.7 * (i + 1))]));
+const linearNew = matrixData(linearRows([1.5, 2.5, 3.5, 4.5, 5.5, 6.5]), Array.from({ length: 6 }, () => [0, 0]));
+const valuesOf = async (model, d, test = test3) => list((await (await P(model).fit(d)).predict(test)).values);
+/** A response given three times, and the responses in another order. */
+const sameModel = async (what, model, tolerance = 1e-9) => {
+  const [one, thrice, all, turned] = await Promise.all([cal3.response(0), threefold(cal3), cal3, reordered].map((d) => valuesOf(model, d)));
+  check(`${what}: a response given three times is as that response, and the order of the responses changes only their order`, alike(thrice, one.flatMap((v) => [v, v, v]), tolerance) && alike(turned, all.map((_, k) => all[3 * Math.floor(k / 3) + [2, 0, 1][k % 3]]), tolerance));
+};
+for (const c of joint.kernelPls) {
+  const model = await P(pw.kernelPls({ components: c.components, kernel: c.kernel, kernelScale: c.kernelScale, scale: c.scale })).fit(cal3);
+  const { details: d } = model;
+  const both = pw.datasets.stack([new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") }), test3]);
+  const tables = [];
+  for (const response of numbers.responseNames) tables.push(await model.sampleDiagnostics(both, { response }));
+  // (The dual coefficients are made with the inverse of T'KU: the last components of a smooth kernel cost digits.)
+  check(`kernelPls() of three responses against NumPy, ${c.kernel}, ${c.kernelScale}${c.scale ? ", scaled" : ""}: scores with their signs, dual coefficients, predictions`, near([d.fittedKernelScale], [c.fittedKernelScale]) && near(d.xScores.flat(), c.xScores, 1e-9) && d.dualCoefficients.every((row, j) => alike(row, c.dualCoefficients.slice(26 * j, 26 * (j + 1)), 1e-8, 1)) && alike((await model.predict(test3)).values, c.predictions, 1e-10) && near((await model.transform(test3)).scores, c.newScores, 1e-9) && near(d.yMean, [0, 1, 2].map((j) => meanOf(list(cal3.Y).filter((_, k) => k % 3 === j)))) && d.numComponentsFitted === c.components);
+  check("... and sampleDiagnostics() of each response: leverage, which is the same for all, and studentized residuals", tables.every((t, j) => t.response === numbers.responseNames[j] && t.modelKind === "kernelpls" && near(t.rows.map((row) => row.leverage), c.leverage, 1e-9) && near(t.rows.map((row) => row.studentizedResidual), c.studentized.filter((_, k) => k % 3 === j), 1e-7)), JSON.stringify([tables[1].rows[3], c.leverage[3], c.studentized[10]]));
+}
+{
+  await sameModel("kernelPls()", pw.kernelPls({ components: 4 }));
+  // kernelPLSTakesTheLeadingModeOfSeveralResponses, as it is written.
+  const [u, v] = [[1, -1, 1, -1], [1, 1, -1, -1]];
+  const rows = (...columns) => u.map((_, i) => columns.map((column) => column[i]));
+  const scaled = (column, by) => column.map((x) => by * x);
+  const one = pw.kernelPls({ components: 1, kernel: "linear" });
+  const fitAll = async (X, Y) => { const d = matrixData(X, Y); const model = await P(one).fit(d); return [list((await model.predict(d)).values), model.details]; };
+  const zero = rows([0, 0, 0, 0], v).flat();
+  const [mode] = await fitAll(rows(u, scaled(v, 2)), rows(scaled(u, 1.25), v));
+  const [orthogonal] = await fitAll(rows(v), rows(scaled(u, 1.25), v));
+  const Q = [scaled(u, 0.5), scaled(v, 0.5)];
+  const [near_, { xScores }] = await fitAll(rows(scaled(Q[0], Math.sqrt(1.001)), Q[1]), rows(Q[0].map((x, i) => x + Q[1][i]), Q[0].map((x, i) => x - Q[1][i])));
+  check("kernelPLSTakesTheLeadingModeOfSeveralResponses: the leading mode, one beside a response without a part in the spectra, and two that differ by 0.1 percent", within(mode, zero, 1e-13) && within(orthogonal, zero, 1e-13) && within(near_, Q[0].flatMap((x) => [x, x]), 1e-11) && xScores.reduce((sum, [t], i) => sum + t * Q[0][i], 0) > 0, JSON.stringify([mode, orthogonal, near_]));
+  // kernelPLSWithLinearKernelIsPLS, with two responses.
+  const off = [];
+  for (const components of [1, 2, 3, 4]) for (const d of [linearNew, linear2]) if (!within(await valuesOf(pw.kernelPls({ components, kernel: "linear" }), linear2, d), await valuesOf(pw.pls({ components }), linear2, d), 1e-8)) off.push(components);
+  // (With scale: true pls() scales the responses too, which counts where there are several: they are given scaled.)
+  const standard = (d) => { const Y = [0, 1].map((k) => list(linear2.Y).filter((_, i) => i % 2 === k)); const [m, s] = [Y.map(meanOf), Y.map((y) => Math.sqrt(y.reduce((sum, x) => sum + (x - meanOf(y)) ** 2, 0) / (y.length - 1)))]; return new pw.Dataset({ ...d, Y: d.Y.map((x, i) => (x - m[i % 2]) / s[i % 2]) }); };
+  if (!within(await valuesOf(pw.kernelPls({ components: 2, scale: true, kernel: "linear" }), standard(linear2), linearNew), await valuesOf(pw.pls({ components: 2, scale: true }), standard(linear2), linearNew), 1e-8)) off.push("scaled");
+  check("kernelPLSWithLinearKernelIsPLS, with two responses", !off.length, off.join());
+  const model = await P(pw.kernelPls({ components: 3 })).fit(cal3);
+  const T = model.details.xScores;
+  check("kernelPLSScoresAreOrthonormalAndTransformMatches", within([0, 1, 2].flatMap((a) => [0, 1, 2].map((b) => T.reduce((sum, t) => sum + t[a] * t[b], 0))), [1, 0, 0, 0, 1, 0, 0, 0, 1], 1e-10) && within((await model.transform(cal3)).scores, T.flat(), 1e-8));
+  await refused("exportModel() does not write it, of one response or of several", () => pw.exportModel(model), "UNSUPPORTED_EXPORT", "exportModel() takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, or a fitted pca(), alone or as the last of fitSteps(); a KernelPLS pipeline cannot be exported. (patworks:io:UnsupportedExport)");
+  await refused("spectra that are all equal", () => P(pw.kernelPls({ components: 1 })).fit(new pw.Dataset({ ...cal3, X: cal3.X.map((_, k) => cal3.X[k % 34]) })), "FIT_FAILED", undefined, "patworks:regression:ZeroKernel");
+  const same_ = new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => k % 3) });
+  await refused("... and responses that do not vary", () => P(pw.kernelPls({ components: 1 })).fit(same_), "FIT_FAILED", undefined, "patworks:regression:ZeroKernel");
+  const cal = new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") });
+  await refused("sampleDiagnostics() of a response it does not have", () => model.sampleDiagnostics(cal, { response: 3 }), "UNKNOWN_RESPONSE");
+  await refused("... with a training row that lacks one of them", () => model.sampleDiagnostics(new pw.Dataset({ ...cal, Y: cal.Y.map((v_, k) => (k === 7 ? NaN : v_)) })), "NON_FINITE", "Every training row needs a finite reference value of every response: C3.");
+  check("... names the first where none is asked for", (await model.sampleDiagnostics(cal)).response === "Glucose");
+}
+for (const c of joint.locallyWeightedPls) {
+  const model = await P(pw.locallyWeightedPls({ components: c.components, numNeighbors: c.numNeighbors ?? Infinity, localization: c.localization ?? Infinity, distanceSpace: c.distanceSpace, distance: c.distance, numGlobalComponents: c.numGlobalComponents, scale: c.scale })).fit(cal3);
+  const d = await model.localDetails(test3);
+  const predicted = await model.predict(test3);
+  check(`locallyWeightedPls() of three responses against NumPy, ${c.distanceSpace}, ${c.distance}, ${c.numNeighbors ?? "all"} rows${c.scale ? ", scaled" : ""}: neighbours, weights, predictions`, same(d.neighbors, c.neighbors.map((rows) => rows.map((i) => cal3.ids[i]))) && near(d.weights.flatMap(list), c.weights, 1e-10) && alike(predicted.values, c.predictions, 1e-10) && same([list(d.predictions), d.responseNames, predicted.responseNames], [list(predicted.values), numbers.responseNames, numbers.responseNames]) && d.numComponentsUsed.every((n) => n === c.components));
+}
+{
+  await sameModel("locallyWeightedPls()", pw.locallyWeightedPls({ components: 3, numNeighbors: 14, distanceSpace: "x" }));
+  // lwplsWithEqualWeightsIsGlobalPLS, with two responses.
+  const off = [];
+  const pairs = [[{ components: 3, localization: Infinity, distanceSpace: "x" }, { components: 3 }], [{ components: 3, localization: 1e12 }, { components: 3 }]];
+  for (const [local, whole] of pairs) if (!within(await valuesOf(pw.locallyWeightedPls(local), linear2, linearNew), await valuesOf(pw.pls(whole), linear2, linearNew), 1e-8)) off.push(JSON.stringify(local));
+  check("lwplsWithEqualWeightsIsGlobalPLS, with two responses", !off.length, off.join());
+  const alone = await P(pw.locallyWeightedPls({ components: 2, numNeighbors: 10, localization: 0.5 })).fit(linear2);
+  const d = await alone.localDetails(linearNew);
+  check("lwplsNeighboursAndWeights, with two responses", d.predictions.length === 12 && d.neighbors.every((row) => row.length === 10) && d.weights.every((row) => Math.max(...row) === 1) && d.effectiveNumNeighbors.every((n) => n <= 10 + 1e-12) && d.numComponentsUsed.every((n) => n === 2));
+  const flat = await P(pw.locallyWeightedPls({ components: 2, distanceSpace: "x" })).fit(new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => k % 3) }));
+  check("responses that do not vary are predicted as they are", within((await flat.predict(test3)).values, list(test3.Y.map((_, k) => k % 3)), 1e-15) && (await flat.localDetails(test3)).numComponentsUsed.every((n) => n === 0));
+  await refused("sampleDiagnostics() is not defined for it", () => flat.sampleDiagnostics(cal3), "UNSUPPORTED_MODEL", undefined, "patworks:diagnostics:UnsupportedModel");
+}
+// (Unscaled, the third response decides the directions, and what is left for the first after five of them is small: its coefficients of six lose a digit more than the predictions.)
+for (const c of joint.simpls) {
+  const model = await P(pw.pls({ components: A, scale: c.scale, algorithm: "simpls" })).fit(cal3);
+  const { values: path } = await model.predictPath(test3);
+  const latents = await model.latentVariables();
+  const signs = Array.from({ length: A }, (_, a) => Math.sign(latents.xWeights.reduce((sum, v, k) => sum + (k % A === a ? v * c.latents.xWeights[k] : 0), 0)));
+  const off = Object.entries(c.latents).filter(([key, wanted]) => !alike(key.startsWith("explained") ? latents[key] : latents[key].map((v, k) => v * signs[k % A]), wanted, 1e-10, key.startsWith("explained") ? 1 : A)).map(([key]) => key);
+  check(`pls({ algorithm: "simpls" }) of three responses against NumPy${c.scale ? ", scaled" : ""}: predictions with 1 to ${A} components, coefficients, latent variables`, path.every((v, a) => alike(v, c.path[a], 1e-11)) && Array.from({ length: 3 }, (_, j) => alike(model.coef.slice(34 * j, 34 * (j + 1)), c.coefficients.slice(34 * j, 34 * (j + 1)), 1e-10, 1)).every(Boolean) && !off.length && latents.algorithm === "simpls", off.join(", "));
+  const other = await valuesOf(pw.pls({ components: 4, scale: c.scale }), cal3);
+  check("... another model than PLS2 from the second component on", !alike(path[3], other, 1e-6) && alike(path[0], await valuesOf(pw.pls({ components: 1, scale: c.scale }), cal3), 1e-12));
+}
+{
+  await sameModel('pls({ algorithm: "simpls" })', pw.pls({ components: 4, algorithm: "simpls" }));
+  // regressionSolversPrecisionAndSpecializedModels and dsplsMatchesIKPLSWhileProvidingOrthonormalScores, on these data (theirs are MATLAB's random numbers).
+  const off = [];
+  for (const scale of [false, true]) {
+    const [ik, ds] = await Promise.all(["ikpls1", "dspls"].map((algorithm) => P(pw.pls({ components: A, scale, algorithm })).fit(cal3)));
+    const [a, b] = await Promise.all([ik, ds].map((m) => m.latentVariables()));
+    const [first_, second] = [(await ik.predictPath(test3)).values, (await ds.predictPath(test3)).values];
+    if (!second.every((v, k) => alike(v, list(first_[k]), 1e-11)) || !near(b.explainedXVarianceRatio, a.explainedXVarianceRatio) || !near(b.explainedYVarianceRatio, a.explainedYVarianceRatio)) off.push(`dspls, ${scale}`);
+    const { xScores: t } = await (await P(pw.pls({ components: A, scale, algorithm: "simpls" })).fit(cal3)).latentVariables();
+    for (const [name, T] of [["dspls", b.xScores], ["simpls", t]]) for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (Math.abs(rowsOf(cal3).reduce((sum, r) => sum + T[r * A + i] * T[r * A + j], 0) - (i === j)) > 1e-12) off.push(`${name}, T'T`);
+  }
+  check('"dspls" is the model of "ikpls1", and both have orthonormal scores', !off.length, off.join("; "));
+  // simplsWeightsOrthonormaliseItsDirections, on these data.
+  const { xWeights: W, xRotations: R } = await (await P(pw.pls({ components: 4, algorithm: "simpls" })).fit(cal3)).latentVariables();
+  const product = (F, G) => Array.from({ length: 16 }, (_, k) => cal3.axis.reduce((sum, _x, j) => sum + F[j * 4 + (k >> 2)] * G[j * 4 + (k % 4)], 0));
+  const U = product(W, R);
+  const size = Math.max(...U.map(Math.abs));
+  check("simplsWeightsOrthonormaliseItsDirections", within(product(W, W), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 1e-12) && U.every((v, k) => (k >> 2 > k % 4 ? Math.abs(v) <= 1e-12 * size : k >> 2 < k % 4 || v > 0)) && R.every((v, k) => Math.abs(v - [0, 1, 2, 3].reduce((sum, a) => sum + W[(k >> 2) * 4 + a] * U[a * 4 + (k % 4)], 0)) <= 1e-12 * size));
+  // AuditModelFixesTest: data in small units have the same model.
+  const s = Array.from({ length: 10 }, (_, i) => i + 1);
+  const X = s.map((v) => [Math.sin(v) + 0.1 * v, Math.cos(1.7 * v) + 0.1 * v]);
+  const Y = X.map(([a, b], i) => [a + 2 * b, -a + 0.5 * b + 0.05 * Math.sin(3 * s[i]), 0.3 * a * a]);
+  const small = [];
+  for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+    const [plain, tiny] = await Promise.all([1, 1e-5].map((unit) => P(pw.pls({ components: 2, algorithm })).fit(matrixData(X.map((x) => x.map((v) => unit * v)), Y.map((y) => y.map((v) => unit * v))))));
+    if (!within(tiny.coef, list(plain.coef), 1e-10 * Math.max(...plain.coef.map(Math.abs))) || tiny.maxStableComponents !== plain.maxStableComponents) small.push(algorithm);
+  }
+  check("small units change no coefficient, with more responses than variables", !small.length, small.join());
+
+  // What reads a model by its scores is not told how long they are.
+  const [ik, ds] = await Promise.all(["ikpls1", "dspls"].map((algorithm) => P(pw.snv(), pw.pls({ components: 4, algorithm, storeCovariance: true })).fit(cal3)));
+  const cal = new pw.Dataset({ ...cal3, roles: cal3.ids.map(() => "calibration") });
+  const told = await Promise.all([ik, ds].map(async (m) => [
+    ...(await m.diagnostics(test3)).rows.flatMap(({ t2, q, dmodx }) => [t2, q, dmodx]),
+    ...(await m.regressionInfluence(cal3)).perResponse.flatMap(({ paths }) => paths.at(-1).rows.map((row) => row.cooksDistance)),
+    ...(await m.sampleDiagnostics(cal, { response: "Cells" })).rows.flatMap((row) => [row.leverage, row.studentizedResidual, row.t2, row.q]),
+    ...(await m.studentizedResiduals(cal3)).perResponse.map((one) => one.criticalValue),
+  ]));
+  check('T², Q, influence and residuals of "dspls" are those of "ikpls1"', near(told[1], told[0], 1e-9) && told[0].length > 200);
+  const bare = await Promise.all(["ikpls1", "dspls"].map((algorithm) => P(pw.pls({ components: 4, algorithm, storeCovariance: true })).fit(cal3)));
+  for (const missingX of ["pmp", "tsr"]) { const [a, b] = await Promise.all(bare.map((m) => m.predict(holes, { missingX }))); check(`... and so are the predictions of rows with gaps, "${missingX}"`, alike(b.values, list(a.values), 1e-10)); }
+  const gappy = new pw.Dataset({ ...cal3, X: cal3.X.map((v, k) => (k % 41 === 7 ? NaN : v)) });
+  const filled_ = await Promise.all(["ikpls1", "dspls", "simpls"].map(async (algorithm) => P(pw.pls({ components: 3, missingX: "em", algorithm })).fit(gappy)));
+  const predictions = await Promise.all(filled_.map(async (m) => list((await m.predict(test3)).values)));
+  check('missingX: "em" fills the gaps with the algorithm that is asked for', alike(predictions[1], predictions[0], 1e-8) && !alike(predictions[2], predictions[0], 1e-7) && filled_.every((m) => m.imputation.converged));
+
+  // A refit without a row is one by the same algorithm.
+  const template = P(pw.pls({ components: 3, algorithm: "simpls" }));
+  const model = await template.fit(cal3);
+  const { perResponse } = await model.regressionInfluence(cal3, { method: "refit", components: [3], refitRows: ["C3", "C9"] });
+  const all = (await model.predict(cal3)).values;
+  const wanted = [];
+  for (const row of [2, 8]) {
+    const without = (await (await template.fit(cal3.take(rowsOf(cal3).filter((i) => i !== row)))).predict(cal3)).values;
+    for (const j of [0, 1, 2]) { const of = (f) => rowsOf(cal3).reduce((sum, i) => sum + f(i * 3 + j), 0); wanted.push(of((k) => (all[k] - without[k]) ** 2) / ((4 * of((k) => (cal3.Y[k] - all[k]) ** 2)) / 22)); }
+  }
+  check('Cook\'s distances of "simpls" by refits are those of fit() without the row', near([2, 8].flatMap((row) => perResponse.map(({ paths }) => paths.at(-1).rows[row].cooksDistance)), wanted, 1e-9), JSON.stringify([perResponse.map(({ paths }) => paths.at(-1).rows[2]?.cooksDistance), wanted]));
+
+  const constant = await P(pw.pls({ components: 2, algorithm: "simpls" })).fit(new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => k % 3) }));
+  check("responses that do not vary leave no component, which is said", constant.maxStableComponents === 0 && constant.coef.every((v) => v === 0) && constant.warnings.length === 1);
+  const text = JSON.stringify(pw.recipe({ study: cal, window: [cal3.axis[0], cal3.axis.at(-1)], template }));
+  check("a recipe keeps the algorithm", same(list((await (await pw.openRecipe(text).template.fit(cal3)).predict(test3)).values), list((await model.predict(test3)).values)));
+}
 // ------------------------------------------------------------ searches
 
 console.log("\nSearches with several responses, and with rows without a reference\n");
@@ -1690,10 +2566,10 @@ console.log("\nSearches with several responses, and with rows without a referenc
   check("randomSearch() gives its candidates the scores that gridSearch() gives them", near(scoresOf(drawn), drawn.candidateIndices.map((k) => scoresOf(all)[k])) && drawn.bestOriginalIndex === drawn.candidateIndices[drawn.bestIndex]);
 
   // Candidates that do not take the references fail alone
-  const mixed = await pw.gridSearch(({ model }) => P(model === "pls" ? pw.pls({ components: 2 }) : model === "pcr" ? pw.pcr({ components: 2 }) : pw.huberPls({ components: 1 })), { model: ["pcr", "pls", "huber"] }, cal3, { folds: 4 });
-  check("a model that takes one response fails, and says so", same(mixed.results.map((r) => [r.status, r.errorCode]), [["failed", "SEVERAL_RESPONSES"], ["passed", null], ["failed", "SEVERAL_RESPONSES"]]) && mixed.bestIndex === 1 && mixed.results[0].errorMessage.startsWith("pcr() works with one response so far") && mixed.results[2].errorMessage.startsWith("huberPls() takes one response"), JSON.stringify(mixed.results.map((r) => r.errorMessage)));
-  await refused("... and where it is the only one, the search", () => pw.gridSearch(({ k }) => P(pw.pcr({ components: k })), { k: [1, 2] }, cal3, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 2 candidates failed. First failure [SEVERAL_RESPONSES]: pcr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)');
-  await refused("a model of pure spectra, which learns none: its score needs one", () => pw.gridSearch(({ algorithm }) => P(pw.cls({ pureSpectra: pure, component: 0, algorithm })), { algorithm: ["ls"] }, three.cal, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 1 candidates failed. First failure [SEVERAL_RESPONSES]: This dataset has 3 responses ("Moisture", "Protein", "Fat"), and y is that of one: choose it with data.response("Moisture"). (patworks:modelSelection:NoSuccessfulCandidates)');
+  const mixed = await pw.gridSearch(({ model }) => P(model === "pls" ? pw.pls({ components: 2 }) : model === "svr" ? pw.svr() : pw.huberPls({ components: 1 })), { model: ["svr", "pls", "huber"] }, cal3, { folds: 4 });
+  check("a model that takes one response fails, and says so", same(mixed.results.map((r) => [r.status, r.errorCode]), [["failed", "SEVERAL_RESPONSES"], ["passed", null], ["failed", "SEVERAL_RESPONSES"]]) && mixed.bestIndex === 1 && mixed.results[0].errorMessage.startsWith("svr() works with one response so far") && mixed.results[2].errorMessage.startsWith("huberPls() takes one response"), JSON.stringify(mixed.results.map((r) => r.errorMessage)));
+  await refused("... and where it is the only one, the search", () => pw.gridSearch(({ k }) => P(pw.svr({ epsilon: k })), { k: [1, 2] }, cal3, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 2 candidates failed. First failure [SEVERAL_RESPONSES]: svr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)');
+  await refused("a model of pure spectra, which learns none: its score needs one", () => pw.gridSearch(({ algorithm }) => P(pw.cls({ pureSpectra: pure, component: 0, algorithm })), { algorithm: ["ls"] }, three.cal, { folds: 4 }), "NO_SUCCESSFUL_CANDIDATES", 'All 1 candidates failed. First failure [SEVERAL_RESPONSES]: cls() with given spectra predicts one value of a spectrum, and this dataset has 3 ("Moisture", "Protein", "Fat"): give it the one to compare with, data.response("Moisture"). (patworks:modelSelection:NoSuccessfulCandidates)');
   const needs = await pw.gridSearch(({ missingY }) => P(pw.pls({ components: 2, missingY })), { missingY: ["error", "omit"] }, gappy, { folds: 4 });
   check("a pls() that needs every reference fails where rows lack one, beside one that leaves them out", same(needs.results.map((r) => [r.status, r.errorCode]), [["failed", "NON_FINITE"], ["passed", null]]), JSON.stringify(needs.results.map((r) => r.errorMessage)));
   // (one response has the words it had; of several they say what to do)
@@ -1808,7 +2684,7 @@ console.log("\nA permutation test of several responses\n");
   check("... and give back a nested validation as it is", whole.scoring === "rmse" && whole.nullStatistics.length === 1);
 
   await refused("every reference is needed", () => pw.permutationTest(P(pw.pls({ components: 2, missingY: "omit" })), new pw.Dataset({ ...cal3, Y: cal3.Y.map((v, k) => (k === 10 ? NaN : v)) }), { numPermutations: 2 }), "NON_FINITE", `Y must contain finite responses or labels in sample rows. These rows lack one: ${cal3.ids[3]}. Leave them out with data.whereReferences(). (patworks:modelSelection:ResponseSize)`, "patworks:modelSelection:ResponseSize");
-  await refused("a model that takes one response says so", () => pw.permutationTest(P(pw.pcr({ components: 2 })), cal3, { numPermutations: 2 }), "SEVERAL_RESPONSES", 'pcr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several.');
+  await refused("a model that takes one response says so", () => pw.permutationTest(P(pw.svr()), cal3, { numPermutations: 2 }), "SEVERAL_RESPONSES", 'svr() works with one response so far, and this dataset has 3 ("Glucose", "Lactate", "Cells"): give it data.response("Glucose"). PATworks takes several.');
   const units = 'The statistic is the mean RMSE over responses in different units, so the one with the largest numbers decides the p-value. With cv: { scoring: "r2" } each counts alike; data.response("Glucose") tests one alone.';
   check("a mean RMSE over different units is warned of, where it was not asked for", result.warnings.includes(units) && !(await pw.permutationTest(template, cal3, { cv: { ...cv, scoring: "rmse" }, numPermutations: 1 })).warnings.includes(units), JSON.stringify(result.warnings));
 }
@@ -1837,7 +2713,7 @@ console.log("\nA recipe of several responses\n");
   check("one of a classifier is that of the data with one response", kinds[0] === kinds[1] && !kinds[0].includes("Protein"));
   const mixture = pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })) });
   check("one of a model that learns no number names none", mixture.input.response === null && !("responses" in mixture.input) && !("requires" in mixture));
-  await refused("a model that takes one response says so", () => pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.pcr({ components: 2 })) }), "SEVERAL_RESPONSES", 'pcr() works with one response so far, and this dataset has 3 ("Moisture", "Protein", "Fat"): give it data.response("Moisture"). PATworks takes several.');
+  await refused("a model that takes one response says so", () => pw.recipe({ study: three.cal, window: [1000, 1390], template: P(pw.svr()) }), "SEVERAL_RESPONSES", 'svr() works with one response so far, and this dataset has 3 ("Moisture", "Protein", "Fat"): give it data.response("Moisture"). PATworks takes several.');
 
   const edited = (change) => {
     const file = JSON.parse(text);
@@ -1890,10 +2766,9 @@ console.log("\nWhat the contract says of three responses\n");
     if (takes === ONE) ofPatworks++;
     if (typeof pw[name] !== "function" || refusal.message !== wanted || refusal.code !== "SEVERAL_RESPONSES" || refusal.upstream !== (takes === ONE) || refusal.opens !== (takes === ONE ? null : "A8")) wrong.push(`${op}: ${JSON.stringify(refusal)}`);
   }
-  check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted > 20 && !wrong.length, wrong.join("\n         "));
+  check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted + together.length >= 30 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\"", same(together, ["pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
-  check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
+  check("pls() learns several together, by every algorithm, the steps, kernelPls() and locallyWeightedPls() as well, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "EISC", "FoldPLSSelector", "KernelPLS", "LSSVM", "LocallyWeightedPLS", "MCUVESelector", "OPLSFilter", "OSC", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "simpls" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).
   const inPatworks = ["CARSSelector", "HuberPLS", "OPLEC", "PredictorEnvelope", "RecursivePLSSelector", "SPORT"];
@@ -1902,11 +2777,13 @@ console.log("\nWhat the contract says of three responses\n");
 
   const said = (template, route, names = NAMES) => contract.planOf(template, route, { responses: names }).refusal;
   const steps = (...ops) => ({ steps: ops.map((op) => ({ op })) });
-  check("what takes one response in PATworks too is named before what does so here", said(steps("OSC", "CARSSelector", "pls1"), "crossValidate").message.startsWith("carsSelector() takes one response"));
+  check("what takes one response in PATworks too is named before what does so here", said(steps("IntervalPLSSelector", "CARSSelector", "pls1"), "crossValidate").message.startsWith("carsSelector() takes one response"));
   check("... also in a member of an ensemble", said({ members: [steps("pls1"), steps("HuberPLS")] }, "crossValidate").message.startsWith("huberPls() takes one response"));
-  check("... else the route, then the first step", said(steps("OSC", "pls1"), "screenPLS").message.startsWith("screenPLS() works with one response so far") && ["fit", "crossValidate", "crossValidate(splits)"].every((route) => said(steps("OSC", "pls1"), route).message.startsWith("osc() works with one")));
+  check("... else the route, then the first step", said(steps("IntervalPLSSelector", "pls1"), "screenPLS").message.startsWith("screenPLS() works with one response so far") && ["fit", "crossValidate", "crossValidate(splits)"].every((route) => said(steps("IntervalPLSSelector", "pls1"), route).message.startsWith("intervalPLSSelector() works with one")));
   check("a refusal of the route on other grounds comes before", said(steps("VIPSelector", "pls1"), "crossValidate").reason === "fitted-model");
-  check("a classifier, and one response, are not refused", said(steps("plsda"), "crossValidate") === null && said(steps("OSC", "pls1"), "crossValidate", ["Moisture"]) === null && said(steps("OSC", "pls1"), "crossValidate", null) === null);
+  const pureCls = (...before) => ({ steps: [...before.map((op) => ({ op })), { op: "cls", pureSpectra: [[1, 2]] }] });
+  check("a model of given spectra is fitted beside several, also behind a step that learns them, and not compared with them", [pureCls(), pureCls("OSC")].every((template) => said(template, "fit") === null && !contract.planOf(template, "fit", { responses: NAMES }).several && ["crossValidate", "crossValidate(splits)", "gridSearch", "permutationTest", "nestedValidate"].every((route) => said(template, route)?.message === `cls() with given spectra predicts one value of a spectrum, and ${HAS}: give it the one to compare with, data.response("Moisture").` && said(template, route, ["Moisture"]) === null)));
+  check("a classifier, and one response, are not refused", said(steps("plsda"), "crossValidate") === null && said(steps("IntervalPLSSelector", "pls1"), "crossValidate", ["Moisture"]) === null && said(steps("IntervalPLSSelector", "pls1"), "crossValidate", null) === null);
   const plan = (names, more) => contract.planOf({ steps: [{ op: "pls1", ...more }] }, "crossValidate", { responses: names, missingResponses: 1 });
   check("several responses, or a model that leaves out rows, are refitted here with the extras module; one response is not", same([plan(NAMES), plan(["Fat"], { missingY: "omit" }), plan(["Fat"])].map(({ several, omits, loop, module }) => [several, omits, loop, module]), [[true, false, "refit", "extra"], [false, true, "refit", "extra"], [false, false, "engine-plain", "start"]]));
 }

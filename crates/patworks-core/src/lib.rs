@@ -7,7 +7,7 @@
 //! |-----------|-------------------------------------------------------------|
 //! | [`snv`](mod@snv) | `+patworks/+preprocessing/SNV.m`                            |
 //! | [`pls`]   | `+patworks/+regression/PLS.m`, `+internal/fitIKPLS.m`       |
-//! | [`pls2`]  | `PLS.m` for q >= 1 responses, IKPLS algorithms 1 and 2      |
+//! | [`pls2`]  | `PLS.m` for q >= 1 responses, all four algorithms           |
 //! | [`pca`]   | `+patworks/+decomposition/PCA.m` (Solver="full")            |
 //! | [`splits`]| `+patworks/+modelSelection/makeSplits.m`                    |
 //! | [`split_designs`] | every `makeSplits.m` design (Groups, Labels, FoldIDs, holdout, time), MATLAB's stream |
@@ -46,7 +46,7 @@
 //! | [`knn`]   | `+classification/KNN.m`, `+regression/KNN.m`, `internal/neighbor{Space,Search}.m` |
 //! | [`discriminant`] | `+classification/DiscriminantAnalysis.m`, `internal/shrinkCovariance.m` |
 //! | [`bias_correction`] | `+regression/{BiasCorrectedRegressor,correctBias}.m` |
-//! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m` (PLS1)      |
+//! | [`fold_pls_selector`] | `+featureSelection/FoldPLSSelector.m`             |
 //! | [`interval_pls`] | `+modelSelection/{intervalPLSSearch,multiIntervalPLSSearch,intervalSteps}.m`, `IntervalPLSSelector.m` |
 //! | [`supervised_pipeline`] | `Pipeline` with FoldPLSSelector / IntervalPLSSelector steps and orthogonal filters |
 //! | [`orthogonal`] | `+preprocessing/{OSC,OPLSFilter,DirectOrthogonalization,EPO,GLSW}.m` |
@@ -170,6 +170,7 @@ pub mod permutation;
 pub mod pipeline;
 pub mod pls;
 pub mod pls2;
+pub(crate) mod pls2_algorithms;
 pub mod pls_algorithms;
 pub mod pls_missing;
 pub mod plsda;

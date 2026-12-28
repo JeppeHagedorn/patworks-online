@@ -768,6 +768,10 @@ console.log("\nThe report of one of several responses\n");
   check("by its place, and the first when none is asked for, as in PATworks", asText(await evidence(fit, cal, test, { response: 1, crossValidation: cv })) === asText(moist) && (await evidence(fit, cal, test)).response.name === "Protein");
   const swapped = test.response(["Ash", "Moisture", "Protein"]);
   check("the responses of the test set are found by name (testResponsesAreMatchedByName)", asText((await evidence(fit, cal, swapped, { response: "Moisture", crossValidation: cv })).metrics) === asText(moist.metrics));
+  const [cooks, ofFit] = [moist.diagnostics.cooks, (await fit.cooksDistance(cal)).perResponse[1]];
+  check("Cook's distance is that of the response asked for, and the loadings are those of the model", cooks.limit === ofFit.criticalValue && cooks.rows.length === 24 && cooks.rows.every((row) => ofFit.rows.some((one) => one.id === row.SampleID && one.cooksDistance === row.CooksDistance)) && !moist.notShown.some(({ item }) => /^(Cook|Loadings)/.test(item)), asText([cooks, moist.notShown]));
+  const partial = await evidence(fit, cal.response("Moisture"), null, { response: "Moisture" });
+  check("... which needs the references of all: without them the reason, as expected", partial.notShown.some(({ item, reason, expected }) => /^Cook/.test(item) && /needs the references of all that the model predicts/.test(reason) && expected) && !partial.warnings.length, asText(partial.notShown));
   const lacks = await evidence(fit, cal, test.response("Moisture"));
   check("a test set without it is predicted, not scored, and why is said (aMissingTestResponseIsExplained)", !rowOf(lacks, "RMSEP") && said(lacks, "test results") === 'RMSEP and the test-set checks are not reported: the test set has no response named "Protein" (it has Moisture).', said(lacks, "test results"));
   const nameless = [several(24, 0, ["y1", "y2", "y3"]), several(12, 24, ["a", "b", "c"])];
@@ -1963,6 +1967,18 @@ console.log("\nThe report of a finished PLS model\n");
   const both = new Dataset({ ...rest, Y: Float64Array.from({ length: 48 }, (_, k) => (k % 2 ? 60 - 2 * y[k >> 1] : y[k >> 1])), responseNames: ["Protein", "Moisture"], responseUnits: ["g", "%"] });
   const pair = await writeModelReport(await template.fit(both), both, both.response(["Moisture", "Protein"]).take([0, 1, 2, 3]));
   const four = rowsOf(pair, "metrics.csv");
+  // Its description: from the prepared spectra by rotations, loadings and scales to the predictions of each.
+  for (const scale of [false, true]) {
+    const own = await pipeline(pls({ components: 3, scale })).fit(both);
+    const told = JSON.parse((await writeModelReport(own, both)).files["model-description.json"]);
+    const { values } = await own.predict(both);
+    const off = both.ids.flatMap((_, i) => {
+      const z = told.XMean.map((m, j) => (both.X[i * both.cols + j] - m) / told.XScale[j]);
+      const t = told.XRotations[0].map((_, a) => z.reduce((sum, v, j) => sum + v * told.XRotations[j][a], 0));
+      return [0, 1].map((k) => Math.abs(told.YMean[k] + told.YScale[k] * t.reduce((sum, v, a) => sum + v * told.YLoadings[k][a], 0) - values[2 * i + k]));
+    });
+    check(`the description of a model of several${scale ? " scaled" : ""} responses predicts them by its rotations, loadings and scales`, Math.max(...off) < 1e-9 && told.YLoadings.length === 2 && told.YScale.every((v) => (v !== 1) === scale), String(Math.max(...off)));
+  }
   const evaluated = await engine.evaluate(both.response("Moisture"), (await (await template.fit(both)).predict(both)).response("Moisture"));
   check("several responses: a row each, those of the test set found by name", four.map((row) => `${row.Split} ${row.Response}`).join() === "train Protein,train Moisture,test Protein,test Moisture" && near(four[1].RMSE, evaluated.rmse) && near(four[3].RMSE, 2 * four[2].RMSE) && Object.keys(rowsOf(pair, "coefficients.csv")[0]).join() === "Variable,Axis,Mean,Coefficient1,Coefficient2", JSON.stringify(four.map(({ RMSE }) => RMSE)));
 
@@ -2090,7 +2106,7 @@ console.log("\nThe report of a finished PLS model\n");
     const wrong = await faultsIn(writeModelReport);
     check("the description of a scaled model has its standard deviations, and predicts by its rotations with them (all four algorithms)", !wrong.length, wrong.join("; "));
     const source = readFileSync(`${folder}/report-validation.js`, "utf8");
-    const was = "XScale: xScale, YScale: q === 1 ? [yScale] : scaled ? null : names.map(() => 1),";
+    const was = "XScale: xScale, YScale: yScale,";
     if (source.split(was).length !== 2) throw new Error("report-validation.js has another text");
     writeFileSync(`${folder}/report-validation-${++copies}.js`, source.replace(was, ""));
     check("found: a description without the scales", (await faultsIn((await reportsWith('"./report-validation.js"', `"./report-validation-${copies}.js"`)).writeModelReport)).filter((one) => /scaled/.test(one)).length === 4);

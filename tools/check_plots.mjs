@@ -1064,7 +1064,9 @@ console.log("\nplots.predicted(): what it says, and what it refuses\n");
   for (const [what, by] of Object.entries({ "a model": model, "its predictions": await model.predict(one), "a cross-validation": cv, "a model by name": { mine: model } })) {
     await told(`${what} of several against one is refused`, () => pw.plots.predicted(by, one), /^SEVERAL_RESPONSES.*are of 2 \("Fat", "Water"\)/);
   }
-  await told("the scores of a model of several", () => pw.plots.scores(model, both), /^UNSUPPORTED_MODEL.*data\.response\("Fat"\)/);
+  const { xScores, explainedYVarianceRatio: [share] } = await model.latentVariables();
+  const { panels: [{ x, marks }] } = await pw.plots.scores(model, both);
+  check("several responses: the scores of a model of several, with the share of all of them", marks.some((mark) => mark.mark === "points" && JSON.stringify(Array.from(mark.x)) === JSON.stringify(Array.from(both.ids, (_, i) => xScores[2 * i]))) && x.label.includes(`${(100 * share).toFixed(1)} % Y`), x.label);
 }
 
 // ------------------------------------------------------ what a caller changes

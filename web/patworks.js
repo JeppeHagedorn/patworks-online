@@ -1967,7 +1967,9 @@ export function snv(options = {}) {
 
 /**
  * PLS by Improved Kernel PLS, algorithm 1, of one response or of several
- * together (PLS2); mean-centred, scaling optional.
+ * together (PLS2); mean-centred, scaling optional. algorithm: "ikpls2",
+ * "simpls" or "dspls" give the same predictions another way, but for "simpls"
+ * with several responses, which is another model (de Jong 1993), close to it.
  * missingX: "em" fits spectra with gaps (NaN), when no step comes before the
  * model: the gaps start at the column means and are replaced by the PLS
  * reconstruction until their relative change is at most `tolerance` (1e-8),
@@ -2025,7 +2027,7 @@ function onlyOptions(name, options, allowed, booleans = []) {
 }
 
 /**
- * Principal component regression (patworks.regression.PCR, one response):
+ * Principal component regression (patworks.regression.PCR), of each response by itself:
  * the leading `components` principal components of the calibration spectra
  * (centred, and with `scale` also divided by each variable's standard
  * deviation), then least squares of the response on their scores.
@@ -2044,7 +2046,7 @@ export function pcr(options = {}) {
 }
 
 /**
- * Multiple linear regression (patworks.regression.MLR, one response):
+ * Multiple linear regression (patworks.regression.MLR), of each response by itself:
  * least squares on every variable that reaches it, the minimum-norm solution
  * on the numerical rank of the centred (optionally autoscaled) calibration
  * rows. With more variables than calibration rows it fits them exactly (a
@@ -3143,7 +3145,7 @@ function fitPreprocessing(steps, dataset, response) {
   let handle;
   try {
     handle = payload
-      ? fitChain(payload, dataset, response === "numeric" ? dataset.y : new Float64Array(dataset.rows).fill(NaN))
+      ? fitChain(payload, dataset, response === "numeric" ? (dataset.Y ?? dataset.y) : new Float64Array(dataset.rows).fill(NaN))
       : core.fitChain(engine, engineSteps(steps), dataset);
   } catch (error) {
     throw preprocessError(error, dataset, null, "FIT_FAILED");
@@ -3238,6 +3240,7 @@ function requireFinite(dataset, { response = false, missing = false, advice = ""
   const { X, rows, cols } = dataset;
   const bad = [];
   let gapped = false;
+  if (response === true && dataset.responseNames?.length > 1) response = dataset.hasReference();
   for (let i = 0; i < rows; i++) {
     let finite = !response || (response === true ? Number.isFinite(dataset.y[i]) : response[i]);
     // Called for every fold: a test chosen beforehand and called per value costs twice as much.
@@ -3277,7 +3280,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PLS_ALGORITHMS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, kernelTable, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -3450,6 +3453,7 @@ const STATE_CLASSES = { pls1: "PlsModel", pcr: "PcrModel", mlr: "MlrModel" };
 
 function withExtrasModel(fitted, use) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  if (isSeveral(fitted)) return use(fitted.model); // (its model is there already)
   const kind = STATE_CLASSES[fitted.modelType];
   const state = fitted.model.state();
   const run = (x) => {
@@ -3823,6 +3827,14 @@ class FittedPipeline {
   }
 }
 
+/** Whether responses.js fits `template` on `dataset`: on several responses, or without the rows that lack one. */
+function fitsSeveral(template, dataset) {
+  const { responseNames: responses, Y } = dataset ?? {};
+  if (!(responses?.length > 1 || template.steps[template.steps.length - 1].missingY)) return false;
+  const { several, omits, refusal } = planOf(template, "fit", { responses, missingResponses: Y?.some(Number.isNaN) });
+  return (several || omits) && !refusal;
+}
+
 /** What a workflow argument is, for a refusal ("a fitted pipeline", "a classifier pipeline (simca())", a value). */
 function describeWorkflow(value) {
   const last = Array.isArray(value?.steps) ? value.steps[value.steps.length - 1] : null;
@@ -3894,9 +3906,7 @@ class Pipeline {
   /** Fit on the rows of `dataset` alone and return a new fitted pipeline (of several responses: the class of responses.js, with their names). */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
-    const { responseNames: responses, Y } = args[0] ?? {};
-    const omits = this.steps[this.steps.length - 1].missingY && Y?.some(Number.isNaN);
-    if ((omits || responses?.length > 1) && !responsesRefusal(plan, responses)) return viaPart(severalPart, "fit", [this, ...args], false);
+    if (fitsSeveral(this, args[0])) return viaPart(severalPart, "fit", [this, ...args], false);
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
@@ -4370,6 +4380,14 @@ function pooledRMSE(y, predicted) {
   return Math.sqrt(sum / y.length);
 }
 
+/** The warning of an mlr() that interpolates, with as many variables as rows: its RMSEC is zero. */
+function interpolation(y, rmsec) {
+  const mean = y.reduce((t, v) => t + v, 0) / y.length;
+  const spread = Math.sqrt(y.reduce((t, v) => t + (v - mean) ** 2, 0) / y.length);
+  if (!(rmsec <= 1e-8 * spread)) return [];
+  return ["MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls()."];
+}
+
 /** A pipeline template of any kind (regression, classifier, mixture, neighbours). */
 const isPipelineTemplate = (t) =>
   t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline || t instanceof RegressorPipeline || t instanceof EnsembleTemplate;
@@ -4446,7 +4464,8 @@ function refittedTemplate(given, what) {
  * Several responses are cross-validated together: `rmse`, `rmsecv` and `rmsec`
  * are their means, rmsePerResponse, rmsecvPerResponse, rmsecPerResponse and
  * bestComponentsPerResponse those of each; a scoring function gets lists of
- * rows. With pls({ missingY: "omit" }) rows may lack references: they are
+ * rows. Without components (mlr(), lssvm(), knnRegression()) there is no best
+ * count. With pls({ missingY: "omit" }) rows may lack references: they are
  * predicted, not scored, and unscoredIds names them.
  */
 export function crossValidate(...args) {
@@ -4513,14 +4532,7 @@ export function crossValidate(...args) {
     // several folds (optimistic for new groups); groups whose names differ
     // only in case or leading zeros may be one batch written two ways.
     const warnings = leakWarnings(dataset, { split, foldIds, names }, template);
-    // MLR with as many variables as rows interpolates: RMSEC is zero.
-    if (last.op === "mlr") {
-      const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
-      const spread = Math.sqrt(dataset.y.reduce((t, v) => t + (v - mean) ** 2, 0) / dataset.rows);
-      if (out.rmsec[0] <= 1e-8 * spread) {
-        warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
-      }
-    }
+    if (last.op === "mlr") warnings.push(...interpolation(dataset.y, out.rmsec[0]));
     warnings.push(...groupSpellingWarnings(dataset, names));
     const result = {
       ...split,
@@ -5177,7 +5189,8 @@ const SELECTION_OPTIONS = ["count", "method", "on", "steps", "components", "solv
  *   method      "kennard-stone" (default) or "duplex"
  *   on          "x" (default): the spectra, after `steps`;
  *               "scores": PCA scores of `components` components;
- *               "y": the reference values
+ *               "y": the reference values; of several responses, whose sizes
+ *               count unless `scale` divides them away, every row needs all
  *   steps       preprocessing before the distances, e.g. [pw.snv()]; steps
  *               that learn from the reference values are refused (OSC,
  *               OPLSFilter, DirectOrthogonalization, every selector but
@@ -5269,10 +5282,11 @@ export function selectSamples(...args) {
     let cols;
     let told = []; // the warnings of the later families' steps
     if (on === "y") {
-      const bad = fitRows.ids.filter((_, i) => !Number.isFinite(fitRows.y[i]));
+      const has = fitRows.hasReference();
+      const bad = fitRows.ids.filter((_, i) => !has[i]);
       if (bad.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${bad.join(", ")}.`, { ids: bad });
-      Xc = Float64Array.from(fitRows.y);
-      cols = 1;
+      Xc = Float64Array.from(fitRows.Y);
+      cols = fitRows.responseNames.length;
     } else {
       checkInput(plan, fitRows, { response: false });
       Xc = fitRows.X;
@@ -6136,7 +6150,7 @@ export const modifiedSincFilter = (options) => smootherStep("ModifiedSincFilter"
 export const waveletDenoiser = (options) => smootherStep("WaveletDenoiser", options);
 /** SIMCA's quadratic first derivative: { window = 17 (an even width is rounded up), paddingMode: "crop" | "nan" }. "crop" drops (window-1)/2 variables at each end. */
 export const simcaDerivative = (options) => smootherStep("SIMCADerivative", options);
-/** Extended inverted signal correction (Pedersen et al. 2002): { order = 2, method: "mean" | "median", reference, constituentSpectra }. Learns its reference and, without constituentSpectra, the constituent spectrum from the calibration rows and their reference values. */
+/** Extended inverted signal correction (Pedersen et al. 2002): { order = 2, method: "mean" | "median", reference, constituentSpectra }. Learns its reference and, without constituentSpectra, a constituent spectrum for each response from the calibration rows and their reference values. */
 export const eisc = (options) => smootherStep("EISC", options);
 /** Optical path-length estimation and correction (Chen et al. 2006): { numComponents = 3 }. Learns from the calibration rows and their reference values. */
 export const oplec = (options) => smootherStep("OPLEC", options);
@@ -6336,7 +6350,8 @@ class FittedStep {
  * FittedConstituents, Loadings, Alpha, Beta, PathLengths, OutputNames, Weights,
  * ...),
  * warnings, describe() and dispose(). EISC (without constituentSpectra) and
- * OPLEC use the dataset's reference values.
+ * OPLEC use the dataset's reference values; of several responses EISC
+ * estimates a constituent for each, FittedConstituents in their order.
  */
 export function fitStep(...args) {
   const run = async (stepValue, dataset) => {
@@ -6349,7 +6364,9 @@ export function fitStep(...args) {
     }
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fitStep needs a dataset.");
     const supervised = response === "numeric";
-    if (supervised && dataset.y.every((v) => Number.isNaN(v))) {
+    const names = dataset.responseNames;
+    const Y = !supervised ? new Float64Array(0) : op === "EISC" ? dataset.Y : dataset.y; // (OPLEC takes one: y of several says so)
+    if (supervised && Y.every(Number.isNaN)) {
       throw new PatworksError("MISSING_RESPONSE", `${op} learns from the reference values, and this dataset has none (patworks:preprocessing:MissingResponse).`, {
         id: "patworks:preprocessing:MissingResponse",
       });
@@ -6361,10 +6378,11 @@ export function fitStep(...args) {
       handle = xengine().SmootherFit.fit(
         JSON.stringify({ step: op, ...options }),
         dataset.X,
-        supervised ? dataset.y : new Float64Array(0),
+        Y,
         dataset.rows,
         dataset.cols,
         Float64Array.from(dataset.axis),
+        Y.length > dataset.rows ? names.length : undefined,
       );
     } catch (error) {
       throw smootherError(error, "FIT_FAILED");
@@ -11777,6 +11795,7 @@ class NeighborRegressionPipeline {
   /** Fit on the rows of `dataset` (its spectra and reference values y). */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
+    if (fitsSeveral(this, args[0])) return viaPart(severalPart, "fit", [this, ...args], false);
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
@@ -11832,7 +11851,7 @@ class FittedNeighborRegression {
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = preparedRows(this, dataset);
     const values = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)));
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit, rowWarnings(this.preprocessor));
+    return predictionsOf(dataset.ids.slice(), values, this, rowWarnings(this.preprocessor));
   }
 
   /** The nearest calibration rows (see the knn() pipeline's neighbors()). */
@@ -12004,9 +12023,15 @@ function requireLatent(fitted, what) {
   }
 }
 
-// regressionInfluence / CooksDistance output (one response): see
+/** The rows of `dataset` as the model of `fitted` sees them (modelInput), and their references: a value for each, or of a model of several responses a row of values. */
+function observedRows(fitted, dataset, what) {
+  if (isSeveral(fitted)) return [modelInput(fitted, dataset, what), severalPart.now.referencesOf(fitted, dataset, what)];
+  return [modelInput(fitted, dataset, what, { response: true }), dataset.y];
+}
+
+// regressionInfluence / CooksDistance output for response `j`: see
 // crates/patworks-wasm/src/diagnostics.rs for the layout.
-function readInfluence(ids, detector) {
+function readInfluence(ids, detector, j = 0) {
   return (v, codes, text) => {
     const [n, q, paths, threshold, criticalValue] = v;
     const meta = JSON.parse(text);
@@ -12019,13 +12044,14 @@ function readInfluence(ids, detector) {
     const status = (p, i) => REFIT_STATUS[codes[paths * n * q + p * n + i]];
     const result = info.map((path, p) => ({
       ...path,
-      errorVariance: parts[p].errorVariance[0],
-      perfectFit: Boolean(codes[p * n * q] & 4),
+      errorVariance: parts[p].errorVariance[j],
+      perfectFit: Boolean(codes[p * n * q + j] & 4),
       rows: ids.map((id, i) => {
-        const flags = codes[(p * n + i) * q];
-        const row = { id, cooksDistance: parts[p].cook[i * q], leverage: parts[p].leverage[i], residual: parts[p].residual[i * q], fitted: parts[p].fitted[i * q], defined: Boolean(flags & 1), highLeverage: Boolean(flags & 2) };
+        const at = i * q + j;
+        const flags = codes[p * n * q + at];
+        const row = { id, cooksDistance: parts[p].cook[at], leverage: parts[p].leverage[i], residual: parts[p].residual[at], fitted: parts[p].fitted[at], defined: Boolean(flags & 1), highLeverage: Boolean(flags & 2) };
         if (status(p, i)) row.refitStatus = status(p, i);
-        if (labels) row.label = labels[p][i * q];
+        if (labels) row.label = labels[p][at];
         return row;
       }),
     }));
@@ -12033,7 +12059,8 @@ function readInfluence(ids, detector) {
   };
 }
 
-function influenceOf(fitted, calibration, options, detector) {
+/** regressionInfluence() or, as a `detector`, cooksDistance(); `reader` makes what reads the engine's numbers. */
+function influenceOf(fitted, calibration, options, detector, reader = readInfluence) {
   calibration = stableUntilLoaded(calibration);
   const what = detector ? "cooksDistance()" : "regressionInfluence()";
   onlyOptions(what, options, detector ? ["components", "method", "threshold"] : ["components", "method", "refitRows"]);
@@ -12044,18 +12071,95 @@ function influenceOf(fitted, calibration, options, detector) {
     throw new PatworksError("INVALID_OPTION", `threshold must be a finite number of at least 0; got ${shown(threshold)}.`);
   }
   if (refitRows !== undefined && method !== "refit") throw new PatworksError("INVALID_OPTION", 'refitRows applies to method "refit" only.');
-  const X = modelInput(fitted, calibration, what, { response: true });
+  const [X, y] = observedRows(fitted, calibration, what);
   const rows = refitRows === undefined ? new Float64Array(0) : Float64Array.from(idPositions(calibration, refitRows, "refitRows"));
   const [refit, reads] = refitArguments(fitted, calibration, method);
-  const read = readInfluence(calibration.ids, detector);
+  const read = reader(calibration.ids, detector);
   return withExtrasModel(fitted, (model) => ({
     method,
     ...diagnosticsCall(
       "DIAGNOSTICS_FAILED",
-      () => model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, ...refit, rows, ...reads),
+      () => model.regressionInfluence(X, calibration.rows, y, counts, detector, threshold ?? NaN, ...refit, rows, ...reads),
       read,
     ),
   }));
+}
+
+/** studentizedResiduals(): a function that gives those of response `j`. The limit is one for all of them. */
+function studentizedOf(fitted, calibration, options) {
+  onlyOptions("studentizedResiduals()", options, ["confidence", "dataset"]);
+  calibration = stableUntilLoaded(calibration);
+  const { confidence = 0.95 } = options;
+  const dataset = stableUntilLoaded(options.dataset);
+  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  if (fitted.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", `studentizedResiduals() needs a pipeline ending with pls() (PATworks: continuous-response PLS); this one ends with ${MODELS[fitted.modelType].name}.`);
+  checkConfidence(confidence);
+  const none = new Float64Array(0);
+  const [X, y] = observedRows(fitted, calibration, "studentizedResiduals()");
+  const [other, otherY] = dataset === undefined ? [none, none] : observedRows(fitted, dataset, "studentizedResiduals()");
+  return withExtrasModel(fitted, (model) =>
+    diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => model.studentizedResiduals(X, calibration.rows, y, other, dataset?.rows ?? 0, otherY, confidence),
+      (v) => (j) => {
+        const [n, m, q, criticalValue] = v;
+        const values = v.subarray(4 + q);
+        const rows = (ids, start) => ids.map((id, i) => ({ id, value: values[start + i * q + j], beyond: values[start + i * q + j] > criticalValue }));
+        return { confidence, criticalValue, spread: v[4 + j], calibration: rows(calibration.ids, 0), rows: dataset === undefined ? null : rows(dataset.ids.slice(0, m), n * q) };
+      },
+    ),
+  );
+}
+
+/** sampleDiagnostics() of the response in place `at` of a fitted pls() or pcr(). */
+function outlierTable(fitted, dataset, options, at = 0) {
+  onlyOptions("sampleDiagnostics()", options, ["confidence", "method", "trainingRows"]);
+  dataset = stableUntilLoaded(dataset);
+  const { confidence = 0.95, method = "conditional", trainingRows } = options;
+  requireLatent(fitted, "sampleDiagnostics()");
+  if (fitted.modelType === "pcr" && !fitted.steps[fitted.steps.length - 1].fitIntercept) {
+    throw new PatworksError("UNSUPPORTED_MODEL", "sampleDiagnostics() supports pcr() with fitIntercept: true only: without centring the scores are not centred, so Hotelling T² and the 1/N term of the leverage are undefined. Use regressionInfluence() instead.");
+  }
+  checkConfidence(confidence);
+  influenceMethod(method);
+  const X = modelInput(fitted, dataset, "sampleDiagnostics()");
+  const several = isSeveral(fitted);
+  if (!several) checkReferences(fitted, dataset, "data", false);
+  const Y = several ? severalPart.now.referencesOf(fitted, dataset, "sampleDiagnostics()", { complete: false }) : dataset.y;
+  const count = Y.length / dataset.rows; // of responses
+  const valuesOf = (i) => Array.from({ length: count }, (_, j) => Y[i * count + j]);
+  const training = new Array(dataset.rows).fill(false);
+  if (trainingRows === undefined) dataset.roles.forEach((role, i) => (training[i] = role === "calibration"));
+  else idPositions(dataset, trainingRows, "trainingRows").forEach((i) => (training[i] = true));
+  const order = [...dataset.ids.keys()].filter((i) => training[i]);
+  if (!order.length) throw new PatworksError("NO_TRAINING_ROWS", trainingRows === undefined ? 'No row has the role "calibration"; give trainingRows.' : "trainingRows selects no row.");
+  const missing = order.filter((i) => !valuesOf(i).every(Number.isFinite)).map((i) => dataset.ids[i]);
+  if (missing.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value${several ? " of every response" : ""}: ${missing.join(", ")}.${fitted.numOmittedRows ? ' The model learned without such rows (missingY: "omit"): give those it learned from, { trainingRows: model.calibration.ids }.' : ""}`, { ids: missing });
+  training.forEach((own, i) => own || order.push(i));
+  const p = X.length / dataset.rows;
+  const block = (positions) => rowBlock(X, p, positions);
+  const n = training.filter(Boolean).length;
+  const train = order.slice(0, n);
+  const others = order.slice(n);
+  const yOf = (positions) => Float64Array.from(positions.flatMap(valuesOf), (v) => (Number.isFinite(v) ? v : NaN));
+  const [refit, reads] = refitArguments(fitted, method === "refit" ? dataset.take(train) : dataset, method);
+  return withExtrasModel(fitted, (model) =>
+    diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, at + 1, ...refit, ...reads),
+      (v, codes, kind) => {
+        const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
+        const rows = new Array(dataset.rows);
+        order.forEach((i, k) => {
+          const row = { position: i, id: dataset.ids[i], cohort: dataset.roles[i], training: training[i] };
+          SAMPLE_COLUMNS.forEach((name, c) => (row[name] = v[9 + k * SAMPLE_COLUMNS.length + c]));
+          row.archetype = ARCHETYPES[codes[k]];
+          rows[i] = row;
+        });
+        return { modelKind: kind, method, confidence, limits: { t2Calibration, t2Prediction, q, cooksDistance, studentized, numTraining, components, stableComponents }, rows };
+      },
+    ),
+  );
 }
 
 Object.assign(FittedPipeline.prototype, {
@@ -12111,27 +12215,7 @@ Object.assign(FittedPipeline.prototype, {
    * [{ id, value, beyond }], rows: [...] or null without `dataset` }.
    */
   async studentizedResiduals(calibration, options = {}) {
-    onlyOptions("studentizedResiduals()", options, ["confidence", "dataset"]);
-    calibration = stableUntilLoaded(calibration);
-    const { confidence = 0.95 } = options;
-    const dataset = stableUntilLoaded(options.dataset);
-    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (this.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", `studentizedResiduals() needs a pipeline ending with pls() (PATworks: continuous-response PLS); this one ends with ${MODELS[this.modelType].name}.`);
-    checkConfidence(confidence);
-    const X = modelInput(this, calibration, "studentizedResiduals()", { response: true });
-    const other = dataset === undefined ? null : modelInput(this, dataset, "studentizedResiduals()", { response: true });
-    return withExtrasModel(this, (model) =>
-      diagnosticsCall(
-        "DIAGNOSTICS_FAILED",
-        () => model.studentizedResiduals(X, calibration.rows, calibration.y, other ?? new Float64Array(0), dataset?.rows ?? 0, dataset?.y ?? new Float64Array(0), confidence),
-        (v) => {
-          const [n, m, q, criticalValue] = v;
-          const values = v.subarray(4 + q);
-          const rows = (ids, start) => ids.map((id, i) => ({ id, value: values[start + i * q], beyond: values[start + i * q] > criticalValue }));
-          return { confidence, criticalValue, spread: v[4], calibration: rows(calibration.ids, 0), rows: dataset === undefined ? null : rows(dataset.ids.slice(0, m), n * q) };
-        },
-      ),
-    );
+    return (await studentizedOf(this, calibration, options))(0);
   },
 
   /**
@@ -12156,53 +12240,7 @@ Object.assign(FittedPipeline.prototype, {
    * reducedT2, reducedQ, normalizedCooksD, absStudentizedY, archetype }] }.
    */
   async sampleDiagnostics(dataset, options = {}) {
-    onlyOptions("sampleDiagnostics()", options, ["confidence", "method", "trainingRows"]);
-    dataset = stableUntilLoaded(dataset);
-    const { confidence = 0.95, method = "conditional", trainingRows } = options;
-    requireLatent(this, "sampleDiagnostics()");
-    if (this.modelType === "pcr" && !this.steps[this.steps.length - 1].fitIntercept) {
-      throw new PatworksError("UNSUPPORTED_MODEL", "sampleDiagnostics() supports pcr() with fitIntercept: true only: without centring the scores are not centred, so Hotelling T² and the 1/N term of the leverage are undefined. Use regressionInfluence() instead.");
-    }
-    checkConfidence(confidence);
-    influenceMethod(method);
-    const X = modelInput(this, dataset, "sampleDiagnostics()");
-    checkReferences(this, dataset, "data", false);
-    const training = new Array(dataset.rows).fill(false);
-    if (trainingRows === undefined) dataset.roles.forEach((role, i) => (training[i] = role === "calibration"));
-    else idPositions(dataset, trainingRows, "trainingRows").forEach((i) => (training[i] = true));
-    const order = [...dataset.ids.keys()].filter((i) => training[i]);
-    if (!order.length) throw new PatworksError("NO_TRAINING_ROWS", trainingRows === undefined ? 'No row has the role "calibration"; give trainingRows.' : "trainingRows selects no row.");
-    const missing = order.filter((i) => !Number.isFinite(dataset.y[i])).map((i) => dataset.ids[i]);
-    if (missing.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value: ${missing.join(", ")}.${this.numOmittedRows ? ' The model learned without such rows (missingY: "omit"): give those it learned from, { trainingRows: model.calibration.ids }.' : ""}`, { ids: missing });
-    training.forEach((own, i) => own || order.push(i));
-    const p = X.length / dataset.rows;
-    const block = (positions) => {
-      const out = new Float64Array(positions.length * p);
-      positions.forEach((i, k) => out.set(X.subarray(i * p, (i + 1) * p), k * p));
-      return out;
-    };
-    const n = training.filter(Boolean).length;
-    const train = order.slice(0, n);
-    const others = order.slice(n);
-    const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
-    const [refit, reads] = refitArguments(this, method === "refit" ? dataset.take(train) : dataset, method);
-    return withExtrasModel(this, (model) =>
-      diagnosticsCall(
-        "DIAGNOSTICS_FAILED",
-        () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, ...refit, ...reads),
-        (v, codes, kind) => {
-          const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
-          const rows = new Array(dataset.rows);
-          order.forEach((i, k) => {
-            const row = { position: i, id: dataset.ids[i], cohort: dataset.roles[i], training: training[i] };
-            SAMPLE_COLUMNS.forEach((name, c) => (row[name] = v[9 + k * SAMPLE_COLUMNS.length + c]));
-            row.archetype = ARCHETYPES[codes[k]];
-            rows[i] = row;
-          });
-          return { modelKind: kind, method, confidence, limits: { t2Calibration, t2Prediction, q, cooksDistance, studentized, numTraining, components, stableComponents }, rows };
-        },
-      ),
-    );
+    return outlierTable(this, dataset, options);
   },
 
   /**
@@ -12573,9 +12611,10 @@ Object.assign(FittedPipeline.prototype, {
       }
       components = Float64Array.from(list);
     }
-    const X = modelInput(this, dataset, "plsInnerRelations()", { response: true });
+    const [X, y] = observedRows(this, dataset, "plsInnerRelations()");
+    const numResponses = y.length / dataset.rows;
     return withExtrasModel(this, (model) =>
-      unpack(validationCall("DIAGNOSTICS_FAILED", () => model.innerRelations(X, dataset.rows, dataset.y, components, yScoreMode)), (v, codes, definition) => {
+      unpack(validationCall("DIAGNOSTICS_FAILED", () => model.innerRelations(X, dataset.rows, y, components, yScoreMode)), (v, codes, definition) => {
         const [n, k, total, mapResidual] = v;
         let at = 4;
         const chosen = Array.from(v.slice(at, (at += k)));
@@ -12586,7 +12625,7 @@ Object.assign(FittedPipeline.prototype, {
         };
         const xScores = block();
         const yScores = block();
-        const loadings = v.slice(at, (at += k));
+        const loadings = v.slice(at, (at += numResponses * k));
         const before = block();
         const after = block();
         const valid = Array.from(codes, Boolean);
@@ -12605,7 +12644,7 @@ Object.assign(FittedPipeline.prototype, {
           residualYSSAfter: after,
           regressionMapRelativeResidual: mapResidual,
           numComponentsTotal: total,
-          numResponses: 1,
+          numResponses,
         };
       }),
     );
@@ -12922,13 +12961,13 @@ function plsFamilyError(error, fallback, dataset) {
 }
 
 /**
- * FoldPLSSelector as a pipeline step (patworks.featureSelection.FoldPLSSelector,
- * one response): fits a fresh supporting PLS model on the rows it is fitted on
+ * FoldPLSSelector as a pipeline step (patworks.featureSelection.FoldPLSSelector): fits a fresh supporting PLS model on the rows it is fitted on
  * (default pls({ components: 2 }), unscaled) and keeps the variables whose
  * score is strictly above `threshold`, or the `topK` best. `method`: "vip"
  * (default, threshold 1), "sr" (selectivity ratio, after centring) or
  * "coefficient" (|b_j| sd(x_j) / sd(y)); "sr" and "coefficient" need a
- * threshold or topK. In crossValidate it is refitted on every training fold.
+ * threshold or topK. Several responses are fitted together and give one score
+ * (of "coefficient" the root of the sum of their squares). In crossValidate it is refitted on every training fold.
  * A fitted pipeline lists what it kept in `fitted.selectors`. A selection that
  * keeps nothing is an error naming patworks:featureSelection:NoFeaturesSelected
  * (INVALID_STEP from fit, CV_FAILED from crossValidate).
@@ -13277,6 +13316,7 @@ export function carsSelector(options = {}) {
  * Li & Shao 2008): `numResamples` (100) PLS models (`numComponents` 2,
  * `scale` false) on random `sampleFraction` (0.75) subsets of the rows (or
  * groups); each variable scores |mean coefficient| / SD over the subsets.
+ * Of several responses, fitted together, the best score counts.
  * Keeps the `topK` best, or the scores strictly above `threshold` (default
  * 1); constant variables are never kept. `seed`, `groupField` and
  * `returnSamples` as in carsSelector(). Refitted on every training fold.
@@ -13379,6 +13419,8 @@ function variableSelectorDetails(kind, d, columnOf, axisOf, ids) {
   }
   if (kind === "MCUVESelector") {
     const scores = Float64Array.from(d.featureScores, selectorNumber);
+    const byResponse = (rows) => rows.map((row) => Float64Array.from(row, selectorNumber));
+    const ofEach = (rows) => (rows.length > 1 ? byResponse(rows) : byResponse(rows)[0]);
     // The ranking, by the selection's rule (scoreSupportMask): descending
     // score; scores within 1e-10 of the largest finite magnitude of each
     // other are ties and keep column order.
@@ -13393,8 +13435,9 @@ function variableSelectorDetails(kind, d, columnOf, axisOf, ids) {
     const order = byValue.slice().sort((a, b) => tieOf.get(a) - tieOf.get(b) || a - b);
     return {
       scores,
-      coefficientMean: Float64Array.from(d.coefficientMean[0], selectorNumber),
-      coefficientSD: Float64Array.from(d.coefficientSD[0], selectorNumber),
+      ...(d.responseScores.length > 1 ? { responseScores: byResponse(d.responseScores) } : {}),
+      coefficientMean: ofEach(d.coefficientMean),
+      coefficientSD: ofEach(d.coefficientSD),
       path: order.map((j, rank) => ({ rank: rank + 1, column: columnOf[j], axis: axisOf(columnOf[j]), score: scores[j] })),
       ...samples(d.sampleRows),
     };
@@ -13436,6 +13479,9 @@ async function fitVariableSelector(step, dataset, needsResponse) {
   } catch (error) {
     throw variableSelectorError(error);
   }
+  // (y is that of one response: CARS refuses several there.)
+  const Y = !needsResponse ? new Float64Array(0) : resolved.op === "MCUVESelector" ? dataset.Y : dataset.y;
+  const names = dataset.responseNames;
   requireFinite(dataset, { response: needsResponse });
   const groups = selectorGroupCodes([step], dataset);
   // viaExtras has loaded the extras module: no await before the engine
@@ -13444,7 +13490,7 @@ async function fitVariableSelector(step, dataset, needsResponse) {
   let out;
   try {
     out = JSON.parse(
-      xengine().fitVariableSelector(strictJSON(op, { step: op, ...options }), dataset.X, needsResponse ? dataset.y : new Float64Array(0), dataset.rows, dataset.cols, groups),
+      xengine().fitVariableSelector(strictJSON(op, { step: op, ...options }), dataset.X, Y, dataset.rows, dataset.cols, groups, Y.length > dataset.rows ? names.length : undefined),
     );
   } catch (error) {
     throw variableSelectorError(error);
@@ -13457,6 +13503,7 @@ async function fitVariableSelector(step, dataset, needsResponse) {
     selected: { columns: kept, axis: Float64Array.from(kept, (j) => dataset.axis[j]) },
     supportMask: out.support,
     axis: Float64Array.from(dataset.axis),
+    ...(Y.length > dataset.rows ? { responseNames: names } : {}),
     ...variableSelectorDetails(out.kind, out.details, columns, (j) => dataset.axis[j], dataset.ids),
   };
 }
@@ -13480,12 +13527,14 @@ export function carsSelect(...args) {
 
 /**
  * MC-UVE on its own (patworks.featureSelection.MCUVESelector fitted on
- * `dataset`, one response); options as mcuveSelector(). Returns { kind,
+ * `dataset`, one response or several); options as mcuveSelector(). Returns { kind,
  * options, selected, supportMask, scores (FeatureScores: |mean| / SD per
  * variable; 0 for a constant variable, Infinity for a nonzero coefficient
  * that never varies), coefficientMean, coefficientSD, path (the variables
  * ranked by score: { rank, column, axis, score }), and with returnSamples
- * sampleRows / sampleIds }.
+ * sampleRows / sampleIds }. Of several responses scores holds the best of
+ * each variable, and responseNames, responseScores, coefficientMean and
+ * coefficientSD have an entry for each response.
  */
 export function mcuveSelect(...args) {
   const run = async (dataset, options = {}) => fitVariableSelector(mcuveSelector(options), dataset, true);
@@ -14719,9 +14768,9 @@ function chainPayloadWithGroups(steps, dataset) {
   return { ...chainPayload(steps, dataset), codes };
 }
 
-/** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset` with the responses `y`: the extras module's SupervisedPreprocessor. */
+/** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset` with the responses `y`, of several row by row: the extras module's SupervisedPreprocessor. */
 function fitChain({ json, data, shapes, codes }, dataset, y) {
-  return withGroupOrder(xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes), dataset);
+  return withGroupOrder(xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes, y.length > dataset.rows ? y.length / dataset.rows : undefined), dataset);
 }
 
 /** crossValidateChain with the rows' groups (GLSW mode "grouped" fits each fold on its training rows' groups) and the nuisance matrices. */
@@ -14772,7 +14821,7 @@ function filterStep(op, name, options, allowed) {
 /**
  * Orthogonal signal correction (patworks.preprocessing.OSC): removes
  * `numComponents` (2) components of the centred spectra that are (nearly)
- * orthogonal to the reference values. `method`: "wold" (default; Wold et al.
+ * orthogonal to the reference values, of all responses. `method`: "wold" (default; Wold et al.
  * 1998, with the generalised inverse, so transform repeats the fit's
  * correction), "sjoblom" (Sjöblom et al. 1998, as published: its component
  * is not orthogonal to y) or "fearn" (Fearn 2000, not iterative);
@@ -14787,7 +14836,8 @@ export function osc(options = {}) {
 /**
  * The OPLS orthogonal filter (patworks.preprocessing.OPLSFilter; Trygg and
  * Wold 2002): `numComponents` (1, at most min(n - 1, p)) components
- * orthogonal to the reference values, found one at a time and removed.
+ * orthogonal to the reference values, found one at a time and removed. Of
+ * several responses the direction with the largest covariance is kept.
  */
 export function oplsFilter(options = {}) {
   return filterStep("OPLSFilter", "oplsFilter()", options, ["numComponents"]);
@@ -14796,7 +14846,8 @@ export function oplsFilter(options = {}) {
 /**
  * Direct orthogonalisation (patworks.preprocessing.DirectOrthogonalization;
  * Andersson 1999): removes the `numComponents` (1) main directions of the
- * centred spectra after their least-squares fit on the reference values.
+ * centred spectra after their least-squares fit on the reference values, of
+ * all responses.
  */
 export function directOrthogonalization(options = {}) {
   return filterStep("DirectOrthogonalization", "directOrthogonalization()", options, ["numComponents"]);
@@ -15127,7 +15178,7 @@ export function huberPls(options = {}) {
   return Object.freeze({ op: "HuberPLS", version: 1, ...o, tuningConstant: tuning === Infinity ? "Infinity" : tuning });
 }
 
-/** KernelPLS: PLS in a kernel feature space (kernel NIPALS, Rosipal & Trejo 2001). */
+/** KernelPLS: PLS in a kernel feature space (kernel NIPALS, Rosipal & Trejo 2001), of one response or of several together. */
 export function kernelPls(options = {}) {
   const f = "kernelPls()";
   const o = wave7Options(f, options, { components: 2, kernel: "rbf", kernelScale: "auto", degree: 2, offset: 1, scale: false }, { numComponents: "components" });
@@ -15140,7 +15191,7 @@ export function kernelPls(options = {}) {
   return Object.freeze({ op: "KernelPLS", version: 1, ...o });
 }
 
-/** LocallyWeightedPLS: a weighted PLS model around every new sample (LW-PLS, just-in-time modelling). */
+/** LocallyWeightedPLS: a weighted PLS model around every new sample (LW-PLS, just-in-time modelling), of one response or of several together. */
 export function locallyWeightedPls(options = {}) {
   const f = "locallyWeightedPls()";
   const o = wave7Options(
@@ -15207,19 +15258,19 @@ function checkRegressorStep(step) {
   return REGRESSOR_FACTORIES[op](options);
 }
 
-/** Fit the model of `step` on prepared rows (extras module loaded). */
-function fitRegressorModel(step, X, y, rows, cols, axis) {
+/** Fit the model of `step` on prepared rows (extras module loaded); `responses`: how many values of `y` a row has, unless it is one. */
+function fitRegressorModel(step, X, y, rows, cols, axis, responses) {
   const R = xengine().RegressorModel;
   const width = (s) => (s === "auto" ? NaN : s);
   switch (step.op) {
     case "HuberPLS":
       return R.fitHuber(X, y, rows, cols, step.components, step.scale, fromInfinity(step.tuningConstant), step.maxIterations, step.tolerance);
     case "KernelPLS":
-      return R.fitKernelPls(X, y, rows, cols, step.components, step.kernel, width(step.kernelScale), step.degree, step.offset, step.scale);
+      return R.fitKernelPls(X, y, rows, cols, step.components, step.kernel, width(step.kernelScale), step.degree, step.offset, step.scale, responses);
     case "LSSVM":
       return R.fitLssvm(X, y, rows, cols, step.gamma, step.kernel, width(step.kernelScale), step.degree, step.coef0, step.scale, step.cacheSizeMB);
     case "LocallyWeightedPLS":
-      return R.fitLwPls(X, y, rows, cols, step.components, fromInfinity(step.numNeighbors), fromInfinity(step.localization), step.distanceSpace, step.distance, step.numGlobalComponents ?? NaN, step.scale);
+      return R.fitLwPls(X, y, rows, cols, step.components, fromInfinity(step.numNeighbors), fromInfinity(step.localization), step.distanceSpace, step.distance, step.numGlobalComponents ?? NaN, step.scale, responses);
     case "SPORT": {
       const views = step.views.map((view) => (view.length ? JSON.parse(engineSteps(view)) : null));
       return R.fitSport(X, y, rows, cols, Float64Array.from(axis ?? []), JSON.stringify(views), Float64Array.from(step.components));
@@ -15291,7 +15342,7 @@ class FittedRegressor {
     const X = regressorRows(this, dataset);
     const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows)) : []);
     if (LATER[this.modelType]) familiesPart.now.requirePredicted(this.modelType, values, dataset, Number.isFinite);
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit, rowWarnings(this.preprocessor));
+    return predictionsOf(dataset.ids.slice(), values, this, rowWarnings(this.preprocessor));
   }
 
   /** Scores of `dataset` (HuberPLS, KernelPLS): { ids, scores (rows x columns, row-major), columns }. */
@@ -15351,6 +15402,7 @@ class RegressorPipeline {
   /** Fit on the rows of `dataset` alone and return a fitted model. */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
+    if (fitsSeveral(this, args[0])) return viaPart(severalPart, "fit", [this, ...args], false);
     const run = async function (dataset, options) {
       checkDataset(dataset, "fit()");
       const last = this.steps[this.steps.length - 1];
@@ -15981,8 +16033,7 @@ class FittedEnsemble {
 // ============================================================ wave 8: model completions
 // Ports (Rust: patworks_core::{pls_algorithms, pca_model, missing,
 // model_completions}; bindings crates/patworks-wasm/src/models.rs, extras
-// module): PLS's Algorithm option for one response ("ikpls2", "simpls",
-// "dspls"), patworks.decomposition.PCA with every deterministic option
+// module): PLS's Algorithm option ("ikpls2", "simpls", "dspls"), patworks.decomposition.PCA with every deterministic option
 // (pw.pca), LinearRegressor.diagnostics(X, Y) and score (MLR, PCR) and
 // PLS.score, the scores of PLS and PCR (transform), sampleDiagnostics of
 // PLS-DA and KernelPLS, and modelContributions(SIMCA, X, Class=).
@@ -16439,7 +16490,7 @@ Object.assign(FittedPipeline.prototype, {
         xWeights: take(p * a),
         xRotations: take(p * a),
         xLoadings: take(p * a),
-        yLoadings: take(a),
+        yLoadings: take((this.responseNames?.length ?? 1) * a),
         xScores: take(n * a),
         explainedXVarianceRatio: take(a),
         explainedYVarianceRatio: take(a),
@@ -16594,6 +16645,40 @@ Object.assign(FittedClassifier.prototype, {
   },
 });
 
+/** The table of sampleDiagnostics() for the response in place `at` of a fitted kernelPls(). */
+function kernelTable(fitted, dataset, options, at = 0) {
+  onlyOptions("sampleDiagnostics()", options, ["confidence", "trainingRows"]);
+  dataset = stableUntilLoaded(dataset);
+  const { confidence = 0.95, trainingRows } = options;
+  checkConfidence(confidence);
+  if (fitted.modelType !== "KernelPLS") throw new PatworksError("UNSUPPORTED_MODEL", `sampleDiagnostics() of ${fitted.modelType} is not defined (PATworks: PLS, PCR, PLS-DA, RobustPLS and KernelPLS).`, { id: "patworks:diagnostics:UnsupportedModel" });
+  checkGiven(fitted, dataset);
+  requireFinite(dataset); // PATworks' sampleDiagnostics takes no gaps, whatever fills them
+  const X = regressorRows(fitted, dataset);
+  const several = isSeveral(fitted);
+  if (!several) checkReferences(fitted, dataset);
+  const Y = several ? severalPart.now.referencesOf(fitted, dataset, "sampleDiagnostics()", { complete: false }) : dataset.y;
+  const count = Y.length / dataset.rows; // of responses
+  const { training, order, n } = trainingOrder(dataset, trainingRows);
+  const train = order.slice(0, n);
+  const others = order.slice(n);
+  const bad = train.filter((i) => !Y.subarray(i * count, (i + 1) * count).every(Number.isFinite)).map((i) => dataset.ids[i]);
+  if (bad.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value${several ? " of every response" : ""}: ${bad.join(", ")}.`, { ids: bad });
+  const p = X.length / dataset.rows;
+  const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(Y[i * count + at]) ? Y[i * count + at] : NaN));
+  return diagnosticsCall(
+    "DIAGNOSTICS_FAILED",
+    () => {
+      try {
+        return xengine().kernelPlsSampleDiagnostics(fitted.model, rowBlock(X, p, train), n, yOf(train), rowBlock(X, p, others), others.length, yOf(others), at + 1);
+      } catch (error) {
+        throw modelsError(error, "DIAGNOSTICS_FAILED");
+      }
+    },
+    (v, codes, kind) => readSampleTable(dataset, order, training, v, codes, kind),
+  );
+}
+
 Object.assign(FittedRegressor.prototype, {
   /**
    * patworks.diagnostics.sampleDiagnostics of a kernelPls() pipeline
@@ -16606,33 +16691,7 @@ Object.assign(FittedRegressor.prototype, {
    * (UNSUPPORTED_MODEL). Training rows as for pls() pipelines.
    */
   async sampleDiagnostics(dataset, options = {}) {
-    onlyOptions("sampleDiagnostics()", options, ["confidence", "trainingRows"]);
-    dataset = stableUntilLoaded(dataset);
-    const { confidence = 0.95, trainingRows } = options;
-    checkConfidence(confidence);
-    if (this.modelType !== "KernelPLS") throw new PatworksError("UNSUPPORTED_MODEL", `sampleDiagnostics() of ${this.modelType} is not defined (PATworks: PLS, PCR, PLS-DA, RobustPLS and KernelPLS).`, { id: "patworks:diagnostics:UnsupportedModel" });
-    checkGiven(this, dataset);
-    requireFinite(dataset); // PATworks' sampleDiagnostics takes no gaps, whatever fills them
-    const X = regressorRows(this, dataset);
-    checkReferences(this, dataset);
-    const { training, order, n } = trainingOrder(dataset, trainingRows);
-    const train = order.slice(0, n);
-    const others = order.slice(n);
-    const bad = train.filter((i) => !Number.isFinite(dataset.y[i])).map((i) => dataset.ids[i]);
-    if (bad.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value: ${bad.join(", ")}.`, { ids: bad });
-    const p = X.length / dataset.rows;
-    const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
-    return diagnosticsCall(
-      "DIAGNOSTICS_FAILED",
-      () => {
-        try {
-          return xengine().kernelPlsSampleDiagnostics(this.model, rowBlock(X, p, train), n, yOf(train), rowBlock(X, p, others), others.length, yOf(others));
-        } catch (error) {
-          throw modelsError(error, "DIAGNOSTICS_FAILED");
-        }
-      },
-      (v, codes, kind) => readSampleTable(dataset, order, training, v, codes, kind),
-    );
+    return kernelTable(this, dataset, options);
   },
 });
 
@@ -17152,12 +17211,12 @@ function formatE0(x) {
 
 /**
  * CovSelSelector as a pipeline step (patworks.featureSelection.CovSelSelector,
- * the dataset's response): picks exactly `topK` (default 1, at most
+ * all responses of the dataset): picks exactly `topK` (default 1, at most
  * min(variables, rows - 1)) wavelengths, each the one with the largest
- * squared covariance with the centred response after projecting out the
+ * squared covariance with the centred responses after projecting out the
  * ones already chosen (Roger et al. 2011). `scaleResponses` (default true)
- * divides the response by its SD; `responseWeights` matter with several
- * responses (pw.covSel). Refitted on every training fold in crossValidate;
+ * divides each response by its SD; `responseWeights` (one for each) matter
+ * with several. Refitted on every training fold in crossValidate;
  * `fitted.selectors` gives the selectionOrder.
  */
 export function covSelSelector(options = {}) {
@@ -17227,8 +17286,8 @@ const keptOf = (support, axis) => {
 
 /**
  * CovSel on its own (fit(CovSelSelector(...), X, Y)): `dataset`'s spectra
- * and its response, or `responses` (rows of numbers or { values, rows, cols },
- * one column per response) for one panel serving several responses.
+ * and its responses, or `responses` (rows of numbers or { values, rows, cols },
+ * one column per response) in their place: one panel serves them all.
  * options: topK, scaleResponses, responseWeights, responses. Returns
  * selectionOrder (0-based columns, in the order chosen), columns (sorted),
  * axis, support, contributions (topK rows of squared covariances with each
@@ -17240,7 +17299,8 @@ export function covSel(...args) {
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "covSel() needs a dataset.");
     const { responses, ...rest } = options;
     requireFiniteNumbers("covSel()", rest);
-    const Y = responses === undefined ? { values: Float64Array.from(dataset.y), rows: dataset.rows, cols: 1 } : responseMatrix(responses, "responses");
+    const names = responses === undefined && dataset.responseNames.length > 1 ? dataset.responseNames : null;
+    const Y = responses === undefined ? { values: Float64Array.from(dataset.Y), rows: dataset.rows, cols: dataset.responseNames.length } : responseMatrix(responses, "responses");
     if (Y.rows !== dataset.rows) throw new PatworksError("SHAPE_MISMATCH", `responses has ${Y.rows} rows for ${dataset.rows} spectra.`);
     let out;
     try {
@@ -17255,6 +17315,7 @@ export function covSel(...args) {
       support: out.support,
       contributions: out.selectionOrder.map((_, k) => Float64Array.from(out.contributions.slice(k * q, (k + 1) * q))),
       responseScale: Float64Array.from(out.responseScale),
+      ...(names ? { responseNames: names } : {}),
     };
   };
   return viaExtras(run, this, args);
@@ -17293,7 +17354,7 @@ export function recursivePLS(...args) {
  * every variable ("vip", default; "sr", selectivity ratio of the centred
  * data; "coefficient", |b| sd(x) / sd(y)) and keeps those strictly above
  * `threshold` (default 1 for "vip") or the `topK` best: FoldPLSSelector's
- * selection. Pass it to selectionStability. options: method, numComponents
+ * selection, of one response or several. Pass it to selectionStability. options: method, numComponents
  * (2), scale (false), threshold, topK. Checked when made (a threshold or
  * topK for "sr" and "coefficient", not both).
  */
@@ -17309,7 +17370,7 @@ export function plsSelectionWorkflow(options = {}) {
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "A plsSelectionWorkflow selector needs a dataset.");
     let handle;
     try {
-      handle = fitChain(chainPayloadWithGroups([step], dataset), dataset, dataset.y);
+      handle = fitChain(chainPayloadWithGroups([step], dataset), dataset, dataset.Y);
       const [s] = JSON.parse(handle.selectors);
       const selectedIndices = [];
       s.support.forEach((v, j) => v && selectedIndices.push(j));
@@ -17891,7 +17952,7 @@ function fittedPls(model, what) {
   const refuse = (message) => {
     throw new PatworksError("INVALID_OPTION", `${what} needs a ${message}. (patworks:featureSelection:InvalidModel)`, { id: "patworks:featureSelection:InvalidModel" });
   };
-  if (!(model instanceof FittedPipeline || model instanceof FittedClassifier || isSeveral(model))) refuse(`fitted pls() or plsda() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}`);
+  if (!(model instanceof FittedPipeline || model instanceof FittedClassifier || (isSeveral(model) && model.modelType in MODELS))) refuse(`fitted pls() or plsda() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}`);
   if (!model.model) throw new PatworksError("STALE_HANDLE", `${what}: this fitted pipeline was disposed.`);
   if (model.modelType !== "pls1" && model.modelType !== "plsda") refuse(`pipeline ending with pls() or plsda(); this one ends with ${MODELS[model.modelType].name}`);
   return model;

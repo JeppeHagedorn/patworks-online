@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""An independent reference (NumPy) for PLS with several responses.
+"""An independent reference (NumPy) for the models of several responses.
 
     python3 -I tools/make_responses_reference.py
 
@@ -18,7 +18,16 @@ For the centred and the scaled model, and for SNV before the model:
 - Hotelling's T² (squared scores over their calibration variance) and Q
   (squared residual spectrum, in the units of the spectra as PATworks'
   X - inverseTransform(scores)) of the test rows with 6;
-- R² of the test rows, the mean over the responses, plain and weighted.
+- R² of the test rows, the mean over the responses, plain and weighted;
+- the latent variables with 6: weights, rotations, loadings of both blocks (those
+  of the scaled responses), scores of the calibration rows, shares of the variance;
+- the inner relations of the test rows (plsInnerRelations.m): t, the four kinds of
+  u and the sums of squares that each component leaves. The response residuals are
+  Y less a prediction by a regression on the scores so far; "projection" is the
+  least-squares solution of least length of U Q' = Y;
+- the influence of the calibration rows with 6 (Cook 1977) for each response, on
+  the least-squares fit of [1 T], from the fits without each row, and the
+  internally studentized residuals of both sets (Cook & Weisberg 1982).
 
 And for test rows with gaps, with 1 to 6 components of the centred and the
 scaled model: PMP (Nelson et al. 1996), the scores by least squares on the
@@ -47,7 +56,7 @@ mean over the responses, and the best predicts the outer rows. And a permutation
 test: that RMSE and R² in five folds for whole rows of references in four given
 orders.
 
-And of each model, what it says of the variables and of small contents:
+And of each of these models, what it says of the variables and of small contents:
 
 - VIP pooled over the responses (Wold, Johansson & Cocchi 1993) with 1, 2, 3 and
   6 components, and the selectivity ratio of the calibration spectra, centred and
@@ -61,6 +70,58 @@ And of each model, what it says of the variables and of small contents:
   With the defaults; k from the normal quantiles; var_x from blanks (the test
   spectra stand in) with a test set; var_y given for each response; var_y from
   predictions of held-out rows (made up); and the older conventions.
+
+And the models that take each response by itself, and the neighbours, for the
+test rows: PCR with 1 to 6 components, from the singular vectors of Z and a
+regression on the scores; MLR by the pseudo-inverse, on five channels and on
+all of them, which outnumber the rows; LS-SVM from its bordered system
+(Suykens & Vandewalle 1999), its leave-one-out residuals from the same system
+without each row; and the weighted means of the four nearest rows.
+
+And the steps that learn from all responses, with H the projector onto the
+centred references and E the centred spectra, each followed by a PLS2 of the
+corrected spectra or the kept channels, whose predictions of the test rows show
+what the step did to them:
+
+- OSC (Wold et al. 1998): the first principal component score of E less its
+  part in H, as X w by the pseudo-inverse; as Sjoblom et al. (1998) published
+  it, the leading eigenvector of E'(I - H)E, where their iteration ends; and
+  after Fearn (2000), the eigenvectors of E'E among the directions without
+  covariance with any response;
+- OPLS (Trygg & Wold 2002), and direct orthogonalisation (Andersson 1999), the
+  leading eigenvectors of ((I - H)E)'(I - H)E;
+- CovSel (Roger et al. 2011): the squared covariances of what a least-squares
+  fit on the channels chosen so far leaves of the others;
+- MC-UVE (Cai et al. 2008): mean and standard deviation of the coefficients of
+  PLS2 models of drawn rows (the first of an argsort of uniform numbers, the
+  stated substitute for MATLAB's randperm).
+
+And with these steps: Cook's distances from fits without each row, step and
+model both, the predictions of a cross-validation that fits both in each fold,
+and the rows that Kennard & Stone (1969) and DUPLEX (Snee 1977) choose by the
+distances between the references.
+
+And two more of these steps:
+
+- EISC (Pedersen et al. 2002): each spectrum by one least-squares fit of
+  m = b x + polynomial - K h, whose K is the regression of the spectra corrected
+  without it on the references;
+- the selection by a PLS2 of the rows (FoldPLSSelector): VIP with the sum of
+  squares of a component over all responses, the selectivity ratio of the
+  projection on as many directions as the model has, and the length of the
+  coefficients of a channel, each in standard deviations. And how often it takes
+  a channel on given subsets of the rows.
+
+And the models that learn all responses together another way than PLS2:
+
+- kernel PLS (Rosipal & Trejo 2001) by the NIPALS iteration itself, run until the
+  score stands still, with the leverages and studentized residuals of the
+  projection on [1 T];
+- locally weighted PLS (Kim et al. 2011): for each test row a PLS2 of the rows
+  multiplied by the square root of their weights;
+- SIMPLS (de Jong 1993): the direction of a component is the first left singular
+  vector of X'Y less its part in the span of the loadings so far (a projector made
+  anew each time), the weights are the directions orthonormalised in order.
 """
 import json
 import pathlib
@@ -95,11 +156,13 @@ class PLS2:
     def __init__(self, X, Y, scale):
         self.xm, self.ym = X.mean(0), Y.mean(0)
         self.xs = X.std(0, ddof=1) if scale else np.ones(X.shape[1])
-        ys = Y.std(0, ddof=1) if scale else np.ones(Y.shape[1])
+        ys = self.ys = Y.std(0, ddof=1) if scale else np.ones(Y.shape[1])
         Z = (X - self.xm) / self.xs
+        self.total = (Z**2).sum(), (((Y - self.ym) / ys) ** 2).sum()
         E, F = Z.copy(), (Y - self.ym) / ys
         W, P, Q = [], [], []
-        for _ in range(COMPONENTS):
+        most = min(COMPONENTS, X.shape[1])
+        for _ in range(most):
             w = np.linalg.svd(E.T @ F, full_matrices=False)[0][:, 0]
             t = E @ w
             p, q = E.T @ t / (t @ t), F.T @ t / (t @ t)
@@ -108,7 +171,7 @@ class PLS2:
         W, self.P, self.Q = np.array(W).T, np.array(P).T, np.array(Q).T * ys[:, None]
         self.W, self.explained = W, (self.Q / ys[:, None]) ** 2 * ((Z @ W @ np.linalg.inv(self.P.T @ W)) ** 2).sum(0)  # responses x components
         # Coefficients and rotations of each number of components by itself.
-        self.R = [W[:, :a] @ np.linalg.inv(self.P[:, :a].T @ W[:, :a]) for a in range(1, COMPONENTS + 1)]
+        self.R = [W[:, :a] @ np.linalg.inv(self.P[:, :a].T @ W[:, :a]) for a in range(1, most + 1)]
         self.B = [(R @ self.Q[:, : R.shape[1]].T) / self.xs[:, None] for R in self.R]
         self.S = np.cov(Z, rowvar=False)
         self.variances = (Z @ self.R[-1]).var(0, ddof=1)
@@ -120,6 +183,44 @@ class PLS2:
         Z = (X - self.xm) / self.xs
         T = Z @ self.R[-1]
         return (T**2 / self.variances).sum(1), (((Z - T @ self.P.T) * self.xs) ** 2).sum(1)
+
+    def latents(self, X):
+        T, L = self.scores(X), self.Q / self.ys[:, None]
+        size = (T**2).sum(0)
+        rows = {"xWeights": self.W, "xRotations": self.R[-1], "xLoadings": self.P, "yLoadings": L, "xScores": T}
+        shares = {"explainedXVarianceRatio": size * (self.P**2).sum(0) / self.total[0], "explainedYVarianceRatio": size * (L**2).sum(0) / self.total[1]}
+        return {name: M.ravel().tolist() for name, M in (rows | shares).items()}
+
+    def scores(self, X):
+        return (X - self.xm) / self.xs @ self.R[-1]
+
+    def relations(self, X, Y, XC):
+        """plsInnerRelations of the rows X, Y; XC: the calibration rows."""
+        T, L, F = self.scores(X), self.Q / self.ys[:, None], (Y - self.ym) / self.ys
+        # What a components leave: the responses less the prediction with a.
+        left = [F] + [(Y - P) / self.ys for P in self.path(X)]
+        length = np.sqrt((L**2).sum(0))
+        unit = np.column_stack([left[a] @ (L[:, a] / length[a]) for a in range(COMPONENTS)])
+        energy = np.column_stack([(E**2).sum(1) for E in left])
+        out = {
+            "t": T, "tDirect": T / np.linalg.norm(self.scores(XC), axis=0), "deflated": unit / length, "unit-direction": unit,
+            "projection": np.linalg.lstsq(L, F.T, rcond=None)[0].T, "before": energy[:, :-1], "after": energy[:, 1:],
+        }
+        return {name: M.ravel().tolist() for name, M in out.items()}
+
+    def influence(self, X, Y, XT, YT):
+        n, p = len(X), COMPONENTS + 1
+        D, DT = (np.column_stack([np.ones(len(A)), self.scores(A)]) for A in (X, XT))
+        fit = lambda keep: np.linalg.lstsq(D[keep], Y[keep], rcond=None)[0]
+        B = fit(slice(None))
+        E = Y - D @ B
+        s2 = (E**2).sum(0) / (n - p)
+        cook = np.array([((D @ (B - fit(np.arange(n) != i))) ** 2).sum(0) / (p * s2) for i in range(n)])
+        inverse = np.linalg.inv(D.T @ D)
+        h, new = (np.einsum("ij,jk,ik->i", A, inverse, A) for A in (D, DT))
+        own = E / np.sqrt(s2 * (1 - h)[:, None])
+        out = {"cook": cook, "leverage": h, "newLeverage": new, "studentized": own, "newStudentized": (YT - DT @ B) / np.sqrt(s2 * (1 + new)[:, None]), "limit": np.percentile(own, 95)}
+        return {name: np.ravel(M).tolist() for name, M in out.items()}
 
     def gapped(self, row, method):
         """The predictions of a row with NaN, for each number of components."""
@@ -343,6 +444,368 @@ def permutations(X, Y):
     }
 
 
+def bordered(K, KT, Y, ridge):
+    """The LS-SVM system [0 1'; 1 K+ridge I][b; alpha] = [0; Y] as one: alpha, b, and the predictions by the rows KT."""
+    n = len(K)
+    H = np.block([[np.zeros((1, 1)), np.ones((1, n))], [np.ones((n, 1)), K + ridge * np.eye(n)]])
+    solution = np.linalg.solve(H, np.vstack([np.zeros(Y.shape[1]), Y]))
+    return solution[1:], solution[0], KT @ solution[1:] + solution[0]
+
+
+def separate(X, Y, XT):
+    """The models that take each response by itself, and the neighbours, from their definitions."""
+    flat = lambda M: np.ravel(M).tolist()
+    out = {"pcr": [], "mlr": [], "lssvm": [], "knn": []}
+    for intercept, scale in ((True, False), (True, True), (False, True)):
+        # The components are right singular vectors of Z, the responses are regressed on the scores.
+        m, ym = (X.mean(0), Y.mean(0)) if intercept else (np.zeros(X.shape[1]), np.zeros(Y.shape[1]))
+        s = X.std(0, ddof=1) if scale else np.ones(X.shape[1])
+        Z, ZT = (X - m) / s, (XT - m) / s
+        _, sizes, Vt = np.linalg.svd(Z, full_matrices=False)
+        values, V = sizes**2, Vt[:COMPONENTS].T
+        T = Z @ V
+        paths = [np.linalg.lstsq(T[:, :a], Y - ym, rcond=None)[0] for a in range(1, COMPONENTS + 1)]
+        B = V @ paths[-1] / s[:, None]
+        out["pcr"].append({
+            "fitIntercept": intercept, "scale": scale, "path": [flat(ZT @ V[:, : len(Q)] @ Q + ym) for Q in paths],
+            "coefficients": flat(B.T), "intercept": flat(ym - m @ B), "explainedVarianceRatio": flat(values[:COMPONENTS] / values.sum()),
+        })
+    for channels, intercept, scale in (([2, 9, 17, 24, 30], True, False), ([2, 9, 17, 24, 30], False, True), (list(range(X.shape[1])), True, False)):
+        # Least squares, of least length where the channels outnumber the rows.
+        few, fewT = X[:, channels], XT[:, channels]
+        m, ym = (few.mean(0), Y.mean(0)) if intercept else (np.zeros(len(channels)), np.zeros(Y.shape[1]))
+        s = few.std(0, ddof=1) if scale else np.ones(len(channels))
+        B = np.linalg.pinv((few - m) / s) @ (Y - ym) / s[:, None]
+        rank = int(np.linalg.matrix_rank(few - m))
+        out["mlr"].append({"channels": channels, "fitIntercept": intercept, "scale": scale, "rank": rank, "coefficients": flat(B.T), "intercept": flat(ym - m @ B), "predictions": flat((fewT - m) @ B + ym)})
+    m, s = X.mean(0), X.std(0, ddof=1)
+    apart = lambda A, B: np.sqrt(((A[:, None] - B[None]) ** 2).sum(2))
+    for kernel, gamma, width, scale in (("rbf", 10, "auto", True), ("rbf", 3, 1.1, False), ("polynomial", 2, 6, True), ("linear", 50, "auto", True)):
+        Z, ZT = ((X - m) / s, (XT - m) / s) if scale else (X, XT)
+        # "auto": the median distance between two rows over the square root of 2.
+        size = float(np.median(apart(Z, Z)[np.triu_indices(len(Z), 1)]) / np.sqrt(2)) if width == "auto" else width
+        k = {"rbf": lambda A, B: np.exp(-apart(A, B) ** 2 / (2 * size**2)), "polynomial": lambda A, B: (A @ B.T / size**2 + 1) ** 2, "linear": lambda A, B: A @ B.T}[kernel]
+        K, KT = k(Z, Z), k(ZT, Z)
+        alpha, bias, predicted = bordered(K, KT, Y, 1 / gamma)
+        # The residual of a row from the model that never saw it (its scaling did).
+        left = []
+        for i in range(len(Z)):
+            keep = np.arange(len(Z)) != i
+            left.append(Y[i] - bordered(K[np.ix_(keep, keep)], K[i : i + 1, keep], Y[keep], 1 / gamma)[2][0])
+        case = {"kernel": kernel, "gamma": gamma, "kernelScale": width, "scale": scale, "degree": 2, "fittedKernelScale": None if kernel == "linear" else size, "alpha": flat(alpha), "bias": flat(bias), "predictions": flat(predicted), "looResiduals": flat(left)}
+        if kernel == "linear":
+            # The same model as a ridge regression with a free intercept, which needs no alpha.
+            C = Z - Z.mean(0)
+            B = np.linalg.solve(C.T @ C + np.eye(C.shape[1]) / gamma, C.T @ (Y - Y.mean(0))) / s[:, None]
+            case["coefficients"] = flat(B.T)
+        out["lssvm"].append(case)
+    for distance, weight, scale in (("euclidean", "equal", False), ("euclidean", "inverse", True), ("cosine", "squaredinverse", False)):
+        Z, ZT = (X / s, XT / s) if scale else (X, XT)
+        unit = lambda A: A / np.linalg.norm(A, axis=1, keepdims=True)
+        D = 1 - unit(ZT) @ unit(Z).T if distance == "cosine" else apart(ZT, Z)
+        near = np.argsort(D, axis=1, kind="stable")[:, :4]
+        W = {"equal": np.ones_like, "inverse": np.reciprocal, "squaredinverse": lambda d: d**-2.0}[weight](np.take_along_axis(D, near, 1))
+        out["knn"].append({"distance": distance, "distanceWeight": weight, "scale": scale, "neighbors": 4, "nearest": near.tolist(), "predictions": flat((W[:, :, None] * Y[near]).sum(1) / W.sum(1)[:, None])})
+    return out
+
+
+def projector(Y):
+    Q = np.linalg.qr(Y - Y.mean(0))[0]
+    return Q @ Q.T
+
+
+def leading(M):
+    """The eigenvectors of a symmetric matrix, that of the largest eigenvalue first."""
+    return np.linalg.eigh(M)[1][:, ::-1]
+
+
+def orthogonal(kind, X, Y, count):
+    """The filter `kind` as a function of rows, and the directions it removes (channels x count)."""
+    mean = X.mean(0)
+    E = X - mean
+    left = np.eye(len(X)) - projector(Y)
+    if kind == "do":
+        V = leading((left @ E).T @ (left @ E))[:, :count]
+        return lambda Z: Z - (Z - mean) @ V @ V.T, V
+    if kind == "fearn":
+        free = np.linalg.svd((E.T @ (Y - Y.mean(0))).T)[2][Y.shape[1] :].T  # no covariance with any response
+        V = free @ leading(free.T @ E.T @ E @ free)[:, :count]
+    removed = []
+    for k in range(count):
+        if kind == "wold":
+            t = E @ np.linalg.svd(E)[2][0]
+            w = np.linalg.pinv(E, rcond=1e-11) @ (left @ t)
+        elif kind == "sjoblom":
+            w = leading(E.T @ left @ E)[:, 0]
+        elif kind == "fearn":
+            w = V[:, k]
+        else:
+            u = np.linalg.svd(E.T @ (Y - Y.mean(0)))[0][:, 0]
+            p = np.linalg.pinv((E @ u)[:, None])[0] @ E
+            w = p - (u @ p) * u
+        w = w / np.linalg.norm(w)
+        p = np.linalg.pinv((E @ w)[:, None])[0] @ E
+        E = E - np.outer(E @ w, p)
+        removed.append((w, p))
+
+    def apply(Z):
+        Z = Z - mean
+        for w, p in removed:
+            Z = Z - np.outer(Z @ w, p)
+        return Z + mean
+
+    return apply, np.array([w for w, _ in removed]).T
+
+
+def covsel(X, Y, count, weights=(1, 1, 1), scale=True):
+    E, F = X - X.mean(0), Y - Y.mean(0)
+    size = Y.std(0, ddof=1) if scale else np.ones(Y.shape[1])
+    F = F / size * np.sqrt(weights)
+    order, shares = [], []
+    for _ in range(count):
+        left = E - E[:, order] @ np.linalg.lstsq(E[:, order], E, rcond=None)[0] if order else E
+        covariance = (left.T @ F / (len(X) - 1)) ** 2
+        order.append(int(covariance.sum(1).argmax()))
+        shares.append(covariance[order[-1]])
+    return order, np.ravel(shares).tolist(), size.tolist()
+
+
+def mcuve(X, Y, resamples, fraction, seed, top):
+    rng = np.random.RandomState(seed)
+    n = len(X)
+    B = []
+    for _ in range(resamples):
+        rows = np.sort(np.argsort(rng.random_sample(n), kind="stable")[: int(n * fraction + 0.5)])
+        B.append(PLS2(X[rows], Y[rows], False).B[1].T)
+    mean, sd = np.mean(B, 0), np.std(B, 0, ddof=1)
+    scores = np.abs(mean) / sd
+    return {"mean": mean.ravel().tolist(), "sd": sd.ravel().tolist(), "scores": scores.ravel().tolist(), "kept": np.sort(np.argsort(-scores.max(0), kind="stable")[:top]).tolist()}
+
+
+def cook_of_refits(step, X, Y, components):
+    """Cook's distances of a PLS2 behind `step`, a function that is fitted on rows and gives what it makes of others."""
+    def predicted(keep):
+        f = step(X[keep], Y[keep])
+        return PLS2(f(X[keep]), Y[keep], False).path(f(X))[components - 1]
+    n, p = len(X), components + 1
+    P = predicted(np.arange(n))
+    s2 = ((Y - P) ** 2).sum(0) / (n - p)
+    return np.ravel([((P - predicted(np.arange(n) != i)) ** 2).sum(0) / (p * s2) for i in range(n)]).tolist()
+
+
+def covers(Y, count, scale, duplex):
+    """The rows by Kennard-Stone or DUPLEX, in the order they are picked."""
+    Z = (Y - Y.mean(0)) / (Y.std(0, ddof=1) if scale else 1)
+    D = np.linalg.norm(Z[:, None] - Z[None], axis=2)
+    free = list(range(len(Y)))
+    sets = [[], []] if duplex else [[]]
+    sizes = [count, len(Y) - count]
+    for own in sets:
+        _, i, j = max((D[i, j], i, j) for i in free for j in free)
+        own += sorted((i, j))
+        free = [k for k in free if k not in own]
+    while len(sets[0]) < count or (duplex and free):
+        for own, size in zip(sets, sizes):
+            if len(own) < size:
+                own.append(max(free, key=lambda k: D[k, own].min()))
+                free.remove(own[-1])
+    return sets[0]
+
+
+def eisc(X, Y, order, middle):
+    """EISC fitted on X, Y: the constituent spectra, and what it makes of rows with the numbers of each row."""
+    m = np.median(X, 0) if middle == "median" else X.mean(0)
+    P = np.linspace(-1, 1, X.shape[1])[:, None] ** np.arange(order + 1)
+
+    def corrected(Z, K):
+        c = np.array([np.linalg.lstsq(np.column_stack([z, P, -K.T]), m, rcond=None)[0] for z in Z])
+        return c[:, :1] * Z + c[:, 1 : order + 2] @ P.T, c
+
+    Z = corrected(X, np.empty((0, X.shape[1])))[0]
+    K = np.linalg.lstsq(Y - Y.mean(0), Z - Z.mean(0), rcond=None)[0]
+    return K, lambda R: corrected(R, K)
+
+
+def channel_scores(X, Y, method, count, scale):
+    """FoldPLSSelector's score of each channel."""
+    model = PLS2(X, Y, scale)
+    B, E = model.B[count - 1], X - X.mean(0)
+    if method == "vip":
+        share = (model.scores(X)[:, :count] ** 2).sum(0) * ((model.Q / model.ys[:, None])[:, :count] ** 2).sum(0)
+        return np.sqrt(X.shape[1] * model.W[:, :count] ** 2 @ share / share.sum())
+    if method == "sr":
+        U = np.linalg.svd(E @ B, full_matrices=False)[0][:, : min(count, Y.shape[1])]
+        explained, total = ((U.T @ E) ** 2).sum(0), (E**2).sum(0)
+        return explained / (total - explained)
+    return np.linalg.norm(B * X.std(0, ddof=1)[:, None] / Y.std(0, ddof=1), axis=1)
+
+
+def best(score, count):
+    return np.sort(np.argsort(-score, kind="stable")[:count])
+
+
+def more_steps(X, Y, XT):
+    flat = lambda M: np.ravel(M).tolist()
+    after = lambda Z, ZT: flat(PLS2(Z, Y, False).path(ZT)[2])
+    out = {"eisc": [], "foldPLS": []}
+    for order, middle in ((2, "mean"), (1, "median")):
+        K, apply = eisc(X, Y, order, middle)
+        Z, numbers = apply(XT)
+        out["eisc"].append({"order": order, "method": middle, "constituents": flat(K), "corrected": flat(Z), "multiplicative": flat(numbers[:, 0]), "polynomial": flat(numbers[:, 1 : order + 2]), "constituent": flat(numbers[:, order + 2 :]), "predictions": after(apply(X)[0], Z)})
+    for method, count, scale, top in (("vip", 2, False, None), ("vip", 3, True, 9), ("sr", 4, False, 9), ("sr", 2, True, 9), ("coefficient", 3, False, 9), ("coefficient", 2, True, 9)):
+        score = channel_scores(X, Y, method, count, scale)
+        kept = np.flatnonzero(score > 1) if top is None else best(score, top)
+        out["foldPLS"].append({"method": method, "components": count, "scale": scale, "topK": top, "scores": flat(score), "kept": kept.tolist(), "predictions": after(X[:, kept], XT[:, kept])})
+    rng = np.random.default_rng(5)
+    subsets = [np.sort(rng.permutation(len(X))[:18]) for _ in range(8)]
+    chosen = np.array([np.isin(np.arange(X.shape[1]), best(channel_scores(X[rows], Y[rows], "vip", 2, False), 9)) for rows in subsets])
+    out["stability"] = {"numComponents": 2, "topK": 9, "resamples": [rows.tolist() for rows in subsets], "frequency": flat(chosen.mean(0))}
+    return out
+
+
+def kernel_pls(X, Y, XT, YT, kernel, width, scale, count):
+    m, s = X.mean(0), X.std(0, ddof=1) if scale else np.ones(X.shape[1])
+    Z, ZT = (X - m) / s, (XT - m) / s
+    apart = lambda A, B: np.sqrt(((A[:, None] - B[None]) ** 2).sum(2))
+    if kernel == "linear":
+        size = 1.0
+    elif width != "auto":
+        size = width
+    elif kernel == "rbf":
+        size = float(np.median(apart(Z, Z)[np.triu_indices(len(Z), 1)]) / np.sqrt(2))
+    else:
+        size = float(np.sqrt((Z**2).sum(1).mean()))
+    k = {"rbf": lambda A, B: np.exp(-apart(A, B) ** 2 / (2 * size**2)), "polynomial": lambda A, B: (A @ B.T / size**2 + 1) ** 2, "linear": lambda A, B: A @ B.T}[kernel]
+    n = len(Z)
+    H = np.eye(n) - 1 / n
+    K = H @ k(Z, Z) @ H
+    KT = (k(ZT, Z) - k(Z, Z).mean(0)) @ H
+    F = Y - Y.mean(0)
+    left, G = K.copy(), F.copy()
+    T, U = [], []
+    for _ in range(count):
+        u = G[:, (G**2).sum(0).argmax()]
+        t = np.zeros(n)
+        for _ in range(200000):
+            before, t = t, left @ (u / np.linalg.norm(u))
+            t = t / np.linalg.norm(t)
+            u = G @ (G.T @ t)
+            if np.abs(t - before).max() < 1e-15:
+                break
+        D = np.eye(n) - np.outer(t, t)
+        T.append(t), U.append(u)
+        left, G = D @ left @ D, D @ G
+    T, U = np.array(T).T, np.array(U).T
+    R = U @ np.linalg.inv(T.T @ K @ U)
+    dual = R @ T.T @ F
+    fitted, predicted = K @ dual + Y.mean(0), KT @ dual + Y.mean(0)
+    Q = np.linalg.qr(np.column_stack([np.ones(n), T]))[0]
+    h, hT = (Q**2).sum(1), 1 / n + ((KT @ R) ** 2).sum(1)
+    s2 = ((Y - fitted) ** 2).sum(0) / (n - count - 1)
+    flat = lambda M: np.ravel(M).tolist()
+    return {
+        "kernel": kernel, "kernelScale": width, "scale": scale, "components": count, "fittedKernelScale": size, "xScores": flat(T), "dualCoefficients": flat(dual.T), "newScores": flat(KT @ R), "predictions": flat(predicted),
+        "leverage": flat(np.concatenate([h, hT])), "studentized": flat(np.vstack([(Y - fitted) / np.sqrt(s2 * (1 - h)[:, None]), (YT - predicted) / np.sqrt(s2 * (1 + hT)[:, None])])),
+    }
+
+
+def local_pls(X, Y, XT, count, neighbors, phi, space, distance, of_space, scale):
+    m, s = X.mean(0), X.std(0, ddof=1) if scale else np.ones(X.shape[1])
+    Z, ZT = (X - m) / s, (XT - m) / s
+    if space == "scores":
+        model = PLS2(X, Y, scale)
+        A, B = model.scores(X)[:, :of_space], model.scores(XT)[:, :of_space]
+    else:
+        A, B = Z, ZT
+    M = np.linalg.inv(np.cov(A, rowvar=False)) if distance == "mahalanobis" else np.eye(A.shape[1])
+    near, weights, P = [], [], []
+    for b, z in zip(B, ZT):
+        d = np.sqrt(np.einsum("ij,jk,ik->i", A - b, M, A - b))
+        rows = np.argsort(d, kind="stable")[: neighbors or len(X)]
+        d = d[rows]
+        w = np.exp(-(d - d.min()) / (d.std(ddof=1) * phi)) if phi else np.ones(len(d))
+        root = np.sqrt(w)[:, None]
+        xm, ym = w @ Z[rows] / w.sum(), w @ Y[rows] / w.sum()
+        E, F = root * (Z[rows] - xm), root * (Y[rows] - ym)
+        W, L, Q = [], [], []
+        for _ in range(count):
+            v = np.linalg.svd(E.T @ F, full_matrices=False)[0][:, 0]
+            t = E @ v
+            W.append(v), L.append(E.T @ t / (t @ t)), Q.append(F.T @ t / (t @ t))
+            E = E - np.outer(t, L[-1])
+        W, L, Q = np.array(W).T, np.array(L).T, np.array(Q).T
+        near.append(rows.tolist()), weights.append(w), P.append((z - xm) @ W @ np.linalg.inv(L.T @ W) @ Q.T + ym)
+    flat = lambda M: np.ravel(M).tolist()
+    return {"components": count, "numNeighbors": neighbors, "localization": phi, "distanceSpace": space, "distance": distance, "numGlobalComponents": of_space, "scale": scale, "neighbors": near, "weights": flat(weights), "predictions": flat(P)}
+
+
+def simpls(X, Y, XT, scale):
+    m, ym = X.mean(0), Y.mean(0)
+    s, ys = (X.std(0, ddof=1), Y.std(0, ddof=1)) if scale else (np.ones(X.shape[1]), np.ones(Y.shape[1]))
+    Z, F = (X - m) / s, (Y - ym) / ys
+    R, P, Q, T = (np.empty((size, 0)) for size in (X.shape[1], X.shape[1], Y.shape[1], len(X)))
+    path = []
+    for _ in range(COMPONENTS):
+        free = np.eye(len(m)) - P @ np.linalg.pinv(P)
+        r = np.linalg.svd(free @ Z.T @ F, full_matrices=False)[0][:, 0]
+        r = r / np.linalg.norm(Z @ r)
+        t = Z @ r
+        R, P, Q, T = (np.column_stack([M, v]) for M, v in ((R, r), (P, Z.T @ t), (Q, F.T @ t), (T, t)))
+        path.append((XT - m) / s @ R @ Q.T * ys + ym)
+    W, upper = np.linalg.qr(R)
+    W = W * np.sign(np.diag(upper))
+    flat = lambda M: np.ravel(M).tolist()
+    latents = {"xWeights": W, "xRotations": R, "xLoadings": P, "yLoadings": Q, "xScores": T, "explainedXVarianceRatio": (P**2).sum(0) / (Z**2).sum(), "explainedYVarianceRatio": (Q**2).sum(0) / (F**2).sum()}
+    other = PLS2(X, Y, scale).path(XT)
+    return {"scale": scale, "path": [flat(M) for M in path], "coefficients": flat((R @ Q.T / s[:, None] * ys).T), "latents": {name: flat(M) for name, M in latents.items()}, "fromPLS2": [float(np.abs((a - b) / Y.std(0)).max()) for a, b in zip(path, other)]}
+
+
+def joint(X, Y, XT, YT):
+    return {
+        "kernelPls": [kernel_pls(X, Y, XT, YT, *of) for of in (("rbf", "auto", False, 4), ("rbf", 9.0, True, 3), ("polynomial", "auto", True, 3), ("linear", "auto", True, 5))],
+        "locallyWeightedPls": [local_pls(X, Y, XT, *of) for of in ((3, None, 1, "scores", "euclidean", 3, False), (2, 12, 0.5, "x", "euclidean", None, True), (2, 15, None, "scores", "mahalanobis", 4, False))],
+        "simpls": [simpls(X, Y, XT, scale) for scale in (False, True)],
+    }
+
+
+def learning_steps(X, Y, XT):
+    flat = lambda M: np.ravel(M).tolist()
+    after = lambda f, count=3: flat(PLS2(f(X), Y, False).path(f(XT))[count - 1])
+    filters = []
+    for kind, count in (("wold", 2), ("sjoblom", 2), ("fearn", 2), ("opls", 2), ("do", 2)):
+        f, W = orthogonal(kind, X, Y, count)
+        filters.append({"kind": kind, "numComponents": count, "weights": flat(W), "removed": float(1 - ((f(X) - X.mean(0)) ** 2).sum() / ((X - X.mean(0)) ** 2).sum()), "predictions": after(f)})
+    selections = []
+    for options in ({}, {"weights": (1, 0, 3)}, {"scale": False}):
+        order, shares, size = covsel(X, Y, 5, **options)
+        selections.append({"topK": 5, "responseWeights": options.get("weights"), "scaleResponses": options.get("scale", True), "order": order, "contributions": shares, "responseScale": size, "predictions": after(lambda Z: Z[:, sorted(order)])})
+    uve = mcuve(X, Y, 30, 0.75, 11, 12)
+    kept = uve["kept"]
+    direct = lambda x, y: orthogonal("do", x, y, 1)[0]
+
+    def chosen(x, y):
+        order = sorted(covsel(x, y, 5)[0])
+        return lambda Z: Z[:, order]
+
+    folds = np.arange(len(X)) % 5
+    held = {}
+    for name, step in (("directOrthogonalization", direct), ("covSelSelector", chosen)):
+        P = np.empty_like(Y)
+        for k in range(5):
+            f = step(X[folds != k], Y[folds != k])
+            P[folds == k] = PLS2(f(X[folds != k]), Y[folds != k], False).path(f(X[folds == k]))[2]
+        held[name] = flat(P)
+    return {
+        "components": 3,
+        "filters": filters,
+        "covSel": selections,
+        "mcuve": {"numResamples": 30, "sampleFraction": 0.75, "seed": 11, "topK": 12, "numComponents": 2, **uve, "predictions": after(lambda Z: Z[:, kept])},
+        "cook": {"directOrthogonalization": cook_of_refits(direct, X, Y, 3), "covSelSelector": cook_of_refits(chosen, X, Y, 3)},
+        "heldOut": held,
+        "samples": [{"count": 8, "scale": scale, "method": method, "order": covers(Y, 8, scale, method == "duplex")} for scale in (False, True) for method in ("kennard-stone", "duplex")],
+    }
+
+
 def main():
     rng = np.random.default_rng(20261226)
     X, Y = draw(rng, 26, 34)
@@ -367,6 +830,9 @@ def main():
             "q": q.tolist(),
             "score": mean_r2(YT, path[-1], np.ones(9)),
             "weightedScore": mean_r2(YT, path[-1], weights),
+            "latents": model.latents(Z),
+            "relations": model.relations(ZT, YT, Z),
+            "influence": model.influence(Z, Y, ZT, YT),
         }
         if before is None:
             rows = sorted({row for row, _ in gaps})
@@ -400,6 +866,10 @@ def main():
         "crossValidation": cross_validation(X, Y, missing),
         "nested": {name: nested(X, Y, name) for name in ("rmse", "r2")},
         "permutations": permutations(X, Y),
+        "separate": separate(X, Y, XT),
+        "steps": learning_steps(X, Y, XT),
+        "moreSteps": more_steps(X, Y, XT),
+        "joint": joint(X, Y, XT, YT),
     }
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"wrote {OUT.name}: {len(cases)} models of {len(NAMES)} responses, {len(gaps)} gaps; a scaler of the complete rows alone would give predictions other by {other:.1e}")

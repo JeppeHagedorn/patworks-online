@@ -55,14 +55,15 @@ fn counts(name: &str, values: &[f64], minimum: usize) -> Result<Option<Vec<usize
 
 /// The deletion-refit inputs: raw calibration rows, the steps (JSON) and what
 /// they read (groups, nuisance matrices, shapes), all as
-/// `SupervisedPreprocessor.fitGrouped` takes them, and the axis (empty for
-/// none).
+/// `SupervisedPreprocessor.fitGrouped` takes them, the axis (empty for none),
+/// and the responses they learn from where the model has one of several.
 struct Refit {
     x: Mat,
     chain: core::supervised_pipeline::Chain,
     groups: Option<Vec<usize>>,
     axis: Vec<f64>,
     rows: Option<Vec<usize>>,
+    responses: Option<Mat>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -77,6 +78,7 @@ fn refit_of(
     groups: &[u32],
     nuisance: Vec<f64>,
     shapes: &[u32],
+    learned: Option<Vec<f64>>,
 ) -> Result<Option<Refit>, JsError> {
     if !refit {
         return Ok(None);
@@ -87,6 +89,9 @@ fn refit_of(
         groups: crate::orthogonal::groups_of(groups),
         axis: axis.to_vec(),
         rows: counts("refit rows", refit_rows, 0)?,
+        responses: learned
+            .map(|y| matrix_of(&y, rows, (y.len() as f64 / rows).floor()))
+            .transpose()?,
     }))
 }
 
@@ -98,6 +103,7 @@ impl Refit {
             chain: &self.chain,
             groups: self.groups.as_deref(),
             rows: self.rows.as_deref(),
+            responses: self.responses.as_ref(),
         }
     }
 }
@@ -453,10 +459,11 @@ macro_rules! regression_methods {
                 groups: &[u32],
                 nuisance: Vec<f64>,
                 shapes: &[u32],
+                learned: Option<Vec<f64>>,
             ) -> Result<Diagnostics, JsError> {
                 let refit = refit_of(
                     refit, steps_json, raw, rows, raw_cols, axis, refit_rows, groups, nuisance,
-                    shapes,
+                    shapes, learned,
                 )?;
                 influence(
                     Regression::$variant(&self.0),
@@ -501,9 +508,11 @@ macro_rules! latent_methods {
                 groups: &[u32],
                 nuisance: Vec<f64>,
                 shapes: &[u32],
+                learned: Option<Vec<f64>>,
             ) -> Result<Diagnostics, JsError> {
                 let refit = refit_of(
                     refit, steps_json, raw, rows, raw_cols, axis, &[], groups, nuisance, shapes,
+                    learned,
                 )?;
                 sample(
                     Regression::$variant(&self.0),

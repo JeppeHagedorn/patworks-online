@@ -191,6 +191,9 @@ pub struct RefitPlan<'a> {
     pub chain: &'a Chain,
     pub groups: Option<&'a [usize]>,
     pub rows: Option<&'a [usize]>,
+    /// The responses the steps learn from, where they are more than the
+    /// model's (one model per response); `None`: those of the model.
+    pub responses: Option<&'a Mat>,
 }
 
 /// State of the deleted-row refit of one row and component path.
@@ -783,6 +786,8 @@ fn influence_refit(
         }
     };
     check_groups(plan.groups, n)?;
+    let learned = plan.responses.unwrap_or(y);
+    check_responses(learned, n, learned.cols)?;
     let split = SplitChain::new(plan.chain, plan.x, plan.axis);
     let mut distance: Vec<Mat> = (0..paths)
         .map(|_| Mat::new(n, q, vec![f64::NAN; n * q]).expect("n x q"))
@@ -791,7 +796,7 @@ fn influence_refit(
     let mut status = vec![vec![RefitStatus::NotRequested; n]; paths];
     let mut errors = vec![None; n];
     for &row in &rows {
-        match deleted_fit(row, data, template, y, &split, plan.groups) {
+        match deleted_fit(row, data, template, y, learned, &split, plan.groups) {
             Ok(part) => {
                 for path in 0..paths {
                     let (state, values) = &part[path];
@@ -832,12 +837,14 @@ fn influence_refit(
     Ok(())
 }
 
-/// Refit without `row` and return, per path, its status and D_i per response.
+/// Refit without `row` (the steps on the responses `learned`, the model on `y`)
+/// and return, per path, its status and D_i per response.
 fn deleted_fit(
     row: usize,
     data: &Influence,
     template: RefitModel,
     y: &Mat,
+    learned: &Mat,
     split: &Result<SplitChain>,
     groups: Option<&[usize]>,
 ) -> Result<Vec<(RefitStatus, Vec<f64>)>> {
@@ -845,9 +852,7 @@ fn deleted_fit(
     let keep: Vec<usize> = (0..n).filter(|&i| i != row).collect();
     let all: Vec<usize> = (0..n).collect();
     let split = split.as_ref().map_err(Clone::clone)?;
-    // The steps learn from one response; with several they get none.
-    let response = (y.cols == 1).then_some(y.data.as_slice());
-    let (fitted, x_train) = split.fit(response, groups, &keep)?;
+    let (fitted, x_train) = split.fit(Some(learned), groups, &keep)?;
     let query = split.apply(&fitted, groups, &all)?;
     if x_train.rows != keep.len() || query.rows != n {
         return Err(Error::new(

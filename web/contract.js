@@ -35,8 +35,7 @@
  *               reference), never the reverse
  *   response    "none" or "numeric" (a step that learns y)
  *   responses   how many it then takes together: 1, SO_FAR (several in
- *               PATworks, one here) or "several"; `script` is what the
- *               refusal calls it where its name alone does not say which
+ *               PATworks, one here) or "several"
  *   rows        whether it reads the rows' groups: [{ field: "group", at:
  *               "fit" or "fit+predict" }]
  *   columns     the columns about the samples it reads, by name; the step says
@@ -79,7 +78,7 @@ const learned = { learns: "x" };
 const scaler = { module: "extra", learns: "x" };
 const smoother = { item: "smoother", module: "extra" };
 const selector = { item: "selector", module: "extra", learns: "y", response: "numeric", responses: SO_FAR, output: "chosen" };
-const responseFilter = { item: "filter", module: "extra", learns: "y", response: "numeric", responses: SO_FAR };
+const responseFilter = { item: "filter", module: "extra", learns: "y", response: "numeric", responses: "several" };
 const composite = { item: "composite", module: "extra", output: "features" };
 /**
  * A step of a later family that keeps the columns and learns from the spectra;
@@ -139,18 +138,18 @@ export const STEPS = {
   WaveletDenoiser: smoother,
   // It drops the columns at the ends its window does not reach, or pads them with NaN.
   SIMCADerivative: { ...smoother, output: (s) => (is(s.paddingMode, "nan") ? "same" : "subset") },
-  EISC: { ...smoother, learns: ifEmpty("constituentSpectra", "y", "x"), response: ifEmpty("constituentSpectra", "numeric", "none"), responses: SO_FAR },
+  EISC: { ...smoother, learns: ifEmpty("constituentSpectra", "y", "x"), response: ifEmpty("constituentSpectra", "numeric", "none"), responses: "several" },
   OPLEC: { ...smoother, learns: "y", response: "numeric" },
   SpectralBandFeatures: { ...smoother, output: "features", axis: "gone" },
   BackgroundFit: smoother,
   BEADS: smoother,
   VSN: { ...smoother, learns: "x" },
-  FoldPLSSelector: selector,
+  FoldPLSSelector: { ...selector, responses: "several" },
   IntervalPLSSelector: selector,
   CARSSelector: { ...selector, responses: 1, rows: byGroupField },
-  MCUVESelector: { ...selector, rows: byGroupField },
+  MCUVESelector: { ...selector, responses: "several", rows: byGroupField },
   SPASelector: { ...selector, learns: "x", response: "none" },
-  CovSelSelector: selector,
+  CovSelSelector: { ...selector, responses: "several" },
   RecursivePLSSelector: { ...selector, responses: 1 },
   OSC: responseFilter,
   OPLSFilter: responseFilter,
@@ -381,20 +380,20 @@ const manyModel = { ...extraModel, responses: SO_FAR };
 const mixture = { ...manyModel, response: (m) => (m.pureSpectra ? "none" : "numeric"), library: (m) => Boolean(m.pureSpectra) };
 
 export const MODELS = {
-  pls1: { kind: "regression", module: (m) => (m.algorithm || m.storeCovariance || imputes(m) ? "extra" : "start"), response: "numeric", responses: (m) => (["simpls", "dspls"].includes(m.algorithm) ? SO_FAR : "several"), script: (m) => `pls({ algorithm: "${m.algorithm}" }), unlike pls(),`, ...imputing("pls") },
-  pcr: { kind: "regression", module: "start", response: "numeric", responses: SO_FAR, path: "components", engine: "pcr" },
-  mlr: { kind: "regression", module: "start", response: "numeric", responses: SO_FAR, engine: "mlr" },
+  pls1: { kind: "regression", module: (m) => (m.algorithm || m.storeCovariance || imputes(m) ? "extra" : "start"), response: "numeric", responses: "several", ...imputing("pls") },
+  pcr: { kind: "regression", module: "start", response: "numeric", responses: "several", path: "components", engine: "pcr" },
+  mlr: { kind: "regression", module: "start", response: "numeric", responses: "several", engine: "mlr" },
   plsda: { ...classifier, ...imputing("plsda") },
   simca: classifier,
   knn: classifier,
   discriminantAnalysis: classifier,
-  knnRegression: manyModel,
+  knnRegression: { ...extraModel, responses: "several" },
   cls: { ...mixture, besides: "fitCLS()" },
   pacls: { ...mixture, besides: "fitPACLS()" },
   HuberPLS: extraModel,
-  KernelPLS: manyModel,
-  LocallyWeightedPLS: manyModel,
-  LSSVM: manyModel,
+  KernelPLS: { ...extraModel, responses: "several" },
+  LocallyWeightedPLS: { ...extraModel, responses: "several" },
+  LSSVM: { ...extraModel, responses: "several" },
   SPORT: extraModel,
   // The models of the later families (docs/ADDING_A_FAMILY.md), each under the line of its family:
   // ---- envelope
@@ -907,7 +906,7 @@ export const ROUTES = {
   intervalPLSSearch: { refits: true, responses: SO_FAR, model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
   multiIntervalPLSSearch: { refits: true, responses: SO_FAR, model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
   mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["laterInEngine", "fittedInMccv"], where: "mccvOutlierMap()", loop: chainLoop },
-  deletionRefit: { refits: true, responses: SO_FAR, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: ["laterInEngine", "modelInDeletion"], where: 'the deletion refit (method: "refit")', loop: chainLoop },
+  deletionRefit: { refits: true, responses: "several", models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: ["laterInEngine", "modelInDeletion"], where: 'the deletion refit (method: "refit")', loop: chainLoop },
   batchMonitor: { refits: true, model: null, refuse: ["laterInEngine", "fittedInMonitor", "responseInMonitor"], where: "batchMonitor()", loop: chainLoop },
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["laterInEngine", "filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
@@ -955,11 +954,18 @@ export const scriptName = (op) => `${op.replace(/^[A-Z]+(?![a-z])|^[A-Z]/, (star
  */
 export function responsesRefusal(plan, names) {
   const { route, steps, members, model, response } = plan;
-  if (!(names?.length > 1) || response !== "numeric") return null;
+  if (!(names?.length > 1)) return null;
+  const main = ROUTES[ROUTES[route].through ?? route];
+  // A model of given spectra reads no references: it is fitted, and predicts one value of a row, which several cannot be compared with.
+  if (main.loop && model.kind === "regression" && model.response === "none" && !members) {
+    const message = `${scriptName(model.op)} with given spectra predicts one value of a spectrum, and this dataset has ${countedResponses(names)}: give it the one to compare with, data.response(${JSON.stringify(names[0])}).`;
+    return { reason: "responses", code: "SEVERAL_RESPONSES", id: null, message, upstream: false, opens: "A8", by: "contract", step: null, branch: null };
+  }
+  if (response !== "numeric") return null;
   const inMembers = (members ?? []).map((p) => responsesRefusal(p, names)).filter(Boolean);
   if (inMembers.length) return inMembers.find((refusal) => refusal.upstream) ?? inMembers[0];
-  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: s.script ?? scriptName(s.op), besides: s.besides, ...at }));
-  parts.unshift({ takes: ROUTES[ROUTES[route].through ?? route].responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
+  const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: scriptName(s.op), besides: s.besides, ...at }));
+  parts.unshift({ takes: main.responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
   const found = parts.find(({ takes }) => takes === 1) ?? parts.find(({ takes }) => takes === SO_FAR);
   if (!found) return null;
   const upstream = found.takes === 1;
@@ -998,7 +1004,8 @@ export function responsesRefusal(plan, names) {
  *             impute, as they are written
  *   response  what the whole pipeline is fitted on: "labels" for a classifier,
  *             "numeric" when the model or any step needs numbers, else "none"
- *   several   whether it learns from more than one response
+ *   several   whether its model learns from more than one response (steps
+ *             before a model that reads no references get them all the same)
  *   omits     whether its model (missingY: "omit") leaves out rows without one
  *   rows      the per-row fields the steps read
  *   prefix    how many leading steps learn nothing and may run once
@@ -1020,7 +1027,7 @@ export function planOf(template, route, about = {}) {
     : { reason: "model", code: valueOf(r.notTaken.code, m), id: r.notTaken.id, message: r.notTaken.message(m, about), upstream: !(r.notTaken.opens?.(m) || isDetector(m)), opens: r.notTaken.opens?.(m) ?? null, by: "contract", step: null, branch: null };
   const learning = steps.findIndex((s) => s.learns !== "none" || s.mixesRows);
   const response = m.response === "labels" ? "labels" : m.response === "numeric" || steps.some((s) => s.response === "numeric") ? "numeric" : "none";
-  const several = response === "numeric" && about.responses?.length > 1;
+  const several = response === "numeric" && !(model && m.response === "none") && about.responses?.length > 1;
   const omits = model?.missingY === "omit" && Boolean(about.missingResponses);
   const loop = r.loop && (several || omits ? "refit" : r.loop(everyStep(steps).map(({ s }) => s), m));
   const plan = {

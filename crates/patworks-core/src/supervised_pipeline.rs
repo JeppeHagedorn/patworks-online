@@ -19,6 +19,11 @@
 //! refitted on each training fold and only applied to its held-out rows: a
 //! selection never sees the rows it is scored on.
 //!
+//! The responses are a matrix with a row per spectrum
+//! ([`Chain::fit_transform_several`]). The orthogonal filters, CovSel and
+//! MC-UVE learn from all its columns together, as in PATworks; the other
+//! steps that learn from responses take one column.
+//!
 //! Departure: a selector that keeps no variable is an error
 //! (`patworks:featureSelection:NoFeaturesSelected`) when it is fitted;
 //! PATworks warns with that identifier and the next step then fails.
@@ -524,11 +529,12 @@ impl Selector {
         }
     }
 
-    /// Fit on the selector's input rows: what it chose.
+    /// Fit on the selector's input rows and their responses (`None` only for
+    /// a selector that reads none): what it chose.
     pub fn fit(
         &self,
         input: &Mat,
-        y: &[f64],
+        y: Option<&Mat>,
         groups: Option<&[u64]>,
         input_columns: Vec<usize>,
     ) -> Result<SelectorFit> {
@@ -544,16 +550,24 @@ impl Selector {
             details: Value::Null,
             selection_order: Vec::new(),
         };
+        let all = || y.ok_or_else(|| no_responses(self.name()));
+        let one = || one_response(all()?, self.name());
         Ok(match self {
             Selector::FoldPls(f) => {
-                let fitted = f.fit(input, y)?;
+                let y = all()?;
+                let (scores, mask) = if y.cols > 1 {
+                    f.fit_several(input, y)?
+                } else {
+                    let fitted = f.fit(input, &y.data)?;
+                    (fitted.scores, fitted.mask)
+                };
                 SelectorFit {
-                    scores: fitted.scores,
-                    ..base("FoldPLSSelector", fitted.mask)
+                    scores,
+                    ..base("FoldPLSSelector", mask)
                 }
             }
             Selector::IntervalPls(i) => {
-                let fitted = i.fit(input, y)?;
+                let fitted = i.fit(input, one()?)?;
                 SelectorFit {
                     selected_intervals: fitted.selected_intervals,
                     best_components: Some(fitted.best_components),
@@ -561,15 +575,14 @@ impl Selector {
                 }
             }
             Selector::Cars(c) => {
-                let fitted = c.fit(input, y, groups)?;
+                let fitted = c.fit(input, one()?, groups)?;
                 SelectorFit {
                     details: fitted.details(),
                     ..base("CARSSelector", fitted.mask)
                 }
             }
             Selector::Mcuve(m) => {
-                let ym = Mat::new(y.len(), 1, y.to_vec())?;
-                let fitted = m.fit(input, &ym, groups)?;
+                let fitted = m.fit(input, all()?, groups)?;
                 SelectorFit {
                     details: fitted.details(),
                     scores: fitted.feature_scores,
@@ -583,17 +596,16 @@ impl Selector {
                     ..base("SPASelector", fitted.mask)
                 }
             }
-            // ---- selection workflows: one response here
+            // ---- selection workflows
             Selector::CovSel(c) => {
-                let ym = Mat::new(y.len(), 1, y.to_vec())?;
-                let fitted = crate::covsel::fit(input, &ym, c)?;
+                let fitted = crate::covsel::fit(input, all()?, c)?;
                 SelectorFit {
                     selection_order: fitted.selection_order,
                     ..base("CovSelSelector", fitted.mask)
                 }
             }
             Selector::RecursivePls(r) => {
-                let fitted = crate::recursive_pls::fit(input, y, r)?;
+                let fitted = crate::recursive_pls::fit(input, one()?, r)?;
                 let last = fitted.weight_path.rows - 1;
                 SelectorFit {
                     scores: fitted.weight_path.row(last).to_vec(),
@@ -900,6 +912,26 @@ pub(crate) fn no_responses(step: &str) -> Error {
     )
 }
 
+/// The one response of `y`, for a step that learns from no more.
+pub(crate) fn one_response<'a>(y: &'a Mat, step: &str) -> Result<&'a [f64]> {
+    if y.cols == 1 {
+        return Ok(&y.data);
+    }
+    Err(Error::new(
+        "patworks:regression:ResponseSize",
+        format!("{step} learns from one response; got {}.", y.cols),
+    ))
+}
+
+/// One response as the n x 1 matrix that a chain is fitted with.
+pub(crate) fn one_column(y: &[f64]) -> Mat {
+    Mat {
+        rows: y.len(),
+        cols: 1,
+        data: y.to_vec(),
+    }
+}
+
 impl ChainItem {
     /// PATworks' class name (of the first plain step).
     pub fn name(&self) -> &'static str {
@@ -959,10 +991,11 @@ impl ChainItem {
 fn fit_smoother(
     s: &crate::smoothers::Smoother,
     input: &Mat,
-    y: Option<&[f64]>,
+    y: Option<&Mat>,
     state: &State,
 ) -> Result<(crate::smoothers::FittedSmoother, Mat, State)> {
     state.check_background(s)?;
+    let y = y.filter(|_| s.needs_responses());
     let fitted = s
         .fit(input, y, state.layout.axis.as_deref())
         .map_err(|e| state.background_was_cut(e))?;
@@ -1224,6 +1257,18 @@ impl Chain {
         axis: Option<&[f64]>,
         groups: Option<&[usize]>,
     ) -> Result<(FittedChain, Mat)> {
+        self.fit_transform_several(x, &one_column(y), axis, groups)
+    }
+
+    /// `fit_transform_grouped` with several responses, a row of `y` per row
+    /// of `x`.
+    pub fn fit_transform_several(
+        &self,
+        x: &Mat,
+        y: &Mat,
+        axis: Option<&[f64]>,
+        groups: Option<&[usize]>,
+    ) -> Result<(FittedChain, Mat)> {
         self.fit_from(x, Some(y), groups, State::input(x.cols, axis))
     }
 
@@ -1233,7 +1278,7 @@ impl Chain {
     pub(crate) fn fit_from(
         &self,
         x: &Mat,
-        y: Option<&[f64]>,
+        y: Option<&Mat>,
         groups: Option<&[usize]>,
         mut state: State,
     ) -> Result<(FittedChain, Mat)> {
@@ -1241,13 +1286,12 @@ impl Chain {
         if let (None, Some(step)) = (y, self.uses_responses()) {
             return Err(no_responses(step));
         }
-        if let Some(y) = y.filter(|y| y.len() != x.rows) {
+        if let Some(y) = y.filter(|y| y.rows != x.rows) {
             return Err(Error::new(
                 "patworks:regression:ResponseSize",
                 format!(
                     "Responses must have one value per sample: {} rows, {} responses.",
-                    x.rows,
-                    y.len()
+                    x.rows, y.rows
                 ),
             ));
         }
@@ -1260,8 +1304,7 @@ impl Chain {
             match item {
                 ChainItem::Filter(filter) => {
                     let filter = state.cut_filter(filter)?;
-                    let responses = y.map(|y| Mat::new(y.len(), 1, y.to_vec())).transpose()?;
-                    let fitted = filter.fit(input, responses.as_ref(), groups)?;
+                    let fitted = filter.fit(input, y, groups)?;
                     let out = fitted.transform(input)?;
                     if let Some(i) =
                         (0..out.rows).find(|&i| out.row(i).iter().any(|v| !v.is_finite()))
@@ -1346,10 +1389,9 @@ impl Chain {
                 ChainItem::Selector(s) => {
                     let labels: Option<Vec<u64>> =
                         groups.map(|g| g.iter().map(|&v| v as u64).collect());
-                    // `y` is missing only for a selector that reads none.
                     let mut fit = s.fit(
                         input,
-                        y.unwrap_or(&[]),
+                        y,
                         labels.as_deref(),
                         state.layout.columns.clone().unwrap_or_default(),
                     )?;
@@ -1669,15 +1711,15 @@ impl SplitChain {
     /// names.
     pub fn fit(
         &self,
-        y: Option<&[f64]>,
+        y: Option<&Mat>,
         groups: Option<&[usize]>,
         rows: &[usize],
     ) -> Result<(FittedChain, Mat)> {
-        let y: Option<Vec<f64>> = y.map(|y| rows.iter().map(|&i| y[i]).collect());
+        let y = y.map(|y| y.select_rows(rows));
         self.rest
             .fit_from(
                 &self.x.select_rows(rows),
-                y.as_deref(),
+                y.as_ref(),
                 pick_groups(groups, rows).as_deref(),
                 self.state.clone(),
             )
@@ -1750,8 +1792,9 @@ pub fn cross_validate_chain_grouped(
     }
     model.check_components(max_components)?;
     let split = SplitChain::new(chain, x, axis)?;
+    let responses = one_column(y);
     let mut prepare = |train: &[usize], test: &[usize]| {
-        let (fitted, train_out) = split.fit(Some(y), groups, train)?;
+        let (fitted, train_out) = split.fit(Some(&responses), groups, train)?;
         Ok((train_out, split.apply(&fitted, groups, test)?))
     };
     // Selections differ between folds, so the component count is checked in
@@ -1788,7 +1831,7 @@ pub fn cross_validate_chain_grouped(
     // refit that fails, give NaN.
     let all = split
         .rest
-        .fit_from(&split.x, Some(y), groups, split.state.clone());
+        .fit_from(&split.x, Some(&responses), groups, split.state.clone());
     if let Ok((_, full)) = all {
         let feasible = max_components.min(full.cols).min(full.rows);
         if feasible >= 1 {
@@ -1842,6 +1885,38 @@ mod tests {
             "{}",
             error.message
         );
+    }
+
+    #[test]
+    fn several_responses_reach_the_steps_that_take_them() {
+        let (n, p) = (12, 5);
+        let wave = |i: usize, j: usize| ((i * (j + 2) + j) as f64 * 0.7).sin();
+        let x = Mat::new(n, p, (0..n * p).map(|k| wave(k / p, k % p)).collect()).unwrap();
+        let y = Mat::new(n, 2, (0..n * 2).map(|k| wave(k / 2, 7 + k % 2)).collect()).unwrap();
+        let several = |json: &str| chain(json).fit_transform_several(&x, &y, None, None);
+        // The filter gets both columns, and so does a selector behind another step.
+        let filter = Filter::from_json(&Value::parse(r#"{"step":"OPLSFilter"}"#).unwrap()).unwrap();
+        let direct = filter
+            .fit(&x, Some(&y), None)
+            .unwrap()
+            .transform(&x)
+            .unwrap();
+        let (_, out) = several(
+            r#"[{"step":"SNIPBaseline","MaxHalfWidth":1},{"step":"CovSelSelector","TopK":2}]"#,
+        )
+        .unwrap();
+        assert_eq!(out.cols, 2);
+        assert_eq!(several(r#"[{"step":"OPLSFilter"}]"#).unwrap().1, direct);
+        let one = chain(r#"[{"step":"OPLSFilter"}]"#)
+            .fit_transform(&x, &y.column(0), None)
+            .unwrap();
+        assert_ne!(one.1, direct);
+        // A step of one response refuses them, and never takes the first.
+        for step in ["IntervalPLSSelector", "RecursivePLSSelector", "OPLEC"] {
+            let error = several(&format!(r#"[{{"step":"{step}"}}]"#)).unwrap_err();
+            assert_eq!(error.id, "patworks:regression:ResponseSize", "{step}");
+            assert!(error.message.starts_with(step), "{}", error.message);
+        }
     }
 
     #[test]
