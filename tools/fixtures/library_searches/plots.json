@@ -39,5 +39,6 @@
  "coomans plot": ["classScores"],
  "error matrix": ["confusion"],
  "roc curve": ["DetectionPerformancePlot"],
- "run chart": ["trajectory"]
+ "run chart": ["trajectory"],
+ "ewma plot": ["plotResidualControlChart"]
 }

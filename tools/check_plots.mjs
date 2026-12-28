@@ -3199,6 +3199,39 @@ console.log("\nplots.trajectory(): PATworks' own tests, and NumPy\n");
   }), []);
 }
 
+const { residualControlChart: chartFigure } = pw.plots;
+console.log("\nplots.residualControlChart(): the numbers of the chart, which PATworks worked out by hand\n");
+{
+  const { recurrences: hand } = json(`${fixtures}monitoring_patworks.json`).controlChart;
+  const run = pw.residualControlChart(hand.options).fit(hand.reference).update(hand.residuals);
+  const figure = await chartFigure(run);
+  sound("four checks", figure);
+  const [table] = figure.tables;
+  within("EWMA, limits and both sums", Math.max(...Object.entries({ EWMA: hand.ewma, "Upper limit": hand.upperLimit, "Lower limit": hand.upperLimit.map((v) => -v), "CUSUM above": hand.cusumPositive, "CUSUM below": hand.cusumNegative }).map(([name, list]) => apart(column(table, name), list))), 1e-14);
+  is("the alarms, and where each is drawn: at the statistic that raised it", [column(table, "EWMA alarm"), column(table, "CUSUM alarm"), figure.panels.map(({ marks }) => marks.filter(({ hollow }) => hollow).map(({ x, y }) => [x, y]))], [hand.ewmaAlarm, hand.cusumAlarm, [[[[2, 4], [1.25, -1.1875]]], [[[4], [-3]]]]]);
+  is("both panels have one axis, and the limits are dashed", [JSON.stringify(figure.panels[0].x) === JSON.stringify(figure.panels[1].x), marksOf(figure, "rule").map(({ at, dash }) => [at, Boolean(dash)])], [true, [[0, false], [2, true], [-2, true], [0, false]]]);
+  is("the card has the first alarm of each", figure.card, ["EWMA: 2 alarms, the first at check 2  ·  CUSUM: 1 alarm, the first at check 4"]);
+
+  // Later checks go on counting; a missing one is a gap; of several responses one is named by its number.
+  const later = await chartFigure(run.chart.update([0, NaN, 0]));
+  sound("later checks with a gap", later);
+  is("their numbers follow on, and the gap is told", [column(later.tables[0], "Check"), Array.from(column(later.tables[0], "EWMA"), Number.isNaN), later.note], [[5, 6, 7], [false, true, false], "1 check without a residual is a gap."]);
+  const two = pw.residualControlChart().fit([[-1, 9], [0, 10], [1, 11]]).update([[0, 10], [1, 14]]);
+  const second = await chartFigure(two, { response: 2 });
+  sound("the second of two responses", second);
+  is("its own residuals about its own mean", [Array.from(column(second.tables[0], "Residual")), second.info.target, second.subtitle], [[10, 14], 10, "Response 2 of 2  ·  n = 2"]);
+  const calm = await chartFigure(pw.residualControlChart().fit([-1, 0, 1]).update([0, 0]));
+  is("without an alarm none is in the legend", [labels(calm).includes("Alarm"), calm.info.numEwmaAlarms, calm.info.firstEwmaAlarm], [false, 0, NaN]);
+  is("calls are refused, each with its reason", await unrefused(chartFigure, {
+    "nothing": [[], /residualControlChart\(\)\.fit\(reference\)\.update\(residuals\).*\(patworks:plotting:ResidualChart\)/],
+    "a chart that has charted nothing": [[run.chart], /patworks:plotting:ResidualChart/],
+    "another result": [[{ row: [1] }], /patworks:plotting:ResidualChart/],
+    "two responses": [[two], /^SEVERAL_RESPONSES.*2 columns.*\{ response: 1 \}/],
+    "a third one": [[two, { response: 3 }], /from 1 to 2; got 3/],
+    "PATworks' label": [[run, { responseLabel: "x" }], /responseLabel/],
+  }), []);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -3311,6 +3344,7 @@ await called("plots.classScores(): the arguments of a call", (d) => pw.plots.cla
 await called("plots.confusion(): the arguments of a call", (d) => pw.plots.confusion(kindsOfBeer, d, { truth: thirds(cal).classes.slice() }), { data: cal });
 const detected = await pw.detectionPerformance(Array.from(cal.y, (v) => v > 11), cal.y, { cohort: cal.ids.map((_, i) => ["calibration", "test"][i % 2]) });
 await called("plots.trajectory(): the arguments of a call", (d) => pw.plots.trajectory(ofBeer, d, { chart: "ewma", chartReference: cal.ids.slice(0, 20) }), { data: cal });
+const charted = pw.residualControlChart().fit(Array.from(cal.y).slice(0, 9)).update(Array.from(cal.y));
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -3395,8 +3429,9 @@ await called("plots.trajectory(): the arguments of a call", (d) => pw.plots.traj
     "confusion(simca, data)": () => pw.plots.confusion(ofKinds.simca, threeKinds()),
     "detectionPerformance(result)": () => pw.plots.detectionPerformance(detected),
     "trajectory(model, data)": () => pw.plots.trajectory(ofBeer, beer, { groupBy: "role", chart: "shewhart" }),
+    "residualControlChart(result)": () => pw.plots.residualControlChart(charted),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, carlo, compared, shuffled, kindsOfBeer.centroids, kindsOfBeer.classes, ofKinds.simca.classes, detected, charted]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

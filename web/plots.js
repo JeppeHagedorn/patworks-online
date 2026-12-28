@@ -4385,6 +4385,76 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     }));
   }
 
+  /**
+   * residualControlChart(result, { response, title, subtitle }): the EWMA of
+   * the residuals with its limits, and both sums of a CUSUM with the decision
+   * interval, in the order of the checks, with every alarm marked
+   * (plotting.plotResidualControlChart). `result`: what
+   * residualControlChart().fit(reference).update(residuals) gives. `response`:
+   * the number of the column that is drawn, from 1, needed of several, as the
+   * chart does not know their names. A missing check is a gap.
+   */
+  async function residualChart(result, options) {
+    const name = "plots.residualControlChart()";
+    options ??= {};
+    onlyOptions(name, options, ["response", "title", "subtitle"]);
+    const { response: asked } = options;
+    const id = "patworks:plotting:ResidualChart";
+    const fields = ["residual", "ewma", "lowerLimit", "upperLimit", "cusumPositive", "cusumNegative", "ewmaAlarm", "cusumAlarm"];
+    const { row, target, decisionInterval } = result ?? {};
+    if (!isList(row) || !row.length || !isList(target) || typeof decisionInterval !== "number" || !fields.every((field) => isList(result[field]) && result[field].length === row.length && isList(result[field][0]))) throw refuse("INVALID_OPTION", `${name} takes what pw.residualControlChart().fit(reference).update(residuals) gives; ${whatWas(result)}.`, id);
+    const count = target.length;
+    if ((asked === undefined || asked === null) && count > 1) throw refuse("SEVERAL_RESPONSES", `${name} draws one response, and this chart has ${count} columns: say which, as in { response: 1 }, counted from 1.`, id);
+    const j = (asked ?? 1) - 1;
+    if (!Number.isInteger(j) || j < 0 || j >= count) throw refuse("INVALID_OPTION", `response of ${name} is the number of a column, from 1 to ${count}; got ${shown(asked)}.`, id);
+    const [residual, ewma, lower, upper, positive, negative] = fields.slice(0, 6).map((field) => Float64Array.from(result[field], (values) => values[j]));
+    const [ewmaAlarm, cusumAlarm] = fields.slice(6).map((field) => result[field].map((values) => Boolean(values[j])));
+    const x = Float64Array.from(row, (at) => at + 1);
+    const n = x.length;
+    const names = Array.from(x, (at) => `Check ${at}`);
+    const { title, subtitle } = headings(name, options, { title: "Residual control chart", subtitle: [...(count > 1 ? [`Response ${j + 1} of ${count}`] : []), `n = ${n}`].join("  ·  ") });
+    const axis = () => ({ label: "Check, in the order of monitoring", domain: [x[0] - 1, x[n - 1] + 1], whole: true });
+    const line = (y, more) => ({ mark: "lines", x, y, count: 1, quiet: true, ...more });
+    const drawn = pointsAt({ x, y: residual, ids: names, colour: { kind: "none", groups: [] } });
+    const ofRows = (where) => Array.from(where.keys()).filter((i) => where[i]);
+    /** A square around the statistic at each of these places, which a tap names. */
+    const alarms = (rows, values) => (rows.length ? [{ mark: "points", x: rows.map((i) => x[i]), y: rows.map((i) => values[i]), colour: "ink", shape: "square", hollow: true, names: rows.map((i) => names[i]), rows }] : []);
+    const above = ofRows(positive.map((v) => v > decisionInterval));
+    const below = ofRows(negative.map((v) => v < -decisionInterval));
+    const [ofEwma, ofCusum] = [ofRows(ewmaAlarm), ofRows(cusumAlarm)];
+    const missing = residual.filter(Number.isNaN).length;
+    const firstOf = (rows) => (rows.length ? `, the first at check ${x[rows[0]]}` : "");
+    return {
+      figure: FORM,
+      kind: "residualControlChart",
+      title,
+      subtitle,
+      panels: [
+        {
+          title: "Moving mean (EWMA)",
+          x: axis(),
+          y: { label: "Residual", domain: roomy(rangeOf(residual, ewma, lower, upper, [target[j]])) },
+          marks: [{ mark: "rule", axis: "y", at: target[j], colour: "reference" }, { ...drawn.points, colour: "muted", thin: true }, line(lower, { colour: "limit", dash: true }), line(upper, { colour: "limit", dash: true }), line(ewma, { colour: 1 }), ...alarms(ofEwma, ewma)],
+        },
+        {
+          title: "Sums of deviations (CUSUM)",
+          x: axis(),
+          y: { label: "CUSUM (SD of the reference)", domain: roomy(rangeOf(positive, negative, [decisionInterval, -decisionInterval])) },
+          marks: [...[decisionInterval, -decisionInterval].map((at) => ({ mark: "rule", axis: "y", at, colour: "limit", dash: true })), { mark: "rule", axis: "y", at: 0 }, line(positive, { colour: 2 }), line(negative, { colour: 3 }), ...alarms(above, positive), ...alarms(below, negative)],
+        },
+      ],
+      legend: [
+        { label: "Residual", colour: "muted", shape: "circle" }, { label: "EWMA", colour: 1, shape: "line" }, { label: "CUSUM above", colour: 2, shape: "line" }, { label: "CUSUM below", colour: 3, shape: "line" }, { label: "Limits", colour: "limit", shape: "dash" },
+        ...(ofEwma.length || ofCusum.length ? [{ label: "Alarm", colour: "ink", shape: "square", hollow: true }] : []),
+      ],
+      card: [`EWMA: ${counted(ofEwma.length, "alarm")}${firstOf(ofEwma)}  ·  CUSUM: ${counted(ofCusum.length, "alarm")}${firstOf(ofCusum)}`],
+      ...withNote([...(missing ? [`${counted(missing, "check")} without a residual ${missing === 1 ? "is a gap" : "are gaps"}.`] : []), ...drawn.notes]),
+      says: `The residuals of ${counted(n, "check")} with their EWMA and CUSUM: ${counted(ofEwma.length, "alarm")} of the EWMA${firstOf(ofEwma)}, ${ofCusum.length} of the CUSUM${firstOf(ofCusum)}.`,
+      tables: [{ name: "Checks", columns: [{ name: "Check", values: Array.from(x) }, { name: "Residual", values: residual }, { name: "EWMA", values: ewma }, { name: "Lower limit", values: lower }, { name: "Upper limit", values: upper }, { name: "CUSUM above", values: positive }, { name: "CUSUM below", values: negative }, { name: "EWMA alarm", values: ewmaAlarm }, { name: "CUSUM alarm", values: cusumAlarm }] }],
+      info: { response: j + 1, target: target[j], decisionInterval, numEwmaAlarms: ofEwma.length, numCusumAlarms: ofCusum.length, firstEwmaAlarm: ofEwma.length ? x[ofEwma[0]] : NaN, firstCusumAlarm: ofCusum.length ? x[ofCusum[0]] : NaN },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
@@ -4393,6 +4463,6 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     residuals, blandAltman, qq, residualDistribution, intervals, innerRelation,
     outlierMap, distances, latentDiagnostics, regressionInfluence, outlierTriage, influence, mccvOutliers,
     comparison, permutation, classScores, confusion, detectionPerformance,
-    trajectory,
+    trajectory, residualControlChart: residualChart,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

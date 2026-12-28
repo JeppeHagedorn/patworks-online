@@ -1111,7 +1111,7 @@ else {
 - Also called: time series, trend plot, run chart, process, individuals chart, batches, figure, chart
 - Needs: response
 - Model: crossValidate
-- Compare with: ResidualControlChart, residuals+YResidualsPlot+plotRegressionResiduals
+- Compare with: plotResidualControlChart, ResidualControlChart, residuals+YResidualsPlot+plotRegressionResiduals
 - Evidence: plots_patworks.json#process.trajectory; plots_reference.json#process.chart
 
 | Option | What it does | Unit | Default | Start with |
@@ -1138,4 +1138,35 @@ figure.panels[0].y.label = "Predicted minus measured";
 plot(figure);
 const { numAlarms, referenceScale } = figure.info;
 print(`${numAlarms} of ${errors.length} errors are outside ± ${(3 * referenceScale).toFixed(3)}`); // 3 standard deviations of the first half
+```
+
+## plotResidualControlChart
+
+- Title: figure of a control chart of residuals
+- Stage: predict
+- Purpose: Draws the EWMA and the CUSUM that residualControlChart() worked out, with their limits and alarms.
+- Use it when: You keep a chart of the errors of a model in use and want to see both statistics themselves. The upper panel has each error as a grey point and their moving mean as a line; the lower one adds up what is above and what is below the mean of the reference period. A sum that climbs steadily is a bias: follow it back to where it left zero, which is about when the change began.
+- Not when: You want the predictions themselves over time, or a line for each batch: draw the trajectory. The chart knows no times and draws the checks in the order in which it was given them. It starts at the first check of the last update; the ones before are not in it.
+- Also called: ewma plot, cusum plot, spc chart, drift, bias alarm, figure, chart
+- Needs: response, order of time
+- Model: crossValidate
+- Script name: plots.residualControlChart
+- Compare with: ResidualControlChart, trajectory
+- Evidence: monitoring_patworks.json#controlChart.recurrences
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| response | The number of the column that is drawn, from 1; needed when the chart follows several responses | | none | leave out |
+
+<!-- expect: first alarm: EWMA (none|check \d+), CUSUM (none|check \d+) -->
+```js
+// Cross-validated errors in the order of the data: the first half sets the limits, the second half is charted.
+const cv = await pw.crossValidate(template, cal, folds);
+const errors = Array.from(cv.predictions.values, (v, i) => v - cal.y[i]);
+const half = Math.ceil(errors.length / 2);
+const chart = pw.residualControlChart().fit(errors.slice(0, half));
+const figure = await pw.plots.residualControlChart(chart.update(errors.slice(half)), {});
+plot(figure);
+const { firstEwmaAlarm: ewma, firstCusumAlarm: cusum } = figure.info;
+print(`first alarm: EWMA ${ewma > 0 ? `check ${ewma}` : "none"}, CUSUM ${cusum > 0 ? `check ${cusum}` : "none"}`);
 ```

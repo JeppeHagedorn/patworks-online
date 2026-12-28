@@ -20802,5 +20802,6 @@ export const plots = Object.freeze({
   confusion: (...args) => viaPart(plotPart, "confusion", args, false),
   detectionPerformance: (...args) => viaPart(plotPart, "detectionPerformance", args, false),
   trajectory: (...args) => viaPart(plotPart, "trajectory", args, false),
+  residualControlChart: (...args) => viaPart(plotPart, "residualControlChart", args, false),
 });
 // ============================================================ end of plots
