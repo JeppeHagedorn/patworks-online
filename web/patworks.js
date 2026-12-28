@@ -5463,6 +5463,19 @@ function refuseFunctions(where, value) {
 }
 
 /**
+ * crossValidate's option `groups` in the `validation` of a recipe, which
+ * keeps the names of the groups there: as { wholeGroups }, true, the name of a
+ * column or one label per row of `fitting`. With groupColumn beside it, as in
+ * the validation of a recipe, `groups` are those names.
+ */
+function wholeGroupsOf(validation, fitting) {
+  const given = validation.wholeGroups ?? (validation.groupColumn === undefined ? validation.groups : undefined) ?? false;
+  if (given === false) return {};
+  splitCodes(labelsOf(fitting, given, "groups in the validation of recipe()", "INVALID_OPTION"), fitting.rows, "Groups");
+  return { wholeGroups: asLists(given) };
+}
+
+/**
  * A versioned recipe: every parameter resolved, so a later change of default
  * cannot silently change an old analysis. It names the study and its source
  * digest but is not itself the data. A function in `validation` (a scoring of
@@ -5502,6 +5515,7 @@ export function recipe(options) {
   });
   const classifier = template instanceof ClassifierPipeline;
   const model = template.steps[template.steps.length - 1].op;
+  const { groups: named, wholeGroups: _, ...given } = validation;
   const scoring = classifier ? classScoring(validation.scoring ?? (model === "plsda" ? "balancedAccuracy" : "accuracy")) : null;
   evaluation ??= classifier ? { metrics: [scoring, ...SCORINGS.filter((m) => m !== scoring)], weighting: "equal-row" } : { metrics: ["rmse", "bias", "r2"], weighting: "equal-row" };
   const classes = classifier
@@ -5533,11 +5547,13 @@ export function recipe(options) {
     validation: {
       role: "calibration",
       rows: fitRows,
-      ...asLists(validation),
+      ...asLists(given),
+      ...(named !== undefined && validation.groupColumn !== undefined ? { groups: asLists(named) } : {}),
       // Splits are a design of their own: no method made these folds.
       ...(validation.splits === undefined ? resolveSplit(fitRows, splitOnly(validation), fitting.groupNames().length) : {}),
       ...(validation.method === "groups" ? { groupColumn: fitting.groupName, groups: fitting.groupNames() } : {}),
       ...(classifier ? { scoring } : {}),
+      ...wholeGroupsOf(validation, fitting),
     },
     evaluation,
   };
@@ -5633,6 +5649,7 @@ const recipeObject = { what: "an object", test: isPlainObject };
 const listOf = (of) => ({ what: "a list", of });
 const needed = (rule) => ({ ...rule, must: true });
 const required = (rule) => ({ ...needed(rule), required: true });
+const isGroupLabel = (v) => typeof v === "string" && v.trim() !== "" && v.length <= 10000;
 const RECIPE_FIELDS = {
   schema: recipeText,
   version: recipeCount,
@@ -5672,6 +5689,7 @@ const RECIPE_FIELDS = {
       selection: recipeText,
       groupColumn: recipeText,
       groups: needed(listOf(recipeText)),
+      wholeGroups: needed({ what: "true, the name of a column or a list with a label for every sample", test: (v) => v === true || isGroupLabel(v) || (Array.isArray(v) && v.every((label) => typeof label === "boolean" || Number.isFinite(label) || isGroupLabel(label))) }),
       // Of a study with batches, from the page.
       split: recipeText,
       design: recipeText,
@@ -5837,7 +5855,7 @@ function rangesDisagree(steps, excluded, window) {
 
 /** The folds of a recipe as crossValidate's options, checked as recipe() resolves them; null, with a note, when it records none. Settings of folds that it does not name are refused. */
 function recipeFolds(validation, notes) {
-  const { rows, method, folds, blockSize, seed, foldIds, splits, scoring, aggregation, weights, sampleWeights } = validation;
+  const { rows, method, folds, blockSize, seed, foldIds, splits, scoring, aggregation, weights, sampleWeights, wholeGroups } = validation;
   if (method === undefined && foldIds === undefined && splits === undefined) {
     const about = Object.keys(validation).find((key) => key !== "rows" && RECIPE_FIELDS.validation.fields[key].must);
     if (about) throw recipeFailure("RECIPE_FILE", `validation of a recipe gives ${about} but no method, foldIds or splits, so which folds it means is not known.`);
@@ -5846,8 +5864,9 @@ function recipeFolds(validation, notes) {
   }
   const wrong = (error) => recipeFailure("RECIPE_FILE", `validation of a recipe must hold the folds as recipe() writes them: ${error.message}`, { reason: error.code });
   if (rows === undefined) throw recipeFailure("RECIPE_FILE", "validation of a recipe must give rows, the number of samples in its folds.");
-  const extra = Object.fromEntries(Object.entries({ scoring, aggregation, weights, sampleWeights }).filter(([, value]) => value !== undefined));
+  const extra = Object.fromEntries(Object.entries({ scoring, aggregation, weights, sampleWeights, groups: wholeGroups }).filter(([, value]) => value !== undefined));
   for (const [name, list] of Object.entries({ weights, sampleWeights })) if (list && list.length !== rows) throw recipeFailure("RECIPE_FILE", `validation.${name} of a recipe must hold one weight per sample (${rows}); this one has ${list.length}.`);
+  if (Array.isArray(wholeGroups) && wholeGroups.length !== rows) throw recipeFailure("RECIPE_FILE", `validation.wholeGroups of a recipe must hold one label per sample (${rows}); this one has ${wholeGroups.length}.`);
   try {
     if (splits !== undefined) {
       const beside = Object.keys({ method, folds, blockSize, seed, foldIds }).filter((key) => validation[key] !== undefined);
@@ -5882,7 +5901,8 @@ function recipeFolds(validation, notes) {
  *   classes    of a classifier: { name, order, definition }, else null
  *   validation, evaluation, study   as recorded ({} when not)
  *   cv         the folds and the scoring as crossValidate's options, or null
- *              (with a note) when it records none.
+ *              (with a note) when it records none. The `groups` that no fold
+ *              may cut (validation.wholeGroups) are in it too
  *              Fold ids and splits belong to the rows of the study it was made on
  *   stored     spectra that steps carry with them: [{ step, op, option, spectra }]
  *   filled     options the file leaves out and the engine filled in
@@ -7670,7 +7690,7 @@ export function checkMetadataFunction(func, input, { metadata = {}, preserveFeat
 
 // ------------------------------------------------------------ variogram
 
-const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
+const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, sameScore, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
 /** The variogram of a series measured at equal intervals, and Gy's sampling-error variances: (series, { maxLag: null, relative: true, mass: null, ... }). See studies.js. */
 export async function variogram(...args) {
   return viaPart(surveyPart, "variogram", args);
@@ -9996,7 +10016,7 @@ function predefinedSplit(rows, options) {
   let given = options.foldIds;
   if (given && !Array.isArray(given) && !ArrayBuffer.isView(given) && Array.isArray(given.splits)) {
     if (!given.isPartition || !given.foldIds) {
-      throw splitError("patworks:modelSelection:InvalidSplits", "This design does not test every row exactly once, so it has no fold ids; crossValidate, gridSearch, randomSearch and plsPathSearch take it as { splits }.");
+      throw splitError("patworks:modelSelection:InvalidSplits", "This design does not test every row exactly once, so it has no fold ids; crossValidate, gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, nestedValidate and the cv of permutationTest take it as { splits }.");
     }
     given = given.foldIds;
   }
@@ -10255,7 +10275,7 @@ export async function summarizeWorkflow(...args) {
 // The searches of settings, recipes and windows and the bootstraps are in
 // refits.js, which loads with the first call.
 
-const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
+const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, sameScore, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
 
 /** Which preprocessing and how many components, by one cross-validation: (candidates, components, dataset, { foldIds or splits, scoring, scoreTolerance, refit, ... }) => gridSearch()'s result and more. See refits.js. */
 export function plsPathSearch(...args) {
@@ -10879,6 +10899,13 @@ function classScoring(name) {
   }
   return definition.name;
 }
+
+/**
+ * Whether two scores of labels are one: few values are possible, and a mean
+ * of recalls or a weighted share gives one of them with another last digit
+ * for each way of adding it up. `metric`: null for a function of the caller.
+ */
+const sameScore = (a, b, metric) => a === b || Math.abs(a - b) <= 1e-12 * (metric ? 1 : Math.max(Math.abs(a), Math.abs(b)));
 
 /** Run the engine's path search; `search.free()` is the caller's. */
 function runClassSearch(dataset, candidates, components, foldIds, model, settings, plan) {

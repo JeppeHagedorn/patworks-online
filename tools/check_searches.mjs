@@ -719,6 +719,15 @@ console.log("\ngridSearch and randomSearch of classifiers\n");
   }
   const { bestIndex } = await pw.gridSearch(({ k }) => factories.plsda([2, 2, 1][k]), { k: [0, 1, 2] }, study, { ...folds, scoring: "accuracy", refit: false });
   check("of two alike the earlier", bestIndex !== 1);
+  // Folds where two numbers of neighbours have as many right labels, and scores with another last digit.
+  const tied = [];
+  for (const [seed, options] of [[5, { scoring: "balancedAccuracy" }], [10, { scoring: "balancedAccuracy" }], [18, { aggregation: "mean-fold" }], [29, { scoring: "balancedAccuracy" }], [5, { scoring: pw.balancedAccuracy, direction: "maximize" }]]) {
+    const { results, bestIndex: chosen } = await pw.gridSearch(({ s }) => P(pw.snv(), pw.knn({ neighbors: s })), { s: [1, 2, 3, 4, 5, 6, 7, 8] }, study, { method: "kfold", folds: 5, seed, refit: false, ...options });
+    const scores = results.map((r) => r.score);
+    const like = scores.flatMap((v, k) => (v > Math.max(...scores) - 1e-12 ? [k] : []));
+    tied.push([new Set(like.map((k) => scores[k])).size > 1, chosen === like[0], alike(like.map((k) => results[k].rank), like.map((_, k) => k + 1))]);
+  }
+  check("... also where their scores differ in the last digit alone, and the ranks follow", tied.flat().every(Boolean), JSON.stringify(tied));
   const drawn = await pw.randomSearch(({ s }) => factories.knn(s), { s: [1, 3, 5, 7, 9] }, study, { splits: DESIGNS.repeats, numCandidates: 5, refit: false });
   const listed = await pw.gridSearch(({ s }) => factories.knn(s), { s: [1, 3, 5, 7, 9] }, study, { splits: DESIGNS.repeats, refit: false });
   check("randomSearch() of every candidate is the grid", drawn.results.every((row) => Object.is(row.score, listed.results[drawn.candidateIndices[row.candidate]].score)) && drawn.bestScore === listed.bestScore && drawn.scoring === "accuracy" && drawn.bestCV.metrics.accuracy === drawn.bestScore);
@@ -878,6 +887,36 @@ console.log("\npermutationTest on splits and of classifiers\n");
   const uneven = new pw.Dataset({ ...study, classes: all.map((i) => (i % 4 ? "many" : "few")) });
   const largest = await pw.permutationTest(P(pw.knn({ neighbors: 25 })), uneven, { cv, numPermutations: 19 });
   check("25 neighbours always name the larger class: p is 1, with a warning and no error", largest.observedStatistic === 0.75 && largest.pValue === 1 && /^No shuffle of the classes changed the statistic.*largest class/.test(largest.warnings.join()), largest.warnings.join());
+
+  // A shuffle with as many right labels counts, whatever the last digit of its score: with classes of one size the balanced accuracy is the accuracy.
+  for (const seed of [9, 31, 59]) {
+    let a = seed;
+    const random = () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+    };
+    const classes = all.map((i) => "abc"[i % 3]);
+    const noisy = new pw.Dataset({ ...study, classes, X: study.X.map((_, k) => random() + 0.2 * (k % p < 3 && "abc"[k % p] === classes[Math.floor(k / p)] ? 1 : 0)) });
+    const pair = () => P(pw.plsda({ components: 2 }));
+    const [balanced, share, ofFunction, ownScore] = [
+      await pw.permutationTest(pair(), noisy, { numPermutations: 99, cv: { folds: 5 } }),
+      await pw.permutationTest(pair(), noisy, { numPermutations: 99, cv: { folds: 5, scoring: "accuracy" } }),
+      await pw.permutationTest((d) => pw.crossValidate(pair(), d, { folds: 5 }), noisy, { numPermutations: 99 }),
+      await pw.permutationTest(pair(), noisy, { numPermutations: 99, cv: { folds: 5, scoring: pw.balancedAccuracy }, direction: "maximize" }),
+    ];
+    check(`three classes of 12, data ${seed}: p by the balanced accuracy is p by the accuracy, ${share.pValue}`, balanced.scoring === "balancedAccuracy" && [balanced, ofFunction, ownScore].every((r) => r.pValue === share.pValue), [balanced, ofFunction, ownScore].map((r) => r.pValue).join());
+  }
+  const digits = [0.1 + 0.2, 0.3, 0.2, 0.4];
+  const byDigits = async (scoring) => {
+    let k = 0;
+    return (await pw.permutationTest(() => ({ score: digits[k++], scoring }), study, { permutations: [order, order, order] })).extremeCount;
+  };
+  check("... and a score of values is compared to the last digit, as before", (await byDigits("accuracy")) === 2 && (await byDigits("r2")) === 1);
+  let turn = 0;
+  const level = await pw.permutationTest(() => ({ score: turn++ % 2 ? 0.3 : 0.1 + 0.2, scoring: "accuracy" }), study, { permutations: [order, order, order] });
+  check("... and shuffles that differ in it alone changed nothing", level.pValue === 1 && level.warnings.length === 1);
 
   // Whole groups take their class along; blocks keep theirs.
   const ofLots = new pw.Dataset({ ...grouped, classes: all.map((i) => (Math.floor(i / 4) % 2 ? "odd" : "even")) });
@@ -1235,6 +1274,8 @@ console.log("\nnestedValidate: inner designs\n");
   const says = {
     "windows that cut a group": [() => pw.nestedValidate(inner(), grouped, { method: "groups", inner: { method: "time", initialTrainSize: 10, testSize: 5, folds: 2 } }), "NESTED_GROUP_LEAKAGE patworks:modelSelection:NestedGroupLeakage: "],
     "windows that do not fit": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { method: "time", initialTrainSize: 26, testSize: 3 } }), "INVALID_SPLIT patworks:modelSelection:InvalidSplitSettings: Inner design: "],
+    "a share without a hold-out": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { testFraction: 0.3 } }), 'NESTED_INNER_DESIGN patworks:modelSelection:NestedInnerDesign: inner.testFraction is the share that a hold-out keeps for testing: give method: "holdout"'],
+    "a share beside windows": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { method: "time", testFraction: 0.3 } }), "NESTED_INNER_DESIGN "],
     "a gap without time": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { gap: 2 } }), "INVALID_SPLIT patworks:modelSelection:InvalidSplitSettings: Inner design: "],
     "orderBy without time": [() => pw.nestedValidate(inner(), dated, { ...folds, inner: { method: "venetian", orderBy: "Measured" } }), "INVALID_OPTION : orderBy puts the rows in order"],
     "repeats of blocks": [() => pw.nestedValidate(inner(), study, { ...folds, inner: { method: "contiguous", numRepeats: 2 } }), "INVALID_SPLIT patworks:modelSelection:InvalidSplitSettings: Inner design: "],
@@ -1247,6 +1288,41 @@ console.log("\nnestedValidate: inner designs\n");
   for (const [name, [run, words]] of Object.entries(says)) {
     const said = await refusal(run);
     check(`${name}: refused`, said.startsWith(words), said);
+  }
+}
+
+console.log("\nthe fit on all rows, and what is said of these functions\n");
+{
+  // A flat spectrum in no list stops no candidate, but the fit on all rows.
+  const flat = new pw.Dataset({ ...study, X: study.X.map((v, k) => (Math.floor(k / p) === 3 ? 1 : v)) });
+  const splits = [{ trainIndices: all.slice(10, 30), testIndices: all.slice(30) }];
+  const two = { "gridSearch(), values": (options) => pw.gridSearch(({ k }) => P(pw.snv(), pw.pls({ components: k })), { k: [1, 2] }, flat, options), "gridSearch(), classes": (options) => pw.gridSearch(({ k }) => P(pw.snv(), pw.knn({ neighbors: k })), { k: [1, 3] }, flat, options), "randomSearch()": (options) => pw.randomSearch(({ k }) => P(pw.snv(), pw.knn({ neighbors: k })), { k: [1, 3] }, flat, options), "plsPathSearch()": (options) => pw.plsPathSearch([[pw.snv()]], [1, 2], flat, options) };
+  for (const [name, search] of Object.entries(two)) {
+    const said = await refusal(() => search({ splits }));
+    check(`${name}: a sample in no split that the fit on all rows cannot take: said of that fit, with the ways out`, /^FLAT_SPECTRUM .*the best cannot be fitted on all samples: .*S4.* takes the 10 samples in none of the splits too\. .*refit: false\.$/.test(said), said);
+    check("... and with refit: false there is the result", (await search({ splits, refit: false })).bestEstimator === null);
+  }
+
+  // A design without fold ids is sent to what takes it.
+  const often = await pw.makeSplits(study, { numRepeats: 2 });
+  const sent = await refusal(() => pw.crossValidate(LABELLING.knn(), study, { foldIds: often }));
+  check("a design of repeats given as foldIds: every function that takes it as splits is named", ["crossValidate", "gridSearch", "randomSearch", "plsPathSearch", "plsdaPathSearch", "nestedValidate", "permutationTest"].every((name) => sent.includes(name)), sent);
+
+  // The Library sends a study of classes alone to them, and none without either.
+  const { whyNot } = await import("../web/example-setup.js");
+  const entries = JSON.parse(readFileSync(`${root}web/library-list.json`, "utf8"));
+  const list = Array.isArray(entries) ? entries : Object.values(entries).find(Array.isArray);
+  const screen = (d) => ({ cal: () => d });
+  const bare = new pw.Dataset({ ...study, y: study.y.map(() => NaN) });
+  for (const name of ["crossValidate", "gridSearch"]) {
+    const { need } = list.find((entry) => entry.n === name);
+    check(`the Library: ${name}() needs reference values or classes`, whyNot(need, screen(bare)) === "" && whyNot(need, screen(new pw.Dataset({ ...study, classes: null, className: null }))) === "" && whyNot(need, screen(new pw.Dataset({ ...bare, classes: null, className: null }))).startsWith("The study on screen has neither"), need);
+  }
+
+  // What the texts said before the searches took classifiers, here or in a family of its own.
+  for (const file of ["README.md", "docs/PORTING.md", "docs/library/trees.md", "docs/library/svm.md"].filter((name) => existsSync(`${root}${name}`))) {
+    const found = readFileSync(`${root}${file}`, "utf8").replace(/\s+/g, " ").match(/.{0,80}(?:take regression models only|take no classifier|refuse the classifier pipelines|refit pls\/pcr\/mlr candidates).{0,60}/g) ?? [];
+    check(`${file}: nothing says that the searches take no classifiers`, !found.length, found.join("\n         "));
   }
 }
 

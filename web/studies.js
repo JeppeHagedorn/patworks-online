@@ -11,7 +11,7 @@
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkReferences, checkSplitGroups, checkStageNames, classMetric, classScoring, computedFeatures, core, countedResponses, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, emLog, engineCall, engineFailure, engineSteps, fitWarnings, FittedClassifier, FittedNativeClassifier, FittedPipeline, flag, foldDesign, foldIdCodes, foldSplits, formatG, frozenCopy, groupCodes, groupsAcrossFolds, inPlace, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, nativeScore, oneOf, onePredicted, oneResponseModel, oneWeightsOption, onlyOptions, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitPart, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowsTogether, rowWeights, sameAxis, sameScore, scoreResponse, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, severalPart, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, stable, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -1788,6 +1788,9 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
         return labels ? workflowFolds(train, { foldIds: Array.from(foldIdCodes(given, train.rows)) }) : planned(train, given);
       };
     }
+    if (inner.testFraction !== undefined && inner.method !== "holdout") {
+      throw design("patworks:modelSelection:NestedInnerDesign", `inner.testFraction is the share that a hold-out keeps for testing: give method: "holdout" with it (numRepeats draws several), or leave it out for ${inner.method === undefined ? "folds" : `method "${inner.method}"`}.`);
+    }
     const own = MAKE_SPLITS_ONLY.includes(inner.method) || ["foldIds", ...NESTED_INNER_KEYS].some((key) => inner[key] !== undefined);
     return async (train, rows, context, units, numInnerFolds) => {
       const method = inner.method ?? (own ? "kfold" : train.groups ? "groups" : "kfold");
@@ -1831,7 +1834,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * Port of patworks.modelSelection.permutationTest: compute a statistic of
    * the whole workflow on the real responses and on numPermutations shuffles
    * of them, and count how often a shuffle scores at least as well:
-   * pValue = (1 + extremeCount) / (1 + numPermutations).
+   * pValue = (1 + extremeCount) / (1 + numPermutations). Of labels, scores that
+   * differ by rounding alone are equal, and count.
    * `workflow` is either a pipeline template, cross-validated with the
    * options in `cv` ({ method, folds, blockSize, seed, foldIds or splits,
    * groups, scoring, aggregation, weights } as crossValidate's, default: 5
@@ -1865,9 +1869,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   onProgress             ({ stage: "permutations", done, total })
    * When no shuffle changed the statistic, p is 1 whatever the data say, and
    * `warnings` says so.
-   * With a template, the preprocessing of every fold is computed once (no
-   * ported preprocessing step reads the response), so a shuffle costs the
-   * model fits; a template with selector steps (foldPLSSelector,
+   * With a pls(), pcr() or mlr() template the preprocessing of every fold is
+   * computed once where it reads no response, so a shuffle costs the model fits; a template with selector steps (foldPLSSelector,
    * intervalPLSSelector, carsSelector, mcuveSelector, spaSelector,
    * covSelSelector, recursivePLSSelector) refits them
    * on every training fold of every shuffle, as crossValidate does. Its
@@ -2065,13 +2068,16 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
           if (keep) permutations.push(Array.from(rows));
           await report(onProgress, { stage: "permutations", done: d + 1, total: drawCount });
         }
-        if (changed && nullStatistics.every((v) => v === observed)) {
+        // Scores of labels that differ by rounding alone are ties, and a tie counts.
+        const labelled = withClasses || (named && metricDefinition(scoring).task === "classification");
+        const equal = (v) => (labelled ? sameScore(v, observed, named ? scoring : null) : v === observed);
+        if (changed && nullStatistics.every(equal)) {
           const what = byClass ? "the classes" : withClasses ? "the reference values and the classes" : "the reference values";
           const why = how ? "The model gives the same result whatever it learns, as one that names the largest class for every sample" : `The workflow does not use what was shuffled (say shuffle: "${byClass ? "y" : "classes"}" for the ${byClass ? "reference values" : "classes"} instead), or gives the same result whatever it learns`;
           warnings.push(`No shuffle of ${what} changed the statistic, so p is 1 whatever the data say. ${why}.`);
         }
         const maximize = direction === "maximize";
-        const extremeCount = nullStatistics.filter((v) => (maximize ? v >= observed : v <= observed)).length;
+        const extremeCount = nullStatistics.filter((v) => equal(v) || (maximize ? v > observed : v < observed)).length;
         return {
           pValue: (1 + extremeCount) / (1 + drawCount),
           observedStatistic: observed,

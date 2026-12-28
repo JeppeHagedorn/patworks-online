@@ -6,7 +6,7 @@
 // with the first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, sameScore, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** A pipeline template as the engine's grid candidate. */
   function candidateSpec(template) {
     const last = template.steps[template.steps.length - 1];
@@ -145,6 +145,27 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     return { predictions, splitPredictions, pooledPredictions: of(order, pick(pooled, order.map((_, k) => k))), pooledSampleIndices: order, ...designFields(plan) };
   }
 
+  /** The scores of labels as they are ranked: those that differ by rounding alone get one value, so that the earlier candidate stays before the later. */
+  function tiedScores(scores, metric) {
+    const ranked = Float64Array.from(scores);
+    const order = [...scores.keys()].filter((k) => Number.isFinite(scores[k])).sort((a, b) => scores[a] - scores[b]);
+    order.forEach((k, j) => j && sameScore(scores[k], scores[order[j - 1]], metric) && (ranked[k] = ranked[order[j - 1]]));
+    return ranked;
+  }
+
+  /** The chosen `template` fitted on all rows of `dataset`, those that no split of `plan` lists among them. */
+  async function refitBest(template, dataset, plan) {
+    try {
+      return await template.fit(dataset);
+    } catch (error) {
+      const e = asPatworksError(error, "FIT_FAILED");
+      const listed = new Set(plan.splits?.flatMap((s) => [...s.trainIndices, ...s.testIndices]));
+      const unlisted = plan.splits ? dataset.rows - listed.size : 0;
+      const also = unlisted ? ` That fit takes the ${unlisted === 1 ? "sample" : `${unlisted} samples`} in none of the splits too.` : "";
+      throw new PatworksError(e.code, `The candidates are compared, but the best cannot be fitted on all samples: ${e.message}${also} Leave out the samples at fault, or search with refit: false.`, e.details);
+    }
+  }
+
   const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "splits", "groups", "scoring", "direction", "aggregation", "refit", "errorAction", "weights", "sampleWeights", "allowNonconvergedEM", "onProgress"];
 
   /** PATworks' AllowNonconvergedEM of the searches: whether a candidate is ranked when the imputation of missingX: "em" stopped at its limit in a fold. */
@@ -197,7 +218,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * huberPls(), kernelPls(), locallyWeightedPls(), lssvm() or sport(), or a
    * predictionEnsemble(), is cross-validated by refitting it on every
    * training fold (as crossValidate does), whatever its steps. Ties keep the
-   * earlier candidate.
+   * earlier candidate; scores of labels that differ by rounding alone are ties.
    * A classification pipeline is refitted in every fold too, and scored by its
    * labels against the dataset's classes; reference values are then not
    * needed. bestCV has labels for predictions, and the pooled accuracy,
@@ -408,7 +429,8 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         const first = outcomes.find((outcome) => outcome.error);
         if (first) throw first.error;
       }
-      const ranked = xengine().rankScores(scores, scoring.maximize);
+      const ofLabels = scoring.metric ? metricDefinition(scoring.metric).task === "classification" : kinds.has(true);
+      const ranked = xengine().rankScores(ofLabels ? tiedScores(scores, scoring.metric) : scores, scoring.maximize);
       if (!ranked.length) {
         throw workflowError("patworks:modelSelection:NoSuccessfulCandidates", `All ${total} candidates failed. First failure [${results[0].errorCode}]: ${results[0].errorMessage}`);
       }
@@ -418,7 +440,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       let bestEstimator = null;
       if (refit) {
         await report(onProgress, { stage: "refit", done: total, total });
-        bestEstimator = await templates[best].fit(dataset);
+        bestEstimator = await refitBest(templates[best], dataset, plan);
         warnings.push(...fitWarnings(bestEstimator, "the refit on all rows"));
       }
       const said = classed[best]?.said(outcomes[best].predictions, plan.rows ?? [...dataset.ids.keys()], weights);
@@ -957,7 +979,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       const rows = search.results.map((r, k) => ({ ...r, candidate: grid[k].candidate, components: grid[k].components, parameters: undefined }));
       const best = search.bestIndex;
       const chosen = grid[best];
-      const bestEstimator = refit ? await factory(chosen).fit(dataset) : null;
+      const bestEstimator = refit ? await refitBest(factory(chosen), dataset, search) : null;
       if (bestEstimator) search.warnings.push(...emWarnings(bestEstimator, "the refit on all rows"));
       const { results: _r, bestIndex: _b, bestParameters: _p, bestScore: _s, bestCV, bestEstimator: _e, ...rest } = search;
       return {

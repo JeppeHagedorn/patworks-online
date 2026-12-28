@@ -1066,7 +1066,9 @@ It also gives `recipe` (what was read), `excludedRanges`, `excluded`,
 `classes`, `validation`, `evaluation`, `study`, `stored` (spectra that a step
 carries with it, such as EPO's `xExternal` or a given MSC reference) and
 `filled` (below). A window, folds and exclusions belong to the study they were
-made on; whether they suit another is for the caller to judge. A recipe
+made on; whether they suit another is for the caller to judge. `groups` of crossValidate, which refuses
+folds that cut a group, goes into `validation.wholeGroups` as it was given
+(`true`, the name of a column, or the labels) and comes back in `cv`. A recipe
 without folds has `cv` null and a note: `crossValidate` then makes its own.
 
 A file is data: nothing in it is run, and a field that `openRecipe` does not
@@ -5360,12 +5362,9 @@ fitted to the decision values of rows left out in five inner folds, and coupled
 as Wu, Lin and Weng (2004) do in their second method. They do not decide the
 label, and can disagree with it.
 
-It works in fit, predict, crossValidate, evaluate and recipes. gridSearch,
-randomSearch, nestedValidate and permutationTest of a template take regression
-models only, and say so, as for every classifier here. Until they do, compare
-settings with crossValidate on the same folds, and test against chance with a
-workflow function that makes the classes from the shuffled reference values
-(both in `tools/check_svm.mjs`).
+It works in fit, predict, crossValidate, evaluate and recipes, and as every
+classifier here in gridSearch, randomSearch, nestedValidate and
+permutationTest, scored by its labels.
 
 Evidence: for every pair of classes the dual optimum of libsvm (scikit-learn's
 SVC and NuSVC) to 2·10⁻¹⁴ of its size, its decision values to 2·10⁻¹⁰, its votes
@@ -8189,7 +8188,9 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   `scoring` ("auto" is the pooled RMSE; a metric name; or `(truth,
   predictions[, weights]) => number` with an explicit `direction`),
   `aggregation` ("pooled" or "mean-fold") and `weights`, ranked (ties keep
-  the earlier candidate) and the best refitted on all rows (`refit`).
+  the earlier candidate; of labels, scores that differ by rounding alone are
+  ties) and the best refitted on all rows (`refit`), also on those that no
+  split lists: where they cannot be fitted, the error names the refit.
   In place of the folds `splits` takes a makeSplits result or a list of
   `{ trainIndices, testIndices }`: repeats, hold-outs, time windows, rows
   that are never held out or several times. The pooled score is that of every
@@ -8281,14 +8282,19 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   supplied orders) on MATLAB's `mt19937ar` stream from `seed` (2300),
   within `exchangeabilityBlocks` and moving whole `groups` (`true`: the
   dataset's); `permutations` gives the row orders instead. `pValue` is `(1 +
-  extremeCount) / (1 + numPermutations)`, `direction` follows the returned
+  extremeCount) / (1 + numPermutations)`; a shuffle with the same score counts,
+  and of labels scores that differ by rounding alone (up to 1e-12) are the same,
+  as a balanced accuracy has another last digit for each class that a miss is
+  in. PATworks compares the digits, so its p can be lower there. `direction` follows the returned
   metric; a scoring function (reported as `"custom"`) names none, so
   `direction` must be given. With a template, each fold's preprocessing is
   computed once, so a shuffle costs the model fits, unless the template
   holds a selector step that reads the response (`foldPLSSelector`,
   `intervalPLSSelector`, `covSelSelector`, `recursivePLSSelector`): then
   every shuffle refits the whole chain in every training fold on the
-  shuffled responses, as `crossValidate` does. Its cross-validation's
+  shuffled responses, as `crossValidate` does; a classifier, an ensemble, a
+  model of another family and several responses are refitted so too, with
+  their preprocessing. Its cross-validation's
   `warnings` are returned.
 - `randomizationTest(reference, predictionsA, predictionsB, options)` ports
   `metrics.randomizationTest` (van der Voet 1994): `loss`
@@ -8797,7 +8803,9 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   the training rows' groups and the outer fold's seed, as PATworks'
   buildInnerSplits. `inner` takes every option of makeSplits but the groups
   and the seed: `numRepeats`, `testFraction`, `initialTrainSize`, `testSize`,
-  `gap`, `orderBy`, `orderAs`. A design that is no more than folds reaches the
+  `gap`, `orderBy`, `orderAs` (`testFraction` with `method: "holdout"` alone:
+  elsewhere makeSplits would pass over it in silence, and it is refused here).
+  A design that is no more than folds reaches the
   search as `{ foldIds }` (or as the split options), any other as `{ splits }`,
   which `gridSearch`, `randomSearch`, `plsPathSearch` and `plsdaPathSearch`
   take; `outerFolds[k].innerFoldIds` is then null and `innerSplits` lists the
@@ -9662,10 +9670,10 @@ in the classes of all rows, and the counts `notAssigned`, `ambiguous` and
 `predictionRule: "mostprobable"` and the membership report). A fold whose
 training rows cannot fit the model fails naming the fold. For
 `knnRegression()` it returns the out-of-fold `predictions` and `rmse`;
-`gridSearch`, `permutationTest`, `nestedValidate` and `correctBias` take
-`knnRegression()` pipelines, refitted on every training fold as
-`crossValidate` refits them, and refuse the classifier pipelines with typed
-errors that name them. The selectors that learn from a response (CARS,
+`gridSearch`, `permutationTest` and `nestedValidate` take all four, refitted
+on every training fold as `crossValidate` refits them, the classifiers scored
+by their labels; `correctBias` takes `knnRegression()` pipelines, and refuses
+the classifiers, which have no bias. The selectors that learn from a response (CARS,
 MC-UVE, CovSel, rPLS, interval and fold PLS) are refused in `simca()`,
 `knn()` and `discriminantAnalysis()` pipelines (`UNSUPPORTED_PIPELINE`):
 PATworks gives a classifier pipeline's steps the class labels, which they

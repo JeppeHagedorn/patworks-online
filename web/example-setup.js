@@ -24,6 +24,7 @@ const uses = (code, name) => new RegExp(`(^|[^.\\w$])${name}(?![\\w$:])`, "m").t
 /** What an entry needs that a study can lack: a test, and the words for a study that lacks it. */
 const NEEDS = {
   response: [({ cal }) => cal().y.some(Number.isFinite), "has no reference values that are numbers"],
+  "something to predict": [(page) => NEEDS.response[0](page) || NEEDS.classes[0](page), "has neither reference values that are numbers nor classes"],
   classes: [({ classSource, cal }) => Boolean(classSource || cal().classes), "has no classes"],
   batches: [({ shown }) => shown.batch?.kind === "batches", "has no two batches in use"],
   "new spectra": [({ hasTest }) => hasTest, "has no test samples"],

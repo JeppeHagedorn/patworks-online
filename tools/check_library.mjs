@@ -602,6 +602,7 @@ function fits({ fields }, given) {
   const has = {
     response: () => cal.y?.every(Number.isFinite),
     classes: () => Boolean(cal.classes),
+    "something to predict": () => cal.y?.every(Number.isFinite) || Boolean(cal.classes),
     batches: () => Boolean(cal.groups),
     "new spectra": () => Boolean(fresh?.rows),
     "no negative values": () => cal.X.every((v) => v >= 0),

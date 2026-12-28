@@ -8,7 +8,7 @@
 - Use it when: You compare models or choose the number of components. All that learns, such as MSC, scaling or a selector of wavelengths, learns again in every fold. Divide the samples as the model will be used: whole batches out, if new batches will come. Otherwise venetian blinds spread every fold over the whole set, contiguous blocks keep neighbours in time together, and one at a time suits very few samples. Of several responses, rmsecvPerResponse judges each. splits takes folds that repeat, of classes too; groups refuses folds that cut a batch.
 - Not when: Scans of one sample or batch lie in different folds: the model has then seen what it predicts, and the error is far too low. Keep batches whole. You chose the lowest of many errors: it is too good, because the same samples chose it. Nested validation, or test samples that chose nothing, give an honest one. Wavelengths chosen beforehand with all samples spoil it in the same way. A new instrument or season needs samples of its own.
 - Also called: cv, rmsecv, rmsep, validation, venetian blinds, leave one out, folds, k-fold, leave batch out, leave group out, number of components, how many components, latent variables
-- Needs: response
+- Needs: something to predict
 - On the page: cv-method
 - Compare with: makeSplits, nestedValidate, permutationTest
 - Evidence: cv_patworks.json#cases[the default score is the pooled RMSECV]; beer_reference.json#cases[SNV, 1100-1328 nm]; searches_reference.json#designs.repeats.classifiers
@@ -60,7 +60,7 @@
 - Use it when: Several settings depend on each other, such as the window of a derivative and the number of components, and you can name a few values of each. All are judged on the same folds, and the best is fitted on all samples. If the best value ends its list, lengthen it. The page compares ten fixed recipes; your own values need a script. With few samples, give splits that repeat the folds (makeSplits); for a drifting process, time windows. Several responses count by their mean, classifiers by right classes.
 - Not when: You need the error of new samples: the lowest of many is too good, and the more combinations, the more so. Nested validation judges the search as a whole. Only the number of components varies: comparing over components does all of them in one fit, and so does the search for PLS-DA. There are more than 1000 combinations: it refuses; draw random settings instead. One class is rare: compare by the balanced accuracy or MCC, as the accuracy hardly counts it.
 - Also called: optimise, optimize, tune, hyperparameter, settings, best window, missing reference values
-- Needs: response
+- Needs: something to predict
 - On the page: check-grid
 - Compare with: plsPathSearch, randomSearch, parameterGrid, nestedValidate
 - Evidence: workflows_reference.json#gridSearch[snvSavgolPls]; workflows_patworks.json#gridSearch.cases; searches_reference.json#designs.repeats; searches_patworks.json#repeatedRows; searches_reference.json#designs.repeats.classifierGrids
@@ -250,7 +250,7 @@ try {
 - Title: Random search
 - Stage: compare
 - Purpose: Tries a random part of the combinations of settings.
-- Use it when: There are more combinations than you can wait for, and you cannot tell which settings matter. Of 20 drawn, one or more belong to the best tenth of the list in about nine of ten cases, however long the list is. Give it the list of all combinations; none is drawn twice. The list of settings stops at 1000: beyond that, draw random settings from ranges. The same seed draws the same ones.
+- Use it when: There are more combinations than you can wait for, and you cannot tell which settings matter. Of 20 drawn, one or more belong to the best tenth of the list in about nine of ten cases, however long the list is. Give it the list of all combinations; none is drawn twice. A study with classes alone will do for a classifier. The list of settings stops at 1000: beyond that, draw random settings from ranges. The same seed draws the same ones.
 - Not when: All combinations can be tried: grid search. Its luck is not a finding: another seed gives another winner, and trying seeds until the error is low is one more search on the same samples. The lowest error is too good here as well; nested validation repeats the whole search in every fold. A list with only poor values stays poor: look at where the best ones lie, and list more values there.
 - Also called: optimise, optimize, tune, hyperparameter, random, settings
 - Needs: response

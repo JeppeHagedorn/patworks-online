@@ -682,7 +682,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const validated = ["foldIds", "foldScores", "testCounts"].some((key) => key in given) && given;
     if (validated && isPredictions(predictions)) return { by: predictions, validated };
     if (!predictions && (given.bestCV || given.bestIndex !== undefined)) throw refuse("INVALID_OPTION", `${name} got the result of a search: give ${given.bestCV ? "its bestCV, the cross-validation of the best, or " : ""}its bestEstimator, the model.`, "patworks:plot:Prediction");
-    if (isList(predictions?.labels)) throw refuse("UNSUPPORTED_MODEL", `${name} compares predicted numbers with reference values; this cross-validation predicts classes.`, "patworks:plot:Prediction");
+    if (isList(predictions?.labels) || isList(given.pooledPredictions?.labels)) throw refuse("UNSUPPORTED_MODEL", `${name} compares predicted numbers with reference values; this cross-validation predicts classes.`, "patworks:plot:Prediction");
     if (isPredictions(given.pooledPredictions) && isList(testCounts)) {
       // Splits that do not test each sample just once: those tested once have a prediction, one that was tested again has several.
       const again = testCounts.filter((count) => count > 1).length;

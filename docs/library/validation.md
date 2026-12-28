@@ -220,7 +220,7 @@ else print("without that stretch in any sample: not possible with so few wavelen
 - Title: Nested cross-validation
 - Stage: validate
 - Purpose: Judges a search for the best model on samples that the search never used.
-- Use it when: You compared preprocessings, windows or numbers of components by RMSECV and took the lowest. That lowest value is too good, the more so the more you compared and the fewer samples you have. Here the whole search runs again in every training set, and the samples left out judge what it chose. Report this error; then run the search once on all samples for the model to use. Several responses count by their mean, classifiers by right classes.
+- Use it when: You compared preprocessings, windows or numbers of components by RMSECV and took the lowest. That lowest value is too good, the more so the more you compared and the fewer samples you have. Here the whole search runs again in every training set, and the samples left out judge what it chose. Report this error; then run the search once on all samples for the model to use. Several responses count by their mean, classifiers by right classes, without reference values.
 - Not when: You want the error of one model with fixed settings; crossValidate gives that. The result belongs to the search, not to one model: each fold may choose another. If these differ much, the choice hangs on a few samples. Everything you decided by looking at these samples, such as outliers or the window, must be inside the search, or it is too good again. Whole batches must be left out on both levels. It is no test of next year's samples; windows in time on both levels come nearest.
 - Also called: double cross validation, cv2, unbiased, optimism, search bias, selection bias, overfitting
 - Needs: response
@@ -278,7 +278,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Title: Permutation test
 - Stage: validate
 - Purpose: Asks whether the model does better than chance, by fitting it to shuffled reference values.
-- Use it when: There are few samples or many wavelengths, and a low error could be luck. Of a classifier the classes are shuffled, and the share of right ones is compared. Several responses are tested together, as the values of a sample stay together.
+- Use it when: There are few samples or many wavelengths, and a low error could be luck. Of a classifier the classes are shuffled, and the share of right ones is compared; reference values are then not needed. Several responses are tested together, as the values of a sample stay together.
 - Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test; the test on the page can do that.
 - Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response

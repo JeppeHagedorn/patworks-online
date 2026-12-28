@@ -53,7 +53,7 @@ export const FAMILIES = [
 export const STAGES = ["data", "explore", "splits", "preprocess", "select", "model", "compare", "validate", "predict", "studies"];
 /** The words of `Needs`. The page looks for the first kind in the study; an example makes the last kind itself. */
 export const NEEDS = {
-  study: ["response", "classes", "batches", "new spectra", "no negative values"],
+  study: ["response", "classes", "something to predict", "batches", "new spectra", "no negative values"],
   always: ["nothing", "order of time"],
   made: ["files", "own function", "plan", "blocks", "pure spectra", "second instrument", "temperatures", "repeats", "external spectra"],
 };
