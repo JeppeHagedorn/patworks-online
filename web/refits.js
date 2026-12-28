@@ -1199,6 +1199,9 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       const named = { responseNames: responseNames.slice(), responseUnits: responseUnits.slice() };
       Object.assign(result, named);
       for (const of of [result.oobPrediction, result.queryPrediction]) if (of) Object.assign(of, { cols: responseNames.length, ...named });
+    } else if (kind === "pls" && responseNames[0]) {
+      const named = { responseName: responseNames[0], responseUnit: responseUnits[0] ?? "" };
+      for (const of of [result, result.oobPrediction, result.queryPrediction]) if (of) Object.assign(of, named);
     }
     result.seconds = (performance.now() - started) / 1000;
     return result;
@@ -1245,7 +1248,8 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * formula of one response, not the pooled one of vip()), and mean, median,
    * lower, upper, residuals and nominal a value for each, row by row, `cols`
    * wide. oobPrediction.rmse is the mean over the responses, rmsePerResponse
-   * has each; responseNames and responseUnits are those of the dataset. The
+   * has each; responseNames and responseUnits are those of the dataset (of one
+   * that has a name, responseName and responseUnit). The
    * refits use the algorithm of pls().
    *
    * Spectra with gaps (NaN), queryX too, need fittedImputerStep() as the

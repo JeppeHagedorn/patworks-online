@@ -20,7 +20,11 @@
 // names what was done to them (`preprocessing`): that is left out where it is
 // compared (asRecorded), as are the recipes that a path search has told since then
 // (withoutCandidates). A dataset whose y is too short said that its X was: that
-// sentence was recorded again. A second round has
+// sentence was recorded again. A bootstrapPLS(), a propagateSpectralUncertainty()
+// and the design of a challengeModel() name the response that they are of
+// (responseName, and responseUnit but in the design), so that a figure or a
+// comparison can refuse another: their three entries were recorded again with
+// these fields, and nothing else in them changed. A second round has
 // missingY: "omit" in every pls(), which leaves out the rows without a
 // reference: where every row has one it changes nothing either. It covers the
 // dataset itself (its own fields, JSON, copies, tables), every model and every

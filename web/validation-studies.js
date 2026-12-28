@@ -345,7 +345,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           mandatoryRange: Array.from(plan.mandatory),
           minCoverage,
           response,
-          ...(width > 1 ? { responseName: names[response - 1], responseNames: [...names] } : {}),
+          ...(width > 1 ? { responseName: names[response - 1], responseNames: [...names] } : names[0] ? { responseName: names[0] } : {}),
           noiseSD,
           seed,
           numRepeats: R,
@@ -1626,7 +1626,8 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    * components { noiseSD, shiftSD, baselineSD, multiplicativeSD },
    * summaryTable (per response: totalAnalyticalRMSD, noiseRMSD, shiftRMSD,
    * baselineRMSD, multiplicativeRMSD, meanAbsBias; under its name for a model
-   * of several, whose responseNames and responseUnits then stand here too),
+   * of several, whose responseNames and responseUnits then stand here too, as
+   * responseName and responseUnit do of one that has a name),
    * numSimulations, seed, ids }. Draws come from MATLAB's mt19937ar stream (see the README), not
    * PATworks' mrg32k3a substreams.
    */
@@ -1702,7 +1703,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           intervalUpper: shape(s.upper),
           confidence,
           components: { noiseSD: shape(s.noiseSD), shiftSD: shape(s.shiftSD), baselineSD: shape(s.baselineSD), multiplicativeSD: shape(s.multiplicativeSD) },
-          ...(several ? { responseNames: several.names, responseUnits: several.units } : {}),
+          ...(several ? { responseNames: several.names, responseUnits: several.units } : q === 1 && model.responseName ? { responseName: model.responseName, responseUnit: model.responseUnit ?? "" } : {}),
           summaryTable: s.table.map((r, k) => ({ response: several?.names[k] ?? k + 1, totalAnalyticalRMSD: r[0], noiseRMSD: r[1], shiftRMSD: r[2], baselineRMSD: r[3], multiplicativeRMSD: r[4], meanAbsBias: r[5] })),
           numSimulations,
           seed,

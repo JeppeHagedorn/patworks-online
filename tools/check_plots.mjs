@@ -1864,6 +1864,9 @@ console.log(`\nplots.cvSchemes(): PATworks' own tests\n`);
   is("what a design never tests is grey, and its share is told", [two.info.names, two.info.coverage, values(two.info.foldCodes).slice(0, samples).filter((v) => v === 0).length, labels(two).at(-1), two.info.sharedGroups], [["Holdout", "KFold"], [testFraction, 1], samples * (1 - testFraction), "Not tested", null]);
   const repeats = await pw.makeSplits(samples, { method: "holdout", numRepeats: 4 });
   const first = await cvSchemes(samples, [repeats]);
+  // (As PATworks' plot.splits: a design with repeats has the repeat and the fold in the name of each split.)
+  const four = await splits(repeats);
+  is("repeated hold-outs are named by repeat and fold, one alone is a split", [four.panels[0].y.label, four.panels[0].y.categories, (await splits(holdout)).panels[0].y.categories], ["Repeat / fold", ["R1 / F1", "R2 / F1", "R3 / F1", "R4 / F1"], ["Split 1"]]);
   is("a sample that is tested again shows the first split", values(first.info.foldCodes), Array.from({ length: samples }, (_, i) => repeats.splits.findIndex(({ testIndices }) => testIndices.includes(i)) + 1));
   const many = await cvSchemes(batched, ["loo", "group", "stratified"], { labels: cal.ids.map((_, i) => (i % 3 ? "a" : "b")) });
   sound("more splits than colours", many);
@@ -4298,6 +4301,18 @@ console.log("\nThe same samples in another order, and what a figure does not say
     await told("residuals of a model of CO, asked for Co", () => pw.plots.residuals(ofCO, twins, { response: "Co" }), /^RESPONSE_MISMATCH: The predictions are of CO, .* of Co\. .*\{ response: "CO" \}/);
     const ofBothTwins = await pw.pipeline(pw.pls({ components: 2 })).fit(twins);
     is("several responses: of CO and Co each by its name", await Promise.all(["CO", "Co"].map(async (response) => (await pw.plots.residuals(ofBothTwins, twins, { response })).panels[0].y.label)), ["Residual CO (%)", "Residual Co"]);
+    // Data of CO alone: Co is not in them, though one name is as near as can be.
+    const twinOnly = twins.response("CO");
+    const twinBoot = await pw.bootstrapPLS(2, twins, { numBootstraps: 50, queryX: twins });
+    const twinScreen = await pw.screenPLS({ scatter: [null] }, [1, 2], twins, { folds: 4 });
+    for (const [what, draw] of Object.entries({
+      ...Object.fromEntries(["residuals", "blandAltman", "qq", "residualDistribution"].map((name) => [name, (o) => pw.plots[name](ofBothTwins, twinOnly, o)])),
+      "intervals, of a bootstrap": (o) => pw.plots.intervals(twinBoot, twinOnly, o),
+      "screening, of all panels": (o) => pw.plots.screening(twinScreen, twinOnly, { panels: "all", ...o }),
+    })) {
+      await told(`plots.${what}: Co of a model of both, from data of CO alone`, () => draw({ response: "Co" }), /^RESPONSE_MISMATCH: The predictions are of Co, and the reference values of .* of CO\. The data have no reference values of it/);
+      is("... CO is drawn, named or not", JSON.stringify((await draw({ response: "CO" })).tables), JSON.stringify((await draw({})).tables));
+    }
   }
   await told("plots.intervals() of data of several asks which", () => pw.plots.intervals(Array.from(water), both, { lower: water, upper: water }), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
   {
@@ -4330,6 +4345,13 @@ console.log("\nThe same samples in another order, and what a figure does not say
     check("... and is not said to be a prediction interval, nor to have a coverage to reach", noise.title === "Predictions and the errors of the spectra" && noise.card[0].startsWith("Hold the reference value ") && Number.isNaN(noise.info.nominalCoverage) && /^These 95 % intervals are what the errors given for the spectra do to a prediction\./.test(noise.note), `${noise.title} | ${noise.card[0]} | ${noise.note}`);
     const single = await pw.propagateSpectralUncertainty(ofOne, one, { noiseSD: 0.01, numSimulations: 40 });
     is("... of a model of one too", drawn(await pw.plots.intervals(single, one))[1].slice().sort(), Array.from(single.intervalLower.map(Number)).sort());
+    // (Of one response they say whose they are, and are not drawn beside another.)
+    const oneBoot = await pw.bootstrapPLS(2, one, { numBootstraps: 50, queryX: both });
+    for (const [what, given] of Object.entries({ "a bootstrap": oneBoot, "its queryPrediction": oneBoot.queryPrediction, "the noise of the spectra": single })) {
+      is(`${what} of one response names it, and finds it among several`, [given.responseName, given.responseUnit, JSON.stringify((await pw.plots.intervals(given, both)).tables)], [one.responseName, one.responseUnit, JSON.stringify((await pw.plots.intervals(given, one)).tables)]);
+      await told("... beside the reference values of another it is refused", () => pw.plots.intervals(given, both.response("Fat")), /^RESPONSE_MISMATCH: The predictions are of Water, .* of Fat\./);
+      await told("... also when that is asked for", () => pw.plots.intervals(given, both, { response: "Fat" }), /^RESPONSE_MISMATCH: The predictions are of Water, .* of Fat\. .*\{ response: "Water" \}/);
+    }
     await told("... neither says for which response", () => pw.plots.intervals(boot, both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
     await told("a coverage that was not asked for then", () => pw.plots.intervals(noisy, both, { response: "Water", coverage: 0.8 }), /^INVALID_OPTION: These intervals were made before.*takes a confidence/);
     await told("a bootstrap without new samples", async () => pw.plots.intervals(await pw.bootstrapPLS(2, one, { numBootstraps: 50 }), one), /^INVALID_OPTION: This bootstrap has predicted no new samples.*queryX/);
@@ -4367,6 +4389,33 @@ console.log("\nThe same samples in another order, and what a figure does not say
       await told(`plots.${name}() of ${what} of several asks which`, () => draw(both, {}), /^SEVERAL_RESPONSES.*this model has 2 \("Fat", "Water"\): say which, as in \{ response: "Fat" \}/);
       await told("... and needs the references of all", () => draw(one, one2), /^UNKNOWN_RESPONSE.*Give data with all of them/);
       await told("... every one of them", () => draw(new pw.Dataset({ ...both, Y: both.Y.map((v, k) => (k === 4 ? NaN : v)) }), one2), /C3|every/);
+    }
+  }
+  {
+    // The names of the data in capitals: the model's own functions want them as the model has them, the figures do not.
+    const loud = new pw.Dataset({ ...both, responseNames: ["FAT", " water"] });
+    const turned = loud.response([" water", "FAT"]);
+    for (const [what, draw] of Object.entries({ regressionInfluence: (d, o) => pw.plots.regressionInfluence(model, d, o), outlierTriage: (d, o) => pw.plots.outlierTriage(model, d, o), "distances() by Cook's distance": (d, o) => pw.plots.distances(model, d, { statistic: "cooks", ...o }) })) {
+      const drawn = await Promise.all([both, loud, turned].map(async (d) => JSON.stringify((await draw(d, { response: "fat" })).tables)));
+      is(`${what}: data with the names in capitals, and in another order, give the same figure`, new Set(drawn).size, 1);
+    }
+    const ofTwins = await pw.pipeline(pw.pls({ components: 2 })).fit(new pw.Dataset({ ...both, responseNames: ["CO", "Co"] }));
+    await told("... but not where a name could be either", () => pw.plots.regressionInfluence(ofTwins, new pw.Dataset({ ...both, responseNames: ["CO", "co"] }), { response: "CO" }), /^UNKNOWN_RESPONSE.*"CO", "Co"/);
+  }
+  {
+    // Samples that pls({ missingY: "omit" }) left out are no samples that it learned from: the whole study can be given.
+    for (const [what, gap, o] of [["one response", new pw.Dataset({ ...one, y: one.y.map((v, i) => ([3, 7].includes(i) ? NaN : v)) }), {}], ["several", new pw.Dataset({ ...both, Y: both.Y.map((v, k) => ([6, 15].includes(k) ? NaN : v)) }), { response: "Water" }]]) {
+      const lean = await pw.pipeline(pw.pls({ components: 2, missingY: "omit" })).fit(gap);
+      const complete = gap.whereReferences();
+      const its = (figure) => figure.tables[0].columns.map(({ name, values: list }) => [name, Array.from(list)]).filter(([name]) => name !== "Row" && name !== "Sample number");
+      for (const [name, draw] of Object.entries({ distances: (d) => pw.plots.distances(lean, d, { statistic: "cooks", ...o }), regressionInfluence: (d) => pw.plots.regressionInfluence(lean, d, o) })) {
+        const whole = await draw(gap);
+        is(`plots.${name}() of a model of ${what} that left two samples out: the others are drawn, as from them alone`, its(whole), its(await draw(complete)));
+        check("... and it says so", whole.note.includes(`Only the ${complete.rows} samples that the model was fitted on have`), whole.note);
+      }
+      const [whole, few] = [await pw.plots.outlierTriage(lean, gap, o), await pw.plots.outlierTriage(lean, complete, o)];
+      const kept = gap.ids.flatMap((id, i) => (complete.ids.includes(id) ? [i] : []));
+      is(`plots.outlierTriage() of a model of ${what}: all samples, those it learned from as from them alone`, [whole.tables[0].columns[0].values.length, whole.tables[0].columns.map(({ values: list }) => kept.map((i) => list[i]))], [gap.rows, few.tables[0].columns.map(({ values: list }) => Array.from(list))]);
     }
   }
   await told("a response of T² and Q, which have none", () => pw.plots.distances(model, both, { statistic: "q", response: "Fat" }), /^INVALID_OPTION: response of plots\.distances\(\) is for Cook's distance/);

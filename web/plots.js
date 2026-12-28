@@ -4513,6 +4513,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (at < 0 && wanted && isReferenced(dataset)) throw several ? otherResponse(several, dataset, theirs) : otherResponse([wanted], { name: dataset.name, responseName: theirs.map(shown).join(", ") }, theirs);
     if (at < 0) throw refuse("SEVERAL_RESPONSES", `${name} draws one response, and there are ${names.length} (${names.map(shown).join(", ")}): say which, as in { response: ${shown(names[0])} }.`, id);
     const one = names[at];
+    // (Beside "CO" in what predicts, "Co" is not the "CO" of data that have that one alone.)
+    if (several && theirs.length === 1 && theirs[0] && isReferenced(dataset) && placeOf(names, theirs[0]) !== at) throw otherResponse([one], dataset, theirs);
     const own = several && theirs.length > 1 ? placeOf(theirs, one, several) : placeOf(theirs, one);
     if (theirs.length > 1 && own < 0) throw otherResponse([one], { name: dataset.name, responseName: theirs.map(shown).join(", ") }, theirs);
     if (several) {
@@ -5420,10 +5422,12 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   /** The subtitle of a figure about samples and a model, a PCA too. */
   const aboutModel = (model, dataset) => [isPca(model) ? describeModel({ modelType: "PCA" }, model.numComponentsFitted, "PC") : describePredictor(model) || model.steps?.at(-1)?.op, describeData(dataset)].filter(Boolean).join("  ·  ");
 
-  /** The places in `dataset` of the samples that a model was fitted on, in its order; null when one is not there. */
+  /** The ids of the samples that a model learned from: those it was fitted on, but for the ones that a pls({ missingY: "omit" }) left out. */
+  const learnedFrom = (model) => (model.numOmittedRows ? model.calibration.ids : model.trainIds ?? []);
+  /** The places in `dataset` of these samples, in the order of the fit; null when one is not there. */
   function placesOfFit(model, dataset) {
     const place = new Map(dataset.ids.map((id, i) => [id, i]));
-    const rows = (model.trainIds ?? []).map((id) => place.get(id));
+    const rows = learnedFrom(model).map((id) => place.get(id));
     return rows.length && !rows.includes(undefined) ? rows : null;
   }
 
@@ -5440,7 +5444,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
 
   /** sampleDiagnostics() of a dataset in which the samples that the model was fitted on stand at `places`, in any order: it takes them in that of the fit. Its rows are in the order of the dataset. */
   async function diagnosed(name, model, dataset, places, confidence, response) {
-    const ask = (data) => ofFitted(name, model, () => model.sampleDiagnostics(data, { confidence, ...(response && { response }), ...(places && { trainingRows: model.trainIds.slice() }) }));
+    const ask = (data) => ofFitted(name, model, () => model.sampleDiagnostics(data, { confidence, ...(response && { response }), ...(places && { trainingRows: learnedFrom(model).slice() }) }));
     if (!places || places.every((row, k) => k === 0 || row > places[k - 1])) return ask(dataset);
     const own = new Set(places);
     const order = [...places, ...dataset.ids.map((_, i) => i).filter((i) => !own.has(i))];
@@ -5518,12 +5522,21 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   /**
    * The one response of `model` whose reference values a figure is about:
    * { data (what the model takes: of a model of one the dataset of that one,
-   * found by its name), at (of a model of several the place of the one that
+   * found by its name; of one of several the dataset with its responses called
+   * as the model calls them, whose own functions want them written so), at (of a model of several the place of the one that
    * `asked` names, else null), label (its name there), unit }.
    */
   function responseAmong(name, model, dataset, asked) {
     const { at, label } = responseOf(name, model, asked, "the residuals");
-    if (model.responseNames?.length > 1) return { data: dataset, at, label, unit: model.responseUnits?.[at] ?? "" };
+    if (model.responseNames?.length > 1) {
+      const names = dataset.responseNames.slice();
+      for (const one of model.responseNames) {
+        const place = placeOf(dataset.responseNames, one, model.responseNames);
+        if (place >= 0) names[place] = one;
+      }
+      const data = names.length < 2 || names.every((one, j) => one === dataset.responseNames[j]) ? dataset : new Dataset({ ...dataset, responseNames: names });
+      return { data, at, label, unit: model.responseUnits?.[at] ?? "" };
+    }
     const data = ofItsResponse(name, dataset, model);
     return { data, at: null, label: "", unit: data.responseUnit ?? "" };
   }

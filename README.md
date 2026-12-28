@@ -3375,7 +3375,7 @@ options (camelCase), defaults, rules and error identifiers:
   when not given), with its own references; a channel that is not required must
   move none of them. **compareChallenges** disqualifies a procedure that
   fails any size in the mandatory range, then orders the qualified ones by
-  nominal RMSEP. Two challenges of different responses are refused, by their references or,
+  nominal RMSEP. Two challenges of different responses, of models of one or of several, are refused, by their references or,
   without any, by their names, which may differ in capitals unless a model has
   both ("CO" and "Co").
 - **spectralDistance** keeps PATworks' scaling safeguards (norms scaled by
