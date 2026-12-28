@@ -9190,6 +9190,14 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   with (`orderBy` of makeSplits), or by one of their own. A plain list of outer
   splits names no column. `inner.groups` and `inner.seed` are refused as in
   PATworks.
+- `plsdaPathSearch`, and `bestComponents` of `crossValidate` with a `plsda()`,
+  take the first of equal scores, and scores that differ by rounding alone (up
+  to 1e-12) are equal, as in `gridSearch`: 23 right of 36 is 0.6388888888888888
+  or 0.638888888888889 by the way the recalls are added up. Until wave 12, and in
+  PATworks, the last digit decided, so that a later number of components could be
+  chosen that is no better. An analysis saved on the page with the number of
+  components left to the rule can therefore open with fewer; the page then says
+  so. One with a number set by hand is as it was.
 - `plsdaPathSearch`: `scoring` may be a function `(truth, predicted[,
   weights])` with an explicit `direction`; `foldIds` and `splits` (any
   design: stratified, partial or repeated, with `testCounts`,

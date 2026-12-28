@@ -730,6 +730,37 @@ console.log("\ngridSearch and randomSearch of classifiers\n");
     tied.push([new Set(like.map((k) => scores[k])).size > 1, chosen === like[0], alike(like.map((k) => results[k].rank), like.map((_, k) => k + 1))]);
   }
   check("... also where their scores differ in the last digit alone, and the ranks follow", tied.flat().every(Boolean), JSON.stringify(tied));
+  // Numbers of components of plsda() that are right equally often, whose balanced accuracy has two last digits, the higher one later: every route takes the first.
+  {
+    const levels = [...study.y].sort((a, b) => a - b);
+    const quarters = new pw.Dataset({ ...study, classes: Array.from(study.y, (v) => "abcd"[Math.floor(levels.indexOf(v) / 9)]) });
+    const upTo8 = [1, 2, 3, 4, 5, 6, 7, 8];
+    const kept = {};
+    for (const seed of [4, 60]) {
+      const split = { method: "kfold", folds: 5, seed };
+      const made = (...before) => P(...before, pw.snv(), pw.plsda({ components: 8 }));
+      const { foldIds } = await pw.crossValidate(made(), quarters, split);
+      const twice = [...Array(10).keys()].map((k) => ({ trainIndices: all.filter((i) => foldIds[i] !== k % 5), testIndices: all.filter((i) => foldIds[i] === k % 5) }));
+      const byCount = async (...given) => ((cv) => [Array.from(cv.scores), cv.bestComponents - 1])(await pw.crossValidate(...given));
+      const byPath = async (options) => ((path) => [path.results.map((r) => r.selectionScore), path.bestIndex, path.optimalIndex, path.results.map((r) => r.rank)])(await pw.plsdaPathSearch([[pw.snv()]], upTo8, quarters, { refit: false, ...options }));
+      const routes = {
+        "crossValidate()": await byCount(made(), quarters, split),
+        "... with weights": await byCount(made(), quarters, { ...split, weights: all.map(() => 2) }),
+        "... refitted, behind an imputer": await byCount(made(pw.pcaImputerStep({ numComponents: 1 })), quarters, split),
+        "plsdaPathSearch()": await byPath(split),
+        "... refitted, on splits": await byPath({ splits: twice }),
+        "... with a function": await byPath({ ...split, scoring: pw.balancedAccuracy, direction: "maximize" }),
+        "... with a tolerance of 0": await byPath({ ...split, scoreTolerance: 0 }),
+      };
+      const grid = await pw.gridSearch(({ k }) => P(pw.snv(), pw.plsda({ components: k })), { k: upTo8 }, quarters, { ...split, scoring: "balancedAccuracy", refit: false });
+      routes["gridSearch()"] = [grid.results.map((r) => r.score), grid.bestIndex, grid.bestIndex, grid.results.map((r) => r.rank)];
+      for (const [route, [scores, first, optimal = first, ranks = upTo8]] of Object.entries(routes)) {
+        const top = Math.max(...scores);
+        (kept[route] ??= []).push(scores.length === 8 && scores[0] < top && top - scores[0] < 1e-12 && first === 0 && optimal === 0 && alike(ranks, upTo8));
+      }
+    }
+    check("of numbers of components that are right equally often the first, whatever the last digit, in every route", Object.keys(kept).length === 8 && Object.values(kept).flat().every(Boolean), JSON.stringify(kept));
+  }
   const drawn = await pw.randomSearch(({ s }) => factories.knn(s), { s: [1, 3, 5, 7, 9] }, study, { splits: DESIGNS.repeats, numCandidates: 5, refit: false });
   const listed = await pw.gridSearch(({ s }) => factories.knn(s), { s: [1, 3, 5, 7, 9] }, study, { splits: DESIGNS.repeats, refit: false });
   check("randomSearch() of every candidate is the grid", drawn.results.every((row) => Object.is(row.score, listed.results[drawn.candidateIndices[row.candidate]].score)) && drawn.bestScore === listed.bestScore && drawn.scoring === "accuracy" && drawn.bestCV.metrics.accuracy === drawn.bestScore);

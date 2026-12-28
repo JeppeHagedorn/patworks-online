@@ -10143,11 +10143,12 @@ async function scoreCurve(curve, folds, scorer) {
       if (error?.details?.id !== "patworks:modelSelection:InvalidScore") throw error;
     }
   }
-  const { direction } = metricDefinition(scorer.metric);
+  const { direction, task } = metricDefinition(scorer.metric);
+  const ranked = task === "classification" ? tiedScores(scores, scorer.metric) : scores;
   let best = null;
   if (direction !== "none") {
-    scores.forEach((v, a) => {
-      if (Number.isFinite(v) && (best === null || (direction === "maximize" ? v > scores[best] : v < scores[best]))) best = a;
+    ranked.forEach((v, a) => {
+      if (Number.isFinite(v) && (best === null || (direction === "maximize" ? v > ranked[best] : v < ranked[best]))) best = a;
     });
   }
   return { scores, best };
@@ -10283,7 +10284,7 @@ export async function summarizeWorkflow(...args) {
 // The searches of settings, recipes and windows and the bootstraps are in
 // refits.js, which loads with the first call.
 
-const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, sameScore, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
+const refitPart = laterPart("The searches and the bootstraps", () => import("./refits.js"), () => ({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }));
 
 /** Which preprocessing and how many components, by one cross-validation: (candidates, components, dataset, { foldIds or splits, scoring, scoreTolerance, refit, ... }) => gridSearch()'s result and more. See refits.js. */
 export function plsPathSearch(...args) {
@@ -10916,6 +10917,14 @@ function classScoring(name) {
  */
 const sameScore = (a, b, metric) => a === b || Math.abs(a - b) <= 1e-12 * (metric ? 1 : Math.max(Math.abs(a), Math.abs(b)));
 
+/** The scores of labels as they are ranked: those that differ by rounding alone get one value, so that the earlier candidate stays before the later. */
+function tiedScores(scores, metric) {
+  const ranked = Float64Array.from(scores);
+  const order = [...scores.keys()].filter((k) => Number.isFinite(scores[k])).sort((a, b) => scores[a] - scores[b]);
+  order.forEach((k, j) => j && sameScore(scores[k], scores[order[j - 1]], metric) && (ranked[k] = ranked[order[j - 1]]));
+  return ranked;
+}
+
 /** Run the engine's path search; `search.free()` is the caller's. */
 function runClassSearch(dataset, candidates, components, foldIds, model, settings, plan) {
   const classes = requireClasses(dataset, "PLS-DA cross-validation");
@@ -11045,8 +11054,9 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
   const scores = curve[scoring];
   // As the engine's path search with errorAction "error": an undefined score cannot be ranked.
   if (!scores.every(Number.isFinite)) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");
+  const ranked = tiedScores(scores, scoring);
   let best = 0;
-  scores.forEach((v, a) => v > scores[best] && (best = a));
+  ranked.forEach((v, a) => v > ranked[best] && (best = a));
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),

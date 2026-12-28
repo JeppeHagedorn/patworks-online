@@ -6,7 +6,7 @@
 // with the first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, sameScore, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** A pipeline template as the engine's grid candidate. */
   function candidateSpec(template) {
     const last = template.steps[template.steps.length - 1];
@@ -143,14 +143,6 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     let at = 0;
     const splitPredictions = design.splits.map(({ testIndices }) => of(testIndices, pick(pooled, testIndices.map(() => at++))));
     return { predictions, splitPredictions, pooledPredictions: of(order, pick(pooled, order.map((_, k) => k))), pooledSampleIndices: order, ...designFields(plan) };
-  }
-
-  /** The scores of labels as they are ranked: those that differ by rounding alone get one value, so that the earlier candidate stays before the later. */
-  function tiedScores(scores, metric) {
-    const ranked = Float64Array.from(scores);
-    const order = [...scores.keys()].filter((k) => Number.isFinite(scores[k])).sort((a, b) => scores[a] - scores[b]);
-    order.forEach((k, j) => j && sameScore(scores[k], scores[order[j - 1]], metric) && (ranked[k] = ranked[order[j - 1]]));
-    return ranked;
   }
 
   /** The chosen `template` fitted on all rows of `dataset`, those that no split of `plan` lists among them. */
@@ -895,24 +887,25 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       }
     }
     const maximize = settings.direction === "maximize";
-    const better = (a, b) => (maximize ? a > b : a < b);
+    const scores = tiedScores(rows.map((row) => row.selectionScore), fn ? null : settings.scoring);
+    const better = (r, best) => best === null || (maximize ? scores[r] > scores[best] : scores[r] < scores[best]);
     let optimal = null;
     const bestAt = components.map(() => null);
     rows.forEach((row, r) => {
       if (!row.passed) return;
-      if (optimal === null || better(row.selectionScore, rows[optimal].selectionScore)) optimal = r;
+      if (better(r, optimal)) optimal = r;
       const c = r % components.length;
-      if (bestAt[c] === null || better(row.selectionScore, rows[bestAt[c]].selectionScore)) bestAt[c] = r;
+      if (better(r, bestAt[c])) bestAt[c] = r;
     });
     if (optimal === null) {
       throw workflowError("patworks:modelSelection:NoSuccessfulCandidates", `All ${rows.length} path candidates failed. First failure [${rows[0].errorId}]: ${rows[0].errorMessage}`);
     }
-    const signed = (r) => (maximize ? -rows[r].selectionScore : rows[r].selectionScore);
+    const signed = (r) => (maximize ? -scores[r] : scores[r]);
     const ranked = rows.map((_, r) => r).filter((r) => rows[r].passed).sort((p, q) => signed(p) - signed(q) || p - q);
     ranked.forEach((r, k) => (rows[r].rank = k + 1));
     let bestIndex = optimal;
     if (settings.scoreTolerance !== undefined) {
-      const fewest = core.least(ranked.filter((r) => Math.abs(rows[r].selectionScore - rows[optimal].selectionScore) <= settings.scoreTolerance).map((r) => rows[r].numComponents));
+      const fewest = core.least(ranked.filter((r) => Math.abs(scores[r] - scores[optimal]) <= settings.scoreTolerance).map((r) => rows[r].numComponents));
       bestIndex = bestAt[components.indexOf(fewest)];
     }
     const max = Math.max(...components);
