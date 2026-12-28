@@ -11199,6 +11199,39 @@ export class Pls2Model {
         }
     }
     /**
+     * As that of `PlsModel`, of the rows x q responses `y`; the response
+     * loadings are q x k.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {Float64Array} y
+     * @param {Float64Array} components
+     * @param {string} mode
+     * @returns {ValidationOut}
+     */
+    innerRelations(x, rows, y, components, mode) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArrayF64ToWasm0(components, wasm.__wbindgen_export_0);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passStringToWasm0(mode, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.pls2model_innerRelations(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1, ptr2, len2, ptr3, len3);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ValidationOut.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * Refuse `program` unless it computes what this model does on
      * the calibration rows: `raw` unprocessed, `input` as model
      * input.
@@ -11247,6 +11280,57 @@ export class Pls2Model {
                 throw takeObject(r1);
             }
             return ExportProgram.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * As that of `PlsModel`; the Y loadings are responses x A.
+     * @returns {Float64Array}
+     */
+    latentState() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pls2model_latentState(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * p scales of X, ones without scaling.
+     * @returns {Float64Array}
+     */
+    get xStd() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pls2model_xStd(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * q scales of the responses, ones without scaling.
+     * @returns {Float64Array}
+     */
+    get yStd() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.pls2model_yStd(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }

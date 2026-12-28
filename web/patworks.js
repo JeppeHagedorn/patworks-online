@@ -3268,7 +3268,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -3441,6 +3441,7 @@ const STATE_CLASSES = { pls1: "PlsModel", pcr: "PcrModel", mlr: "MlrModel" };
 
 function withExtrasModel(fitted, use) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  if (isSeveral(fitted)) return use(fitted.model); // (its model is there already)
   const kind = STATE_CLASSES[fitted.modelType];
   const state = fitted.model.state();
   const run = (x) => {
@@ -12000,9 +12001,15 @@ function requireLatent(fitted, what) {
   }
 }
 
-// regressionInfluence / CooksDistance output (one response): see
+/** The rows of `dataset` as the model of `fitted` sees them (modelInput), and their references: a value for each, or of a model of several responses a row of values. */
+function observedRows(fitted, dataset, what) {
+  if (isSeveral(fitted)) return [modelInput(fitted, dataset, what), severalPart.now.referencesOf(fitted, dataset, what)];
+  return [modelInput(fitted, dataset, what, { response: true }), dataset.y];
+}
+
+// regressionInfluence / CooksDistance output for response `j`: see
 // crates/patworks-wasm/src/diagnostics.rs for the layout.
-function readInfluence(ids, detector) {
+function readInfluence(ids, detector, j = 0) {
   return (v, codes, text) => {
     const [n, q, paths, threshold, criticalValue] = v;
     const meta = JSON.parse(text);
@@ -12015,13 +12022,14 @@ function readInfluence(ids, detector) {
     const status = (p, i) => REFIT_STATUS[codes[paths * n * q + p * n + i]];
     const result = info.map((path, p) => ({
       ...path,
-      errorVariance: parts[p].errorVariance[0],
-      perfectFit: Boolean(codes[p * n * q] & 4),
+      errorVariance: parts[p].errorVariance[j],
+      perfectFit: Boolean(codes[p * n * q + j] & 4),
       rows: ids.map((id, i) => {
-        const flags = codes[(p * n + i) * q];
-        const row = { id, cooksDistance: parts[p].cook[i * q], leverage: parts[p].leverage[i], residual: parts[p].residual[i * q], fitted: parts[p].fitted[i * q], defined: Boolean(flags & 1), highLeverage: Boolean(flags & 2) };
+        const at = i * q + j;
+        const flags = codes[p * n * q + at];
+        const row = { id, cooksDistance: parts[p].cook[at], leverage: parts[p].leverage[i], residual: parts[p].residual[at], fitted: parts[p].fitted[at], defined: Boolean(flags & 1), highLeverage: Boolean(flags & 2) };
         if (status(p, i)) row.refitStatus = status(p, i);
-        if (labels) row.label = labels[p][i * q];
+        if (labels) row.label = labels[p][at];
         return row;
       }),
     }));
@@ -12029,7 +12037,8 @@ function readInfluence(ids, detector) {
   };
 }
 
-function influenceOf(fitted, calibration, options, detector) {
+/** regressionInfluence() or, as a `detector`, cooksDistance(); `reader` makes what reads the engine's numbers. */
+function influenceOf(fitted, calibration, options, detector, reader = readInfluence) {
   calibration = stableUntilLoaded(calibration);
   const what = detector ? "cooksDistance()" : "regressionInfluence()";
   onlyOptions(what, options, detector ? ["components", "method", "threshold"] : ["components", "method", "refitRows"]);
@@ -12040,18 +12049,95 @@ function influenceOf(fitted, calibration, options, detector) {
     throw new PatworksError("INVALID_OPTION", `threshold must be a finite number of at least 0; got ${shown(threshold)}.`);
   }
   if (refitRows !== undefined && method !== "refit") throw new PatworksError("INVALID_OPTION", 'refitRows applies to method "refit" only.');
-  const X = modelInput(fitted, calibration, what, { response: true });
+  const [X, y] = observedRows(fitted, calibration, what);
   const rows = refitRows === undefined ? new Float64Array(0) : Float64Array.from(idPositions(calibration, refitRows, "refitRows"));
   const [refit, reads] = refitArguments(fitted, calibration, method);
-  const read = readInfluence(calibration.ids, detector);
+  const read = reader(calibration.ids, detector);
   return withExtrasModel(fitted, (model) => ({
     method,
     ...diagnosticsCall(
       "DIAGNOSTICS_FAILED",
-      () => model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, ...refit, rows, ...reads),
+      () => model.regressionInfluence(X, calibration.rows, y, counts, detector, threshold ?? NaN, ...refit, rows, ...reads),
       read,
     ),
   }));
+}
+
+/** studentizedResiduals(): a function that gives those of response `j`. The limit is one for all of them. */
+function studentizedOf(fitted, calibration, options) {
+  onlyOptions("studentizedResiduals()", options, ["confidence", "dataset"]);
+  calibration = stableUntilLoaded(calibration);
+  const { confidence = 0.95 } = options;
+  const dataset = stableUntilLoaded(options.dataset);
+  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  if (fitted.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", `studentizedResiduals() needs a pipeline ending with pls() (PATworks: continuous-response PLS); this one ends with ${MODELS[fitted.modelType].name}.`);
+  checkConfidence(confidence);
+  const none = new Float64Array(0);
+  const [X, y] = observedRows(fitted, calibration, "studentizedResiduals()");
+  const [other, otherY] = dataset === undefined ? [none, none] : observedRows(fitted, dataset, "studentizedResiduals()");
+  return withExtrasModel(fitted, (model) =>
+    diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => model.studentizedResiduals(X, calibration.rows, y, other, dataset?.rows ?? 0, otherY, confidence),
+      (v) => (j) => {
+        const [n, m, q, criticalValue] = v;
+        const values = v.subarray(4 + q);
+        const rows = (ids, start) => ids.map((id, i) => ({ id, value: values[start + i * q + j], beyond: values[start + i * q + j] > criticalValue }));
+        return { confidence, criticalValue, spread: v[4 + j], calibration: rows(calibration.ids, 0), rows: dataset === undefined ? null : rows(dataset.ids.slice(0, m), n * q) };
+      },
+    ),
+  );
+}
+
+/** sampleDiagnostics() of the response in place `at` of a fitted pls() or pcr(). */
+function outlierTable(fitted, dataset, options, at = 0) {
+  onlyOptions("sampleDiagnostics()", options, ["confidence", "method", "trainingRows"]);
+  dataset = stableUntilLoaded(dataset);
+  const { confidence = 0.95, method = "conditional", trainingRows } = options;
+  requireLatent(fitted, "sampleDiagnostics()");
+  if (fitted.modelType === "pcr" && !fitted.steps[fitted.steps.length - 1].fitIntercept) {
+    throw new PatworksError("UNSUPPORTED_MODEL", "sampleDiagnostics() supports pcr() with fitIntercept: true only: without centring the scores are not centred, so Hotelling T² and the 1/N term of the leverage are undefined. Use regressionInfluence() instead.");
+  }
+  checkConfidence(confidence);
+  influenceMethod(method);
+  const X = modelInput(fitted, dataset, "sampleDiagnostics()");
+  const several = isSeveral(fitted);
+  if (!several) checkReferences(fitted, dataset, "data", false);
+  const Y = several ? severalPart.now.referencesOf(fitted, dataset, "sampleDiagnostics()", false) : dataset.y;
+  const count = Y.length / dataset.rows; // of responses
+  const valuesOf = (i) => Array.from({ length: count }, (_, j) => Y[i * count + j]);
+  const training = new Array(dataset.rows).fill(false);
+  if (trainingRows === undefined) dataset.roles.forEach((role, i) => (training[i] = role === "calibration"));
+  else idPositions(dataset, trainingRows, "trainingRows").forEach((i) => (training[i] = true));
+  const order = [...dataset.ids.keys()].filter((i) => training[i]);
+  if (!order.length) throw new PatworksError("NO_TRAINING_ROWS", trainingRows === undefined ? 'No row has the role "calibration"; give trainingRows.' : "trainingRows selects no row.");
+  const missing = order.filter((i) => !valuesOf(i).every(Number.isFinite)).map((i) => dataset.ids[i]);
+  if (missing.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value${several ? " of every response" : ""}: ${missing.join(", ")}.${fitted.numOmittedRows ? ' The model learned without such rows (missingY: "omit"): give those it learned from, { trainingRows: model.calibration.ids }.' : ""}`, { ids: missing });
+  training.forEach((own, i) => own || order.push(i));
+  const p = X.length / dataset.rows;
+  const block = (positions) => rowBlock(X, p, positions);
+  const n = training.filter(Boolean).length;
+  const train = order.slice(0, n);
+  const others = order.slice(n);
+  const yOf = (positions) => Float64Array.from(positions.flatMap(valuesOf), (v) => (Number.isFinite(v) ? v : NaN));
+  const [refit, reads] = refitArguments(fitted, method === "refit" ? dataset.take(train) : dataset, method);
+  return withExtrasModel(fitted, (model) =>
+    diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, at + 1, ...refit, ...reads),
+      (v, codes, kind) => {
+        const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
+        const rows = new Array(dataset.rows);
+        order.forEach((i, k) => {
+          const row = { position: i, id: dataset.ids[i], cohort: dataset.roles[i], training: training[i] };
+          SAMPLE_COLUMNS.forEach((name, c) => (row[name] = v[9 + k * SAMPLE_COLUMNS.length + c]));
+          row.archetype = ARCHETYPES[codes[k]];
+          rows[i] = row;
+        });
+        return { modelKind: kind, method, confidence, limits: { t2Calibration, t2Prediction, q, cooksDistance, studentized, numTraining, components, stableComponents }, rows };
+      },
+    ),
+  );
 }
 
 Object.assign(FittedPipeline.prototype, {
@@ -12107,27 +12193,7 @@ Object.assign(FittedPipeline.prototype, {
    * [{ id, value, beyond }], rows: [...] or null without `dataset` }.
    */
   async studentizedResiduals(calibration, options = {}) {
-    onlyOptions("studentizedResiduals()", options, ["confidence", "dataset"]);
-    calibration = stableUntilLoaded(calibration);
-    const { confidence = 0.95 } = options;
-    const dataset = stableUntilLoaded(options.dataset);
-    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (this.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", `studentizedResiduals() needs a pipeline ending with pls() (PATworks: continuous-response PLS); this one ends with ${MODELS[this.modelType].name}.`);
-    checkConfidence(confidence);
-    const X = modelInput(this, calibration, "studentizedResiduals()", { response: true });
-    const other = dataset === undefined ? null : modelInput(this, dataset, "studentizedResiduals()", { response: true });
-    return withExtrasModel(this, (model) =>
-      diagnosticsCall(
-        "DIAGNOSTICS_FAILED",
-        () => model.studentizedResiduals(X, calibration.rows, calibration.y, other ?? new Float64Array(0), dataset?.rows ?? 0, dataset?.y ?? new Float64Array(0), confidence),
-        (v) => {
-          const [n, m, q, criticalValue] = v;
-          const values = v.subarray(4 + q);
-          const rows = (ids, start) => ids.map((id, i) => ({ id, value: values[start + i * q], beyond: values[start + i * q] > criticalValue }));
-          return { confidence, criticalValue, spread: v[4], calibration: rows(calibration.ids, 0), rows: dataset === undefined ? null : rows(dataset.ids.slice(0, m), n * q) };
-        },
-      ),
-    );
+    return (await studentizedOf(this, calibration, options))(0);
   },
 
   /**
@@ -12152,53 +12218,7 @@ Object.assign(FittedPipeline.prototype, {
    * reducedT2, reducedQ, normalizedCooksD, absStudentizedY, archetype }] }.
    */
   async sampleDiagnostics(dataset, options = {}) {
-    onlyOptions("sampleDiagnostics()", options, ["confidence", "method", "trainingRows"]);
-    dataset = stableUntilLoaded(dataset);
-    const { confidence = 0.95, method = "conditional", trainingRows } = options;
-    requireLatent(this, "sampleDiagnostics()");
-    if (this.modelType === "pcr" && !this.steps[this.steps.length - 1].fitIntercept) {
-      throw new PatworksError("UNSUPPORTED_MODEL", "sampleDiagnostics() supports pcr() with fitIntercept: true only: without centring the scores are not centred, so Hotelling T² and the 1/N term of the leverage are undefined. Use regressionInfluence() instead.");
-    }
-    checkConfidence(confidence);
-    influenceMethod(method);
-    const X = modelInput(this, dataset, "sampleDiagnostics()");
-    checkReferences(this, dataset, "data", false);
-    const training = new Array(dataset.rows).fill(false);
-    if (trainingRows === undefined) dataset.roles.forEach((role, i) => (training[i] = role === "calibration"));
-    else idPositions(dataset, trainingRows, "trainingRows").forEach((i) => (training[i] = true));
-    const order = [...dataset.ids.keys()].filter((i) => training[i]);
-    if (!order.length) throw new PatworksError("NO_TRAINING_ROWS", trainingRows === undefined ? 'No row has the role "calibration"; give trainingRows.' : "trainingRows selects no row.");
-    const missing = order.filter((i) => !Number.isFinite(dataset.y[i])).map((i) => dataset.ids[i]);
-    if (missing.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value: ${missing.join(", ")}.${this.numOmittedRows ? ' The model learned without such rows (missingY: "omit"): give those it learned from, { trainingRows: model.calibration.ids }.' : ""}`, { ids: missing });
-    training.forEach((own, i) => own || order.push(i));
-    const p = X.length / dataset.rows;
-    const block = (positions) => {
-      const out = new Float64Array(positions.length * p);
-      positions.forEach((i, k) => out.set(X.subarray(i * p, (i + 1) * p), k * p));
-      return out;
-    };
-    const n = training.filter(Boolean).length;
-    const train = order.slice(0, n);
-    const others = order.slice(n);
-    const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
-    const [refit, reads] = refitArguments(this, method === "refit" ? dataset.take(train) : dataset, method);
-    return withExtrasModel(this, (model) =>
-      diagnosticsCall(
-        "DIAGNOSTICS_FAILED",
-        () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, ...refit, ...reads),
-        (v, codes, kind) => {
-          const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
-          const rows = new Array(dataset.rows);
-          order.forEach((i, k) => {
-            const row = { position: i, id: dataset.ids[i], cohort: dataset.roles[i], training: training[i] };
-            SAMPLE_COLUMNS.forEach((name, c) => (row[name] = v[9 + k * SAMPLE_COLUMNS.length + c]));
-            row.archetype = ARCHETYPES[codes[k]];
-            rows[i] = row;
-          });
-          return { modelKind: kind, method, confidence, limits: { t2Calibration, t2Prediction, q, cooksDistance, studentized, numTraining, components, stableComponents }, rows };
-        },
-      ),
-    );
+    return outlierTable(this, dataset, options);
   },
 
   /**
@@ -12569,9 +12589,10 @@ Object.assign(FittedPipeline.prototype, {
       }
       components = Float64Array.from(list);
     }
-    const X = modelInput(this, dataset, "plsInnerRelations()", { response: true });
+    const [X, y] = observedRows(this, dataset, "plsInnerRelations()");
+    const numResponses = y.length / dataset.rows;
     return withExtrasModel(this, (model) =>
-      unpack(validationCall("DIAGNOSTICS_FAILED", () => model.innerRelations(X, dataset.rows, dataset.y, components, yScoreMode)), (v, codes, definition) => {
+      unpack(validationCall("DIAGNOSTICS_FAILED", () => model.innerRelations(X, dataset.rows, y, components, yScoreMode)), (v, codes, definition) => {
         const [n, k, total, mapResidual] = v;
         let at = 4;
         const chosen = Array.from(v.slice(at, (at += k)));
@@ -12582,7 +12603,7 @@ Object.assign(FittedPipeline.prototype, {
         };
         const xScores = block();
         const yScores = block();
-        const loadings = v.slice(at, (at += k));
+        const loadings = v.slice(at, (at += numResponses * k));
         const before = block();
         const after = block();
         const valid = Array.from(codes, Boolean);
@@ -12601,7 +12622,7 @@ Object.assign(FittedPipeline.prototype, {
           residualYSSAfter: after,
           regressionMapRelativeResidual: mapResidual,
           numComponentsTotal: total,
-          numResponses: 1,
+          numResponses,
         };
       }),
     );
@@ -16441,7 +16462,7 @@ Object.assign(FittedPipeline.prototype, {
         xWeights: take(p * a),
         xRotations: take(p * a),
         xLoadings: take(p * a),
-        yLoadings: take(a),
+        yLoadings: take((this.responseNames?.length ?? 1) * a),
         xScores: take(n * a),
         explainedXVarianceRatio: take(a),
         explainedYVarianceRatio: take(a),

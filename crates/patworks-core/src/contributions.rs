@@ -1,7 +1,7 @@
 //! Per-variable contributions to Q and Hotelling T², and the inner
 //! relations of PLS. Ports of `patworks.diagnostics.modelContributions`
 //! (PLS and, as the port's diagnostics do, PCR read as the PCA of its X) and
-//! `patworks.diagnostics.plsInnerRelations` (PLS1).
+//! `patworks.diagnostics.plsInnerRelations` (one or more responses).
 //!
 //! Both work on the model's input rows (after the fitted preprocessing,
 //! which the caller applies) and never refit.
@@ -19,17 +19,19 @@
 //!
 //! plsInnerRelations. For each latent variable a, the X score t_a and the
 //! response score u_a of every row, from the observed responses scaled as
-//! the model scales them: "deflated" (default) `u_a = r_(a-1) q_a / q_a^2`,
-//! r the response residual after the earlier components; "unit-direction"
-//! `r_(a-1) q_a / |q_a|`; "direct-scores" the unit-direction u against t
-//! divided by the calibration score norm; "projection" `y_s pinv(q')`, no
-//! deflation. Components that are past the stable ones or have a zero
+//! the model scales them: "deflated" (default) `u_a = R_(a-1) q_a / q_a'q_a`,
+//! R the residuals of the responses after the earlier components and q_a
+//! their loadings; "unit-direction" `R_(a-1) q_a / ||q_a||`; "direct-scores"
+//! the unit-direction u against t divided by the calibration score norm;
+//! "projection" `Y_s pinv(Q')`, no deflation. The residual sums of squares of
+//! a row are over all responses. Components that are past the stable ones or have a zero
 //! response loading are invalid (NaN u, with a reason).
 
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::outliers::Latent;
 use crate::pls::Pls;
+use crate::pls2::Pls2;
 use crate::spectral_distance::spacing;
 use crate::svd::svd_econ;
 
@@ -199,7 +201,8 @@ pub struct InnerRelations {
     pub valid_components: Vec<bool>,
     pub invalid_reasons: Vec<&'static str>,
     pub mode: YScoreMode,
-    /// The q used per selected component (scaled responses), and as fitted.
+    /// The q used per selected component (scaled responses), and as fitted:
+    /// responses x selected, row by row.
     pub response_loadings: Vec<f64>,
     pub raw_response_loadings: Vec<f64>,
     /// n x selected squared response residuals before and after each LV.
@@ -207,6 +210,40 @@ pub struct InnerRelations {
     pub residual_yss_after: Mat,
     pub regression_map_relative_residual: f64,
     pub num_components_total: usize,
+}
+
+/// What the inner relations need of a fitted PLS of q responses.
+struct Factors<'a> {
+    /// n x A scores of the rows asked about, and those of the calibration.
+    t: Mat,
+    calibration: &'a Mat,
+    /// q x A loadings of the scaled responses, and the norm of each column.
+    q: &'a Mat,
+    lengths: Vec<f64>,
+    /// n x q observed responses, scaled as the model scales them.
+    scaled: Mat,
+    max_stable: usize,
+    map_residual: f64,
+}
+
+fn check_observed(x: &Mat, rows: usize, finite: bool, q: usize) -> Result<()> {
+    if rows != x.rows {
+        return Err(Error::new(
+            "patworks:regression:ResponseSize",
+            format!(
+                "Y must have {} rows and {q} column{}.",
+                x.rows,
+                if q == 1 { "" } else { "s" }
+            ),
+        ));
+    }
+    if !x.is_finite() || !finite || x.rows == 0 {
+        return Err(Error::new(
+            "MATLAB:validators:mustBeFinite",
+            "X and Y must be nonempty and finite.",
+        ));
+    }
+    Ok(())
 }
 
 /// plsInnerRelations of the model-input rows `x` with observed responses
@@ -218,27 +255,117 @@ pub fn pls_inner_relations(
     components: &[usize],
     mode: YScoreMode,
 ) -> Result<InnerRelations> {
-    let rows = x.rows;
-    if y.len() != rows {
+    check_observed(x, y.len(), y.iter().all(|v| v.is_finite()), 1)?;
+    let q = Mat::new(1, model.y_loadings.len(), model.y_loadings.clone())?;
+    let scaled: Vec<f64> = y.iter().map(|v| (v - model.y_mean) / model.y_std).collect();
+    let factors = Factors {
+        t: model.transform(x)?,
+        calibration: &model.x_scores,
+        lengths: q.data.iter().map(|v| v.abs()).collect(),
+        q: &q,
+        scaled: Mat::new(x.rows, 1, scaled)?,
+        max_stable: model.max_stable_components,
+        map_residual: map_residual(&model.x_rotations, &q, &|j, _| {
+            model.coef[j] * model.x_std[j] / model.y_std
+        }),
+    };
+    relations(&factors, components, mode, &|| {
+        // pinv(q') for the A x 1 matrix q': q / (q'q), zero when q = 0.
+        let qq: f64 = q.data.iter().map(|v| v * v).sum();
+        let mut u = Mat::zeros(x.rows, q.cols);
+        if qq > 0.0 {
+            for i in 0..x.rows {
+                for a in 0..q.cols {
+                    u.data[i * q.cols + a] = factors.scaled.data[i] * q.data[a] / qq;
+                }
+            }
+        }
+        u
+    })
+}
+
+/// [`pls_inner_relations`] of a PLS of several responses: `y` rows x q.
+pub fn pls2_inner_relations(
+    model: &Pls2,
+    x: &Mat,
+    y: &Mat,
+    components: &[usize],
+    mode: YScoreMode,
+) -> Result<InnerRelations> {
+    let q = model.num_responses();
+    if y.cols != q {
         return Err(Error::new(
             "patworks:regression:ResponseSize",
-            format!("Y must have {rows} rows and 1 column."),
+            format!("Expected {q} response columns, received {}.", y.cols),
         ));
     }
-    if !x.is_finite() || y.iter().any(|v| !v.is_finite()) || rows == 0 {
-        return Err(Error::new(
-            "MATLAB:validators:mustBeFinite",
-            "X and Y must be nonempty and finite.",
-        ));
+    check_observed(x, y.rows, y.is_finite(), q)?;
+    let loadings = &model.y_loadings;
+    let mut scaled = y.clone();
+    for row in scaled.data.chunks_mut(q) {
+        for (k, v) in row.iter_mut().enumerate() {
+            *v = (*v - model.y_mean[k]) / model.y_std[k];
+        }
     }
-    let t = model.transform(x)?;
+    let factors = Factors {
+        t: model.transform(x)?,
+        calibration: &model.x_scores,
+        lengths: (0..loadings.cols).map(|a| norm(loadings, a)).collect(),
+        q: loadings,
+        scaled,
+        max_stable: model.max_stable_components,
+        map_residual: map_residual(&model.x_rotations, loadings, &|j, k| {
+            model.coef.get(k, j) * model.x_std[j] / model.y_std[k]
+        }),
+    };
+    relations(&factors, components, mode, &|| {
+        crate::regressors::linalg::matmul(&factors.scaled, &model.y_rotations())
+    })
+}
+
+/// The Euclidean norm of column `a`.
+fn norm(m: &Mat, a: usize) -> f64 {
+    m.column(a).iter().map(|v| v * v).sum::<f64>().sqrt()
+}
+
+/// `||R Q' - B||_F / max(1, ||B||_F)`, B (variables x responses) the
+/// coefficients in scaled units.
+fn map_residual(rotations: &Mat, q: &Mat, b: &dyn Fn(usize, usize) -> f64) -> f64 {
+    let mut map = 0.0;
+    let mut bnorm = 0.0;
+    for j in 0..rotations.rows {
+        for k in 0..q.rows {
+            let b = b(j, k);
+            let rq: f64 = (0..q.cols).map(|a| rotations.get(j, a) * q.get(k, a)).sum();
+            map += (rq - b) * (rq - b);
+            bnorm += b * b;
+        }
+    }
+    map.sqrt() / bnorm.sqrt().max(1.0)
+}
+
+/// The scores of [`pls_inner_relations`]; `projected`: `Y_s pinv(Q')`.
+fn relations(
+    factors: &Factors,
+    components: &[usize],
+    mode: YScoreMode,
+    projected: &dyn Fn() -> Mat,
+) -> Result<InnerRelations> {
+    let Factors {
+        t,
+        calibration,
+        q,
+        lengths,
+        scaled,
+        ..
+    } = factors;
     if !t.is_finite() {
         return Err(Error::new(
             "patworks:diagnostics:NonFiniteScores",
             "The fitted model produced nonfinite predictor scores.",
         ));
     }
-    let count = t.cols;
+    let (rows, count, responses) = (t.rows, t.cols, q.rows);
     let selected: Vec<usize> = if components.is_empty() {
         (1..=count).collect()
     } else {
@@ -254,60 +381,40 @@ pub fn pls_inner_relations(
         }
         components.to_vec()
     };
-    let q = &model.y_loadings;
-    let scaled: Vec<f64> = y.iter().map(|v| (v - model.y_mean) / model.y_std).collect();
-    // ||R q' - b||_F / max(1, ||b||_F), b the coefficients in scaled units.
-    let p = model.x_mean.len();
-    let mut map = 0.0;
-    let mut bnorm = 0.0;
-    for j in 0..p {
-        let b = model.coef[j] * model.x_std[j] / model.y_std;
-        let rq: f64 = (0..count).map(|a| model.x_rotations.get(j, a) * q[a]).sum();
-        map += (rq - b) * (rq - b);
-        bnorm += b * b;
-    }
-    let map_residual = map.sqrt() / bnorm.sqrt().max(1.0);
-    let lengths: Vec<f64> = q.iter().map(|v| v.abs()).collect();
-    let calibration_norm: Vec<f64> = (0..count)
-        .map(|a| {
-            model
-                .x_scores
-                .column(a)
-                .iter()
-                .map(|v| v * v)
-                .sum::<f64>()
-                .sqrt()
-        })
-        .collect();
+    let calibration_norm: Vec<f64> = (0..count).map(|a| norm(calibration, a)).collect();
     let valid: Vec<bool> = (0..count)
         .map(|a| {
             lengths[a] > 0.0
                 && lengths[a].is_finite()
                 && calibration_norm[a] > 0.0
-                && a < model.max_stable_components
+                && a < factors.max_stable
         })
         .collect();
     let mut u = Mat::new(rows, count, vec![f64::NAN; rows * count])?;
     let mut before = Mat::zeros(rows, count);
     let mut after = Mat::zeros(rows, count);
     let mut residual = scaled.clone();
+    let energy = |row: &[f64]| row.iter().map(|v| v * v).sum::<f64>();
     for a in 0..count {
+        let loading = q.column(a);
         for i in 0..rows {
-            before.data[i * count + a] = residual[i] * residual[i];
-        }
-        if valid[a] && mode != YScoreMode::Projection {
-            let direction = q[a] / lengths[a];
-            for i in 0..rows {
-                let mut value = residual[i] * direction;
+            let row = &mut residual.data[i * responses..(i + 1) * responses];
+            before.data[i * count + a] = energy(row);
+            if valid[a] && mode != YScoreMode::Projection {
+                let mut value: f64 = row
+                    .iter()
+                    .zip(&loading)
+                    .map(|(r, q)| r * (q / lengths[a]))
+                    .sum();
                 if mode == YScoreMode::Deflated {
                     value /= lengths[a];
                 }
                 u.data[i * count + a] = value;
             }
-        }
-        for i in 0..rows {
-            residual[i] -= t.get(i, a) * q[a];
-            after.data[i * count + a] = residual[i] * residual[i];
+            for (r, q) in row.iter_mut().zip(&loading) {
+                *r -= t.get(i, a) * q;
+            }
+            after.data[i * count + a] = energy(row);
         }
     }
     let mut t_out = t.clone();
@@ -323,17 +430,10 @@ pub fn pls_inner_relations(
         }
     }
     if mode == YScoreMode::Projection {
-        // pinv(q') for the A x 1 matrix q': q / (q'q), zero when q = 0.
-        let qq: f64 = q.iter().map(|v| v * v).sum();
-        for a in 0..count {
-            for i in 0..rows {
-                u.data[i * count + a] = if !valid[a] {
-                    f64::NAN
-                } else if qq > 0.0 {
-                    scaled[i] * q[a] / qq
-                } else {
-                    0.0
-                };
+        u = projected();
+        for (k, v) in u.data.iter_mut().enumerate() {
+            if !valid[k % count] {
+                *v = f64::NAN;
             }
         }
     }
@@ -347,14 +447,15 @@ pub fn pls_inner_relations(
     }
     let pick = |m: &Mat| {
         let k = selected.len();
-        let mut out = Mat::zeros(rows, k);
-        for i in 0..rows {
+        let mut out = Mat::zeros(m.rows, k);
+        for i in 0..m.rows {
             for (c, &s) in selected.iter().enumerate() {
                 out.data[i * k + c] = m.get(i, s - 1);
             }
         }
         out
     };
+    let loadings = pick(q).data;
     Ok(InnerRelations {
         x_scores: pick(&t_out),
         y_scores: pick(&u),
@@ -371,11 +472,11 @@ pub fn pls_inner_relations(
                 }
             })
             .collect(),
-        response_loadings: selected.iter().map(|&s| q[s - 1]).collect(),
-        raw_response_loadings: selected.iter().map(|&s| q[s - 1]).collect(),
+        response_loadings: loadings.clone(),
+        raw_response_loadings: loadings,
         components: selected,
         mode,
-        regression_map_relative_residual: map_residual,
+        regression_map_relative_residual: factors.map_residual,
         num_components_total: count,
     })
 }
@@ -383,6 +484,7 @@ pub fn pls_inner_relations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pls2::{Algorithm, Pls2Options};
 
     #[test]
     fn first_component_matches_hand_calculated_scores() {
@@ -402,5 +504,124 @@ mod tests {
             assert!((r.y_scores.get(i, 0) - (y[i] - 7.0) / q).abs() < 2e-13);
         }
         assert!((r.response_loadings[0] - q).abs() < 2e-13);
+    }
+
+    /// InnerRelationsDataTest's `data()`: 40 rows of five curves, two responses.
+    fn curves(ts: &[f64]) -> (Mat, Mat) {
+        let x = ts
+            .iter()
+            .flat_map(|t| [*t, t * t, (2.0 * t).sin(), (3.0 * t).cos(), (0.4 * t).exp()])
+            .collect();
+        let y = ts
+            .iter()
+            .flat_map(|t| {
+                [
+                    2.0 * t - 0.1 * t * t + 0.6 * (2.0 * t).sin(),
+                    -t + 0.4 * (3.0 * t).cos(),
+                ]
+            })
+            .collect();
+        (
+            Mat::new(ts.len(), 5, x).unwrap(),
+            Mat::new(ts.len(), 2, y).unwrap(),
+        )
+    }
+
+    fn near(a: &[f64], b: &[f64], abs: f64, rel: f64) {
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.iter().zip(b) {
+            assert!((a - b).abs() <= abs.max(rel * b.abs()), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn several_responses_follow_inner_relations_data_test() {
+        let ts: Vec<f64> = (0..40).map(|i| -1.0 + 2.0 * i as f64 / 39.0).collect();
+        let (x, y) = curves(&ts);
+        let (xt, yt) = curves(&[-0.91, -0.27, 0.37, 1.12]);
+        for algorithm in [Algorithm::Ikpls1, Algorithm::Ikpls2] {
+            for scale in [true, false] {
+                let options = Pls2Options {
+                    num_components: 3,
+                    scale,
+                    algorithm,
+                };
+                let model = Pls2::fit(&x, &y, &options).unwrap();
+                for (x, y) in [(&x, &y), (&xt, &yt)] {
+                    // independentDeflatedScores
+                    let t = model.transform(x).unwrap();
+                    let q = &model.y_loadings;
+                    let mut expected = vec![0.0; x.rows * 3];
+                    for i in 0..x.rows {
+                        for c in 0..3 {
+                            let norm2: f64 = (0..2).map(|k| q.get(k, c).powi(2)).sum();
+                            for k in 0..2 {
+                                let mut r = (y.get(i, k) - model.y_mean[k]) / model.y_std[k];
+                                for a in 0..c {
+                                    r -= t.get(i, a) * q.get(k, a);
+                                }
+                                expected[i * 3 + c] += r * q.get(k, c) / norm2;
+                            }
+                        }
+                    }
+                    let run = |components: &[usize], mode| {
+                        pls2_inner_relations(&model, x, y, components, mode).unwrap()
+                    };
+                    let own = run(&[], YScoreMode::Deflated);
+                    near(&own.x_scores.data, &t.data, 2e-11, 0.0);
+                    near(&own.y_scores.data, &expected, 2e-9, 2e-9);
+                    assert!(own.valid_components.iter().all(|v| *v));
+                    assert!(own.regression_map_relative_residual < 1e-12);
+                    // unitDirectionScoresRetainResponseLoadingMagnitude
+                    let unit = run(&[], YScoreMode::UnitDirection);
+                    let times: Vec<f64> = own
+                        .y_scores
+                        .data
+                        .iter()
+                        .enumerate()
+                        .map(|(i, u)| u * norm(q, i % 3))
+                        .collect();
+                    near(&unit.y_scores.data, &times, 2e-10, 0.0);
+                    // projectionModePreservesExistingPublicResponseProjection: with two responses and
+                    // three components U is the smallest solution of U Q' = Y_s
+                    let u = run(&[], YScoreMode::Projection).y_scores;
+                    for i in 0..x.rows {
+                        for k in 0..2 {
+                            let back: f64 = (0..3).map(|a| u.get(i, a) * q.get(k, a)).sum();
+                            assert!(
+                                (back - (y.get(i, k) - model.y_mean[k]) / model.y_std[k]).abs()
+                                    < 2e-11
+                            );
+                        }
+                    }
+                    // nonconsecutiveComponentsStillDeflateTheirPredecessors
+                    let some = run(&[3, 1], YScoreMode::Deflated);
+                    for i in 0..x.rows {
+                        for (k, a) in [(0, 2), (1, 0)] {
+                            assert_eq!(some.y_scores.get(i, k), own.y_scores.get(i, a));
+                            assert_eq!(
+                                some.residual_yss_before.get(i, k),
+                                own.residual_yss_before.get(i, a)
+                            );
+                        }
+                    }
+                    for k in 0..2 {
+                        assert_eq!(
+                            some.response_loadings[2 * k..2 * k + 2],
+                            [q.get(k, 2), q.get(k, 0)]
+                        );
+                    }
+                }
+                // rejectsResponseSizeMismatch
+                for bad in [
+                    Mat::new(40, 1, y.column(0)).unwrap(),
+                    y.select_rows(&(0..39).collect::<Vec<_>>()),
+                ] {
+                    let e = pls2_inner_relations(&model, &x, &bad, &[], YScoreMode::Deflated)
+                        .unwrap_err();
+                    assert_eq!(e.id, "patworks:regression:ResponseSize");
+                }
+            }
+        }
     }
 }

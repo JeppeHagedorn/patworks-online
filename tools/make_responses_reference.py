@@ -18,7 +18,16 @@ For the centred and the scaled model, and for SNV before the model:
 - Hotelling's T² (squared scores over their calibration variance) and Q
   (squared residual spectrum, in the units of the spectra as PATworks'
   X - inverseTransform(scores)) of the test rows with 6;
-- R² of the test rows, the mean over the responses, plain and weighted.
+- R² of the test rows, the mean over the responses, plain and weighted;
+- the latent variables with 6: weights, rotations, loadings of both blocks (those
+  of the scaled responses), scores of the calibration rows, shares of the variance;
+- the inner relations of the test rows (plsInnerRelations.m): t, the four kinds of
+  u and the sums of squares that each component leaves. The response residuals are
+  Y less a prediction by a regression on the scores so far; "projection" is the
+  least-squares solution of least length of U Q' = Y;
+- the influence of the calibration rows with 6 (Cook 1977) for each response, on
+  the least-squares fit of [1 T], from the fits without each row, and the
+  internally studentized residuals of both sets (Cook & Weisberg 1982).
 
 And for test rows with gaps, with 1 to 6 components of the centred and the
 scaled model: PMP (Nelson et al. 1996), the scores by least squares on the
@@ -79,8 +88,9 @@ class PLS2:
     def __init__(self, X, Y, scale):
         self.xm, self.ym = X.mean(0), Y.mean(0)
         self.xs = X.std(0, ddof=1) if scale else np.ones(X.shape[1])
-        ys = Y.std(0, ddof=1) if scale else np.ones(Y.shape[1])
+        ys = self.ys = Y.std(0, ddof=1) if scale else np.ones(Y.shape[1])
         Z = (X - self.xm) / self.xs
+        self.total = (Z**2).sum(), (((Y - self.ym) / ys) ** 2).sum()
         E, F = Z.copy(), (Y - self.ym) / ys
         W, P, Q = [], [], []
         for _ in range(COMPONENTS):
@@ -90,6 +100,7 @@ class PLS2:
             E -= np.outer(t, p)
             W.append(w), P.append(p), Q.append(q)
         W, self.P, self.Q = np.array(W).T, np.array(P).T, np.array(Q).T * ys[:, None]
+        self.W = W
         # Coefficients and rotations of each number of components by itself.
         self.R = [W[:, :a] @ np.linalg.inv(self.P[:, :a].T @ W[:, :a]) for a in range(1, COMPONENTS + 1)]
         self.B = [(R @ self.Q[:, : R.shape[1]].T) / self.xs[:, None] for R in self.R]
@@ -103,6 +114,44 @@ class PLS2:
         Z = (X - self.xm) / self.xs
         T = Z @ self.R[-1]
         return (T**2 / self.variances).sum(1), (((Z - T @ self.P.T) * self.xs) ** 2).sum(1)
+
+    def latents(self, X):
+        T, L = self.scores(X), self.Q / self.ys[:, None]
+        size = (T**2).sum(0)
+        rows = {"xWeights": self.W, "xRotations": self.R[-1], "xLoadings": self.P, "yLoadings": L, "xScores": T}
+        shares = {"explainedXVarianceRatio": size * (self.P**2).sum(0) / self.total[0], "explainedYVarianceRatio": size * (L**2).sum(0) / self.total[1]}
+        return {name: M.ravel().tolist() for name, M in (rows | shares).items()}
+
+    def scores(self, X):
+        return (X - self.xm) / self.xs @ self.R[-1]
+
+    def relations(self, X, Y, XC):
+        """plsInnerRelations of the rows X, Y; XC: the calibration rows."""
+        T, L, F = self.scores(X), self.Q / self.ys[:, None], (Y - self.ym) / self.ys
+        # What a components leave: the responses less the prediction with a.
+        left = [F] + [(Y - P) / self.ys for P in self.path(X)]
+        length = np.sqrt((L**2).sum(0))
+        unit = np.column_stack([left[a] @ (L[:, a] / length[a]) for a in range(COMPONENTS)])
+        energy = np.column_stack([(E**2).sum(1) for E in left])
+        out = {
+            "t": T, "tDirect": T / np.linalg.norm(self.scores(XC), axis=0), "deflated": unit / length, "unit-direction": unit,
+            "projection": np.linalg.lstsq(L, F.T, rcond=None)[0].T, "before": energy[:, :-1], "after": energy[:, 1:],
+        }
+        return {name: M.ravel().tolist() for name, M in out.items()}
+
+    def influence(self, X, Y, XT, YT):
+        n, p = len(X), COMPONENTS + 1
+        D, DT = (np.column_stack([np.ones(len(A)), self.scores(A)]) for A in (X, XT))
+        fit = lambda keep: np.linalg.lstsq(D[keep], Y[keep], rcond=None)[0]
+        B = fit(slice(None))
+        E = Y - D @ B
+        s2 = (E**2).sum(0) / (n - p)
+        cook = np.array([((D @ (B - fit(np.arange(n) != i))) ** 2).sum(0) / (p * s2) for i in range(n)])
+        inverse = np.linalg.inv(D.T @ D)
+        h, new = (np.einsum("ij,jk,ik->i", A, inverse, A) for A in (D, DT))
+        own = E / np.sqrt(s2 * (1 - h)[:, None])
+        out = {"cook": cook, "leverage": h, "newLeverage": new, "studentized": own, "newStudentized": (YT - DT @ B) / np.sqrt(s2 * (1 + new)[:, None]), "limit": np.percentile(own, 95)}
+        return {name: np.ravel(M).tolist() for name, M in out.items()}
 
     def gapped(self, row, method):
         """The predictions of a row with NaN, for each number of components."""
@@ -273,6 +322,9 @@ def main():
             "q": q.tolist(),
             "score": mean_r2(YT, path[-1], np.ones(9)),
             "weightedScore": mean_r2(YT, path[-1], weights),
+            "latents": model.latents(Z),
+            "relations": model.relations(ZT, YT, Z),
+            "influence": model.influence(Z, Y, ZT, YT),
         }
         if before is None:
             rows = sorted({row for row, _ in gaps})

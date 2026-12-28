@@ -10,7 +10,7 @@
 //! Results cross as [`ModelsOutput`]: numbers (f64), byte codes and a JSON
 //! text, laid out as each function documents; `web/patworks.js` unpacks them.
 
-use super::{js_error, matrix_of, whole, JsError, PcrModel, PlsModel};
+use super::{js_error, matrix_of, whole, JsError, PcrModel, Pls2Model, PlsModel};
 use crate::classification::PlsdaModel;
 use crate::classifiers::SimcaModel;
 use crate::regressors::RegressorModel;
@@ -116,22 +116,46 @@ impl PlsdaModel {
     /// As that of `PlsModel`; the Y loadings are classes x A.
     #[wasm_bindgen(js_name = latentState)]
     pub fn latent_state(&self) -> Vec<f64> {
-        let m = &self.0.pls;
-        latent_blocks(
-            [m.x_scores.rows, m.x_mean.len(), m.num_components],
-            [
-                &m.x_weights.data,
-                &m.x_rotations.data,
-                &m.x_loadings.data,
-                &m.y_loadings.data,
-                &m.x_scores.data,
-                &m.explained_x_variance_ratio,
-                &m.explained_y_variance_ratio,
-                &m.x_mean,
-                &m.x_std,
-            ],
-        )
+        latent_state_of(&self.0.pls)
     }
+}
+
+#[wasm_bindgen]
+impl Pls2Model {
+    /// As that of `PlsModel`; the Y loadings are responses x A.
+    #[wasm_bindgen(js_name = latentState)]
+    pub fn latent_state(&self) -> Vec<f64> {
+        latent_state_of(&self.0)
+    }
+
+    /// p scales of X, ones without scaling.
+    #[wasm_bindgen(getter, js_name = xStd)]
+    pub fn x_std(&self) -> Vec<f64> {
+        self.0.x_std.clone()
+    }
+
+    /// q scales of the responses, ones without scaling.
+    #[wasm_bindgen(getter, js_name = yStd)]
+    pub fn y_std(&self) -> Vec<f64> {
+        self.0.y_std.clone()
+    }
+}
+
+fn latent_state_of(m: &core::Pls2) -> Vec<f64> {
+    latent_blocks(
+        [m.x_scores.rows, m.x_mean.len(), m.num_components],
+        [
+            &m.x_weights.data,
+            &m.x_rotations.data,
+            &m.x_loadings.data,
+            &m.y_loadings.data,
+            &m.x_scores.data,
+            &m.explained_x_variance_ratio,
+            &m.explained_y_variance_ratio,
+            &m.x_mean,
+            &m.x_std,
+        ],
+    )
 }
 
 #[wasm_bindgen]

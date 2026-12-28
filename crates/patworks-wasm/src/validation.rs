@@ -10,7 +10,7 @@
 //! function documents. JSON results write a non-finite number as
 //! `{"$f": "NaN" | "Infinity" | "-Infinity"}`; `web/patworks.js` revives it.
 
-use super::{js_error, matrix_of, regression_options, whole, JsError, PcrModel, PlsModel};
+use super::{js_error, matrix_of, regression_options, whole, JsError, PcrModel, Pls2Model, PlsModel};
 use patworks_core as core;
 use patworks_core::challenge::{ChallengeOptions, ChallengeStudy, Criterion, ProcedureInput};
 use patworks_core::json::Value;
@@ -439,32 +439,65 @@ impl PlsModel {
         mode: &str,
     ) -> Result<ValidationOut, JsError> {
         let x = matrix_of(x, rows, self.0.x_mean.len() as f64)?;
-        let components = components
-            .iter()
-            .map(|&c| whole("Components", c, 1))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mode = core::contributions::YScoreMode::parse(mode).map_err(js_error)?;
-        let r = core::contributions::pls_inner_relations(&self.0, &x, y, &components, mode)
-            .map_err(js_error)?;
-        let k = r.components.len();
-        let mut numbers = vec![
-            x.rows as f64,
-            k as f64,
-            r.num_components_total as f64,
-            r.regression_map_relative_residual,
-        ];
-        numbers.extend(r.components.iter().map(|&c| c as f64));
-        numbers.extend(&r.x_scores.data);
-        numbers.extend(&r.y_scores.data);
-        numbers.extend(&r.response_loadings);
-        numbers.extend(&r.residual_yss_before.data);
-        numbers.extend(&r.residual_yss_after.data);
-        Ok(ValidationOut {
-            numbers,
-            codes: r.valid_components.iter().map(|&v| u8::from(v)).collect(),
-            text: r.mode.definition().to_string(),
+        inner_relations(components, mode, &|components, mode| {
+            core::contributions::pls_inner_relations(&self.0, &x, y, components, mode)
         })
     }
+}
+
+#[wasm_bindgen]
+impl Pls2Model {
+    /// As that of `PlsModel`, of the rows x q responses `y`; the response
+    /// loadings are q x k.
+    #[wasm_bindgen(js_name = innerRelations)]
+    pub fn inner_relations(
+        &self,
+        x: &[f64],
+        rows: f64,
+        y: &[f64],
+        components: &[f64],
+        mode: &str,
+    ) -> Result<ValidationOut, JsError> {
+        let x = matrix_of(x, rows, self.0.x_mean.len() as f64)?;
+        let y = matrix_of(y, rows, self.0.num_responses() as f64)?;
+        inner_relations(components, mode, &|components, mode| {
+            core::contributions::pls2_inner_relations(&self.0, &x, &y, components, mode)
+        })
+    }
+}
+
+/// The output of `innerRelations` (see that of `PlsModel`), by `run`.
+fn inner_relations(
+    components: &[f64],
+    mode: &str,
+    run: &dyn Fn(
+        &[usize],
+        core::contributions::YScoreMode,
+    ) -> core::error::Result<core::contributions::InnerRelations>,
+) -> Result<ValidationOut, JsError> {
+    let components = components
+        .iter()
+        .map(|&c| whole("Components", c, 1))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mode = core::contributions::YScoreMode::parse(mode).map_err(js_error)?;
+    let r = run(&components, mode).map_err(js_error)?;
+    let mut numbers = vec![
+        r.x_scores.rows as f64,
+        r.components.len() as f64,
+        r.num_components_total as f64,
+        r.regression_map_relative_residual,
+    ];
+    numbers.extend(r.components.iter().map(|&c| c as f64));
+    numbers.extend(&r.x_scores.data);
+    numbers.extend(&r.y_scores.data);
+    numbers.extend(&r.response_loadings);
+    numbers.extend(&r.residual_yss_before.data);
+    numbers.extend(&r.residual_yss_after.data);
+    Ok(ValidationOut {
+        numbers,
+        codes: r.valid_components.iter().map(|&v| u8::from(v)).collect(),
+        text: r.mode.definition().to_string(),
+    })
 }
 
 #[wasm_bindgen]

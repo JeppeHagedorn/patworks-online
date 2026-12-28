@@ -29,7 +29,7 @@
 //    b) textbook PLS2, PMP and TSR in NumPy, to 1e-12
 //       (tools/make_responses_reference.py);
 //    c) properties: a path holds what a fit with each count predicts, a
-//       response given twice is the model of one, rows apart are as together.
+//       response given twice is the model of one, rows apart are as together;
 //    The other functions take such a model, or say that they do not yet.
 // 4. Rows without a reference, which pls({ missingY: "omit" }) leaves out:
 //    PATworks' tests of them (MissingDataTest, MissingDataFitTest), a step
@@ -930,6 +930,12 @@ const q3 = numbers.responseNames.length;
       const { rows } = await model.diagnostics(test3);
       near(name, "T² and Q", rows.map((r) => r.t2), c.t2, { columns: 1 });
       near(name, "T² and Q", rows.map((r) => r.q), c.q, { columns: 1 });
+      // The sign of a component is free: that of the first weight vector is taken.
+      const latents = await model.latentVariables();
+      const signs = Array.from({ length: A }, (_, a) => (latents.xWeights.reduce((sum, v, k) => sum + (k % A === a ? v * c.latents.xWeights[k] : 0), 0) < 0 ? -1 : 1));
+      const signed = (values) => Array.from(values, (v, k) => v * signs[k % A]);
+      for (const [key, expected] of Object.entries(c.latents)) near(`${name}, ${key}`, "latent variables", key.startsWith("explained") ? latents[key] : signed(latents[key]), expected, { columns: key.startsWith("explained") ? 1 : A });
+      if (!same([latents.algorithm, latents.numComponents, latents.maxStableComponents, latents.responseNames], [algorithm, A, A, numbers.responseNames])) wrong.push(`${name}: latentVariables() says ${JSON.stringify([latents.algorithm, latents.numComponents, latents.maxStableComponents, latents.responseNames])}`);
       near(name, "R²", [await model.score(test3), await model.score(test3, { sampleWeights: numbers.sampleWeights })], [c.score, c.weightedScore], { columns: 1 });
       for (const [missingX, expected] of Object.entries(c.gapped ?? {})) {
         const { values } = await model.predictPath(holes, { missingX });
@@ -999,11 +1005,11 @@ const q3 = numbers.responseNames.length;
   waiting.dispose();
   waiting.dispose();
   check("diagnostics() that wait keep the model that dispose() releases", (await Promise.all([first_, second])).every((r) => JSON.stringify(r) === expected));
-  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
+  for (const method of ["predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables"]) await refused(`${method}() after dispose()`, () => waiting[method](test3), "STALE_HANDLE");
 
   // What is still to come
-  const later = ["vip", "selectivityRatio", "latentVariables", "latentDiagnostics", "sampleDiagnostics", "studentizedResiduals", "regressionInfluence", "cooksDistance", "plsInnerRelations", "modelContributions"];
-  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "dispose"].includes(name)).map(([name]) => name);
+  const later = ["vip", "selectivityRatio", "latentDiagnostics", "modelContributions", "plsInnerRelations", "regressionInfluence", "cooksDistance", "studentizedResiduals", "sampleDiagnostics"];
+  const known = Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(one))).filter(([name, property]) => typeof property.value === "function" && !["constructor", "predict", "predictPath", "transform", "diagnostics", "score", "predictionDiagnostics", "latentVariables", "dispose"].includes(name)).map(([name]) => name);
   check(`the other ${later.length} methods of a fitted pipeline are named`, same([...later].sort(), [...known].sort()), known.join(", "));
   for (const method of known) await refused(`${method}() is not here yet`, () => model[method](test3), "UNSUPPORTED_MODEL", `${method}() of a model of several responses is not here yet. PATworks has it; here fit one on data.response("Glucose") for it.`);
 }

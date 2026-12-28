@@ -463,9 +463,10 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
    * mean and the scale of Y).
    */
   function scalesOf(fitted) {
+    if (fitted.responseNames) return Object.fromEntries(Object.entries({ xScale: "xStd", yMean: "yMean", yScale: "yStd" }).map(([name, own]) => [name, Array.from(fitted.model[own])]));
     const state = fitted.model.state();
     const p = state[4];
-    return { xScale: Array.from(state.subarray(6 + p, 6 + 2 * p)), yMean: state[6 + 2 * p], yScale: state[7 + 2 * p] };
+    return { xScale: Array.from(state.subarray(6 + p, 6 + 2 * p)), yMean: [state[6 + 2 * p]], yScale: [state[7 + 2 * p]] };
   }
 
   const OF_VALIDATION = ["groups", "specimenIds", "conditions", "batches", "splits"];
@@ -533,18 +534,16 @@ export function functions({ checkRun, chosenIn, componentsCheck, scoreFits, test
     const coefficients = responses.map((_, j) => Array.from(fitted.coef.subarray(j * p, (j + 1) * p)));
     const intercept = Array.from(typeof fitted.intercept === "number" ? [fitted.intercept] : fitted.intercept);
     const xMean = Array.from(fitted.xMean);
-    // (Of a model of several responses latentVariables() gives nothing yet.)
-    const latent = q === 1 ? await fitted.latentVariables() : null;
+    const latent = await fitted.latentVariables();
     const scaled = Boolean(fitted.steps.at(-1).scale);
-    // (Without scaling they are ones, for each response.)
-    const { xScale, yMean, yScale } = q === 1 ? scalesOf(fitted) : { xScale: scaled ? null : xMean.map(() => 1), yMean: null, yScale: null };
+    const { xScale, yMean, yScale } = scalesOf(fitted);
     const matrix = (flat, columns) => Array.from({ length: flat.length / columns }, (_, i) => Array.from(flat.subarray(i * columns, (i + 1) * columns)));
     const a = fitted.components;
     const said = describedModel(fitted);
     const description = {
       ModelClass: "pipeline of PATworks Online", EstimatorClass: "pls", NumComponents: a, NumFeatures: cal.cols, NumFeaturesOfModel: p, NumTargets: q, NumResponses: q, ResponseNames: responses, Scale: scaled,
-      XMean: xMean, YMean: q === 1 ? [yMean] : coefficients.map((b, j) => intercept[j] + b.reduce((sum, v, k) => sum + v * xMean[k], 0)), Coef: coefficients, Intercept: intercept, XRotations: latent && matrix(latent.xRotations, a), YLoadings: latent && [Array.from(latent.yLoadings)],
-      XScale: xScale, YScale: q === 1 ? [yScale] : scaled ? null : names.map(() => 1),
+      XMean: xMean, YMean: yMean, Coef: coefficients, Intercept: intercept, XRotations: matrix(latent.xRotations, a), YLoadings: matrix(latent.yLoadings, a),
+      XScale: xScale, YScale: yScale,
       Axis: fitted.outputAxis ? Array.from(fitted.outputAxis) : null, PreprocessingTypes: said.steps.slice(0, -1).map(({ name }) => name), Settings: said.settings.map(({ step, name, setting, value }) => ({ Step: step, Name: name, Setting: setting, Value: value })),
       Scope: "Public fitted factors and preprocessing types; not full model serialization",
     };

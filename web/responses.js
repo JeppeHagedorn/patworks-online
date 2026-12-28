@@ -9,7 +9,7 @@
 // one response are in contract.js.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
+export function functions({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
   /** What predictions of several responses can do. (It inherits from Predictions, so that a copy of an argument keeps it.) */
   const severalPredictions = Object.create(Predictions.prototype, {
     response: {
@@ -58,8 +58,8 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
   };
   const NOT_FINITE = "MATLAB:validators:mustBeFinite";
 
-  /** The references of `dataset` for `fitted`, row by row in the order of its responses, which are found by name. */
-  const referencesOf = (fitted, dataset, what) => {
+  /** The references of `dataset` for `fitted`, row by row in the order of its responses, which are found by name. Unless they need not be `complete`, a row that lacks one is refused. */
+  const referencesOf = (fitted, dataset, what, complete = true) => {
     checkModelData(fitted, dataset, what);
     const { responseNames: names } = fitted;
     const known = names.filter((name) => dataset.responseNames.some((other) => other.normalize("NFC") === name.normalize("NFC")));
@@ -69,7 +69,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     }
     const at = responsePositions(dataset, names);
     const ids = lacking(dataset, names);
-    if (ids.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${ids.join(", ")}. Leave them out with data.whereReferences(${names.length < dataset.responseNames.length ? "model.responseNames" : ""}).`, { ids, id: NOT_FINITE });
+    if (complete && ids.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${ids.join(", ")}. Leave them out with data.whereReferences(${names.length < dataset.responseNames.length ? "model.responseNames" : ""}).`, { ids, id: NOT_FINITE });
     const { Y, rows, responseNames } = dataset;
     return Float64Array.from({ length: rows * names.length }, (_, k) => Y[Math.floor(k / names.length) * responseNames.length + at[k % names.length]]);
   };
@@ -87,8 +87,8 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
    * (patworks.js), with responseNames and responseUnits for the name and the
    * unit. `coef` has a row of coefficients for each response (responses x
    * variables, row by row) and `intercept` a value; explainedY is that of all
-   * the responses together. It is no FittedPipeline: what reads one of those
-   * expects one response.
+   * the responses together. It is no FittedPipeline: what
+   * reads one of those expects one response.
    */
   class FittedSeveralPipeline {
     constructor(steps, model, dataset, prepared) {
@@ -197,6 +197,15 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
       const cols = this.responseNames.length;
       const each = this.responseNames.map((_, j) => modelsCall("DIAGNOSTICS_FAILED", () => xengine().r2Score(column(references, cols, j), column(values, cols, j), weights, true)));
       return each.reduce((sum, v) => sum + v, 0) / cols;
+    }
+
+    /**
+     * The latent variables of the model, as with one response, and
+     * responseNames: yLoadings has a row for each response (responses x
+     * components), explainedYVarianceRatio is that of all together.
+     */
+    async latentVariables() {
+      return { ...(await FittedPipeline.prototype.latentVariables.call(this)), responseNames: this.responseNames };
     }
   }
 
@@ -649,5 +658,5 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     return [`${lacking.length} of ${splits.length} splits test samples of a class that is not among their training samples (${lacking.slice(0, 5).join("; ")}${more}), which no model can predict.`];
   }
 
-  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, searchScores, sharedFits, together, unlearned, unscored };
+  return { byRows, classified, crossValidate, crossValidateSplits, evaluate: evaluateSeveral, fit, isFitted: (model) => model instanceof FittedSeveralPipeline, mixedUnits, predictionsOf, referencesOf, searchScores, sharedFits, together, unlearned, unscored };
 }
