@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 227 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 32 page view in part, 32 no page view yet (of 385).
+Summary: 229 ported, 46 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 18 page view, 30 page view in part, 32 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -462,7 +462,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS`, `pw.screenPLSDA` |
 | `shapley` | no page view yet | – | – | its numbers are there: `pw.permutationShapley()` and `pw.permutationImportance()` |
 | `spectra` | ported | – | – | `pw.plots.spectra`: every spectrum, coloured by the response, a part of the study, a class, a batch, a column or values of your own, or the mean of each group with ± 1 SD (n − 1), and ranges to shade; of more than 200 spectra (`maxLines`) so many are drawn, evenly spread, with the mean ± SD of all, where PATworks draws every one. In the page: `index.html#chart-spectra`, coloured by the response, the class or a column of the file (*Colour by*) |
-| `splits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
+| `splits` | ported | – | – | `pw.plots.splits`: of `pw.makeSplits`, a list of splits, the result of `pw.crossValidate`, `pw.nestedValidate` or a search, or the fold of each sample; `groupBy` orders the samples and counts the groups on both sides of each split; a gap where the design names one. Of more than 80 splits so many are drawn. In the page: `index.html#batch-card`, by batch |
 | `stability` | ported | – | – | `pw.plots.stability`: a result of `pw.selectionStability` or a list of shares; a threshold is a share, from 0 to 1 |
 | `trajectory` | page view in part | – | – | `monitor.html#chart-pred`, `monitor.html#chart-ewma`, `monitor.html#chart-cusum`: one sequence at a time, not one line per batch |
 | `transfer` | page view in part | – | – | `index.html#chart-transfer`: one transfer standard at a time, before and after; no mean difference along the axis |
@@ -490,7 +490,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `LoadingsPlot` | ported | – | – | `pw.plots.loadings`, as `plot.loadings`: of a fitted model, not of a matrix of loadings, and the first three components where it draws one |
 | `OutlierTriagePlot` | page view in part | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage of every sample, sortable; `index.html#chart-outliers` draws T² against Q without the triage; missing: the map with the samples coloured by their triage and sized by Cook's distance, and its 3-D view |
 | `plotBootstrapCI` | ported | – | – | `pw.plots.bootstrap`, as `plot.bootstrap`: `column` takes up to six, a panel each (the first alone without it), `scores` with the range of all of them, and `threshold` for every quantity. Always bands for variables and bars for samples, not `Style`; a VIP above 1 whose interval is not is seen from the line, and has no mark of its own |
-| `plotCVSplits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
+| `plotCVSplits` | ported | – | – | `pw.plots.splits`, as `plot.splits`: `innerOf` for the inner splits of a nested validation, and a panel with how often each sample is tested, where that is not once. The groups are named by `groupBy` and are not taken from the result; 80 splits spread evenly, not chosen by `SplitIndices`; classes are a `groupBy`, not a row of their own |
 | `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |
 | `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |
 | `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |

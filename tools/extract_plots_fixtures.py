@@ -339,6 +339,64 @@ def uses_cases(root, spectra):
     }
 
 
+def plans_cases(root, spectra):
+    """What the tests of plot.splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, pipeline and preprocessing state, with plotting.plotCVSplits and plotPLSComponentSelection. Rows, options and models are counted from 1, as they stand there."""
+    a, c, d, pipe, old, audit, plotting, plan = (Source(root, f"{name}.m") for name in ("PlotApiGroupATest", "PlotApiGroupCTest", "PlotApiGroupDTest", "PlotApiPipelineTest", "CVSplitPlotTest", "AuditPlotFixesTest", "PlottingTest", "ScreeningPlanTest"))
+    calibration = np.array(spectra["roles"]) == "calibration"
+    X = np.array(spectra["X"])[calibration]
+    snv = (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
+    return {
+        "splits": {"source": [old.pin("explicitRolesPreserveRowOrderAndUnusedSamples", "s(1) = struct('TrainIndices',[1 4],'TestIndices',3);", "s(2) = struct('TrainIndices',[2 3],'TestIndices',[1 6]);", 'groups = ["A" "A" "B" "B" "C" "C" "D"];', "expected = uint8([1 0 2 1 0 0 0;2 1 1 0 0 2 0]);", "testCase.verifyEqual(v.TestCounts,[1;0;1;0;0;1;0]);", "testCase.verifyEqual(v.SplitSummary.SharedGroups,[1;1]);", "testCase.verifyEqual(v.SplitSummary.UnusedCount,[4;3]);"),
+                              old.pin("savedGroupedRepeatsShowFoldIdentities", "testCase.verifyEqual(v.SplitSummary.Repeat,[1;1;1;2;2;2]);", "testCase.verifyEqual(v.SplitSummary.SharedGroups,zeros(6,1));", '["R1 / F3";"R2 / F1"]'),
+                              old.pin("nestedInnerUsesOriginalRowsAndShowsOuterTestAsUnused", "s = struct('TrainIndices',{[3 5],[5 7]},'TestIndices',{7,3});", "'OuterSplits',struct('TrainIndices',[3 5 7],'TestIndices',[1 2]));", "testCase.verifyEqual(v.RoleCodes,uint8([0 0 1 0 1 0 2 0;0 0 2 0 1 0 1 0]));", "testCase.verifyEqual(v.TestCounts,[0;0;1;0;0;0;1;0]);"),
+                              old.pin("timeSplitGapsAndUnusedTailAreVisible", 's = patworks.modelSelection.makeSplits(13,Method="time",NumFolds=3, ...', "InitialTrainSize=3,Gap=1,TestSize=2);", "testCase.verifyEqual(v.RoleCodes(1,:),uint8([1 1 1 0 2 2 0 0 0 0 0 0 0]));", "testCase.verifyEqual(v.TestCounts,[zeros(4,1);ones(6,1);zeros(3,1)]);"),
+                              old.pin("legacyFoldIdsCanReconstructComplementMembership", "legacy = struct('TestCounts',ones(4,1),'FoldIDs',[4;5;4;5]);", "testCase.verifyEqual(v.RoleCodes,uint8([2 1 2 1;1 2 1 2]));"),
+                              old.pin("largePlanShowsOriginalSplitNumbersAtBothEnds", "n = 113;", "testCase.verifySize(v.RoleCodes,[80 n]);", "testCase.verifyEqual(v.SplitIndices([1 end]),[1 n]);"),
+                              a.pin("splitsShowFoldMembership", "testCase.verifyEqual(h.Info.RoleCodes, expected);", "testCase.verifyEqual(h.Data.TestCount, ones(d.NumSamples, 1));", '["Training" "Test"]'),
+                              a.pin("splitsGroupByBatchAndReadResults", "testCase.verifyTrue(issorted(h.Data.Group));", "testCase.verifyEqual(numel(h.Graphics.Separators), 2);", "testCase.verifyEqual(h.Info.SplitSummary.SharedGroups, zeros(3, 1));", "testCase.verifyEqual(h.Info.RoleCodes, expected(:, h.Data.RowNumber));")],
+                   "explicit": {"splits": [[[1, 4], [3]], [[2, 3], [1, 6]]], "groups": list("AABBCCD"), "ids": ["S7", "S4", "S9", "S3", "S2", "S1", "S8"], "roles": [1, 0, 2, 1, 0, 0, 0, 2, 1, 1, 0, 0, 2, 0], "tested": [1, 0, 1, 0, 0, 1, 0], "shared": [1, 1], "unused": [4, 3]},
+                   "repeated": {"samples": 12, "each": 2, "folds": 3, "repeats": 2, "seed": 24, "names": ["R1 / F3", "R2 / F1"]},
+                   "inner": {"samples": 8, "outer": [[3, 5, 7], [1, 2]], "splits": [[[3, 5], [7]], [[5, 7], [3]]], "roles": [0, 0, 1, 0, 1, 0, 2, 0, 0, 0, 2, 0, 1, 0, 1, 0], "tested": [0, 0, 1, 0, 0, 0, 1, 0]},
+                   "time": {"samples": 13, "options": {"method": "time", "numFolds": 3, "initialTrainSize": 3, "gap": 1, "testSize": 2}, "first": [1, 1, 1, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0], "tested": [0] * 4 + [1] * 6 + [0] * 3},
+                   "foldIds": {"ids": [4, 5, 4, 5], "roles": [2, 1, 2, 1, 1, 2, 1, 2]}, "large": {"samples": 113, "drawn": 80}},
+        "schemes": {"source": [d.pin("cvSchemesGeneratesAndComparesDesigns", 'designs = ["venetian" "contiguous" "random" "group"];', "testCase.verifyEqual(h.Info.NumSplits, [3; 3; 3; 3]);", "testCase.verifyEqual(h.Info.Coverage, ones(4, 1));", "testCase.verifyEqual(h.Info.FoldCodes(s, :), fold(h.Info.Order));", "testCase.verifyEqual(h.Info.SharedGroups(4), 0);", "testCase.verifyGreaterThan(h.Info.SharedGroups(1), 0);"),
+                               d.pin("cvSchemesTakesSplitArraysAndMarksUntested", "testCase.verifyEqual(h.Info.Coverage, [numel(holdout.TestIndices) / n; 1]);", "'patworks:plot:Groups');", "'patworks:plot:Schemes');")],
+                    "methods": ["venetian", "contiguous", "random", "group"], "folds": 3, "seed": 9, "each": 3, "samples": 20, "testFraction": 0.25},
+        "curve": {"source": [a.pin("cvCurveMarksTheChosenComponentCount", "testCase.verifyEqual(h.Info.Chosen, search.BestNumComponents);", "testCase.verifyEqual(h.Info.RMSECV, search.Results.SelectionScore.', AbsTol=1e-12);", "testCase.verifyEqual(h.Info.RMSEC, rmsec, RelTol=1e-9);", '["RMSEC" "RMSECV"]', '"RMSE (mg)"'),
+                             a.pin("cvCurveWithoutDataShowsOnlyCrossValidation", "testCase.verifyTrue(all(isnan(h.Info.RMSEC)));", "'patworks:plot:Search');"),
+                             audit.pin("cvCurveMarksTheMaximumOfAMaximisedScore", "[0.60; 0.70; 0.65; 0.55; 0.90; 0.80]", "testCase.verifyEqual(h.Info.Chosen, 2);", "testCase.verifyEqual(h.Info.ChosenScore, 0.70);", "testCase.verifyEqual(lowest.Info.Chosen, 1);", "testCase.verifyEqual(lowest.Info.ChosenScore, 0.60);")],
+                  "relTol": 1e-9, "scores": [0.60, 0.70, 0.65, 0.55, 0.90, 0.80], "highest": [2, 0.70], "lowest": [1, 0.60]},
+        "candidates": {"source": [d.pin("candidatesFromAComponentPathSearch", "testCase.verifyEqual(h.Info.BestScores, best, AbsTol=1e-12);", "testCase.verifyEqual(h.Info.Ranking, ranking);", "testCase.verifyEqual(h.Info.Shown, ranking(1:2));", '"best 2 of 3 candidates shown"', '"RMSECV (mg), lower is better"', "testCase.verifyEmpty(h.Graphics.Tolerance);"),
+                                  d.pin("candidatesMarkTheToleranceRule", "testCase.verifyEqual(h.Graphics.Tolerance.Value, search.OptimalScore + 0.5, AbsTol=1e-12);"),
+                                  d.pin("candidatesFromGridSearchWithCompare", "testCase.verifyEqual(h.Info.MaxAbsDifference, gap, AbsTol=1e-12);", "'patworks:plot:ComponentParameter');"),
+                                  plotting.pin("loadingsAndComponentSelectionAvoidOccupiedCorners", "[10;6.2;4.8;4.5;4.35;4.28;4.38;4.50]", "'Direction',\"minimize\",'ScoreTolerance',0.15,'Aggregation',\"pooled\");")],
+                       "tolerance": 0.5, "elbow": {"scores": [10, 6.2, 4.8, 4.5, 4.35, 4.28, 4.38, 4.5], "best": 5, "optimal": 6, "tolerance": 0.15}},
+        "path": {"source": [pipe.pin("function searchPathOnAScreeningResult", 'testCase.verifyEqual(h.Data.Option, ["none"; "SNV"; "MC"; "Autoscale"; "1 LV"; "2 LV"]);', "testCase.verifyEqual(h.Info.ChosenPath, [2 1 2]);", "testCase.verifyEqual(h.Data.OnChosenPath, logical([0; 1; 1; 0; 0; 1]));", "testCase.verifyEqual(h.Info.NumPaths, 3);", "testCase.verifyEqual(other.Info.ChosenPath, [1 1 1]);", "'patworks:plot:Chosen');", "'patworks:plot:SearchResult');"),
+                            pipe.pin("function result = screenStub", "choiceMatrix = [1 1; 1 2; 2 1; 2 2];", "rmsecv = [0.60; 0.50; 0.55; 0.45; 0.40; 0.30; 0.42; NaN];"),
+                            pipe.pin("searchPathCollapsesLongColumns", "[0.5; 0.4; 0.3; 0.35; 0.6]", "testCase.verifyEqual(stage1.OptionIndex(1:2), [3; 4]);", 'testCase.verifyEqual(stage1.Option(3), "+3 more");', "testCase.verifyEqual(stage1.BestScore(3), 0.4, AbsTol=1e-12);", "testCase.verifyEqual(shown(1:2), [3; 5]);"),
+                            pipe.pin("searchPathOnAGridSearch", 'testCase.verifyEqual(h.Info.StageNames, ["Name", "Latent variables"]);'),
+                            plan.pin("namedScreenAddsStageColumnsAndMatchesCrossValidate", 'testCase.verifyEqual(h.Info.StageNames, ["Smoothing", "Scatter", "Scaling", "Latent variables"]);')],
+                 "rmsecv": [0.60, 0.50, 0.55, 0.45, 0.40, 0.30, 0.42, None], "choices": [[1, 1], [1, 2], [2, 1], [2, 2]], "options": ["none", "SNV", "MC", "Autoscale", "1 LV", "2 LV"], "path": [2, 1, 2], "on": [False, True, True, False, False, True],
+                 "long": {"rmsecv": [0.5, 0.4, 0.3, 0.35, 0.6], "best": 4, "shown": [3, 4], "more": "+3 more", "moreScore": 0.4, "other": 5, "othersShown": [3, 5]}},
+        "tuning": {"source": [d.pin("tuningOneParameterLine", "struct('NumComponents', {4, 1, 3, 2})", 'testCase.verifyEqual(h.Info.Layout, "line");', "testCase.verifyEqual(h.Info.BestFoldSD, std(result.BestCV.FoldScores), AbsTol=1e-12);", '"RMSECV (mg), lower is better"'),
+                              d.pin("tuningSvmHeatmapOnLogAxes", "testCase.verifyEqual(h.Info.LogScale, [true true]);", "testCase.verifyEqual(h.Axes.XLim, [10^-1.5 10^2.5], RelTol=1e-12);"),
+                              d.pin("tuningSummarisesTheOtherParameters", 'testCase.verifyEqual(h.Info.Summarised, "Window");', "testCase.verifyEqual(height(h.Data), 6);"),
+                              d.pin("tuningRandomSearchScatter", '"random search"'), d.pin("tuningRejectsUnknownInput", "'patworks:plot:Search');", "'patworks:plot:Parameter');")],
+                   "order": [4, 1, 3, 2], "decades": [0.1, 1, 10, 100], "ends": [10**-1.5, 10**2.5]},
+        "screening": {"source": [c.pin("screeningMarksParetoChosenAndLimits", "testCase.verifyEqual(h.Data.ModelID, [1; 2; 3; 4; 6]);", "testCase.verifyEqual(h.Info.ParetoModelIDs, [2; 1]);", "testCase.verifyEqual(h.Info.NumFailed, 1);", "testCase.verifyEqual(h.Graphics.Limits(1).Value, 0.6);", "testCase.verifyEqual(h.Graphics.Limits(2).Value, 1.25);", '["1 LV", "2 LV", "3 LV", "Chosen (#2)"]', "'patworks:plot:ColorBy');", "'patworks:plot:ScreeningResult');"),
+                                 c.pin("function result = screeningResult", "rmsec = [0.40; 0.45; 0.30; 0.50; NaN; 0.35];", "rmsecv = [0.55; 0.50; 0.70; 0.65; NaN; 0.80];")],
+                      "rmsec": [0.40, 0.45, 0.30, 0.50, None, 0.35], "rmsecv": [0.55, 0.50, 0.70, 0.65, None, 0.80], "components": [1, 2, 3, 1, 2, 3], "best": 2, "pareto": [2, 1], "limits": [0.6, 1.25], "failed": 5},
+        "pipeline": {"source": [pipe.pin("pipelineDrawsOneBoxPerStage", 'testCase.verifyEqual(h.Data.Name(2), "SG 7 · d1 · poly 2");', '"Range 1100" + char(8211) + "1390 nm"', 'testCase.verifyEqual(h.Data.Name(6), "PLS · 2 LV");', 'testCase.verifyTrue(contains(h.Data.Parameters(4), "kept 30 of 50"));', 'testCase.verifyTrue(contains(h.Data.Parameters(5), "mean spectrum"));', "testCase.verifyEqual(h.Info.Metrics.RMSEC, rmsec, AbsTol=1e-10);"),
+                                pipe.pin("pipelineCrossValidatedCard", "oof = cal.Y + 0.1;", "testCase.verifyEqual(h.Info.Metrics.RMSECV, 0.1, AbsTol=1e-12);", "'patworks:plot:Predictions');", '"RMSEP"'),
+                                pipe.pin("pipelineBareEstimatorParentAndNoData", "testCase.verifyEqual(boxesOnly.Data.WidthOut, [50; 50; 50; 30; 30; 2]);", "'patworks:plot:NotFitted');"),
+                                pipe.pin("pipelineSelectorAndClassifier", 'testCase.verifyEqual(h.Data.Name(3), "Select 21 var · 2 regions");', '"kept 21 of 50 (42 %)"', '"2 classes"')],
+                     "names": ["synthetic", "SG 7 · d1 · poly 2", "SNV", "Range 1100–1390 nm", "MC", "PLS · 2 LV"], "widths": [50, 50, 50, 30, 30, 2], "range": [1100, 1390], "selected": [*range(1, 11), *range(30, 41)], "selectedName": "Select 21 var · 2 regions", "kept": "kept 21 of 50 (42 %)", "off": 0.1},
+        "preprocessing": {"source": [a.pin("preprocessingDrawsOneFigurePerStage", "snv = (cal.X - mean(cal.X, 2)) ./ std(cal.X, 1, 2);", "testCase.verifyEqual(h(2).Graphics.Lines(1).YData, snv(1, :), AbsTol=1e-12);", "testCase.verifyEqual(h(3).Info.AxisRange, [1000 1290]);", "testCase.verifyEqual(h(4).Graphics.Lines(2).YData, centred(2, :), AbsTol=1e-12);"),
+                                     a.pin("preprocessingStepsAndParent", 'testCase.verifyEqual(single.Info.StepName, "MC");', "'patworks:plot:Steps');")],
+                          "range": [1000, 1290], "snv": snv.tolist(), "centred": (snv[:, :30] - snv[:, :30].mean(axis=0)).tolist(), "absTol": 1e-12},
+    }
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
     flat = np.array(value["data"], dtype=float)
@@ -374,11 +432,11 @@ def main() -> None:
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks", "patworksCommit": commit, "licence": "MIT, Copyright (c) 2026 JeppeHagedorn",
         "note": "Written by tools/extract_plots_fixtures.py: what PATworks' tests state of its plots. The noise of the data is NumPy's in place of MATLAB's randn.",
-        "spectra": spectra, "correlation": correlation_cases(root, spectra["data"]), "loadings": loading_cases(root), "uses": uses_cases(root, spectra["data"]), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
+        "spectra": spectra, "correlation": correlation_cases(root, spectra["data"]), "loadings": loading_cases(root), "uses": uses_cases(root, spectra["data"]), "plans": plans_cases(root, spectra["data"]), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['uses'])} of what a model uses, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['uses'])} of what a model uses, {len(out['plans'])} of plans and searches, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

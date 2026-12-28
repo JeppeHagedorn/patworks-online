@@ -172,6 +172,24 @@ def uses_of(X, y):
     }
 
 
+def plans_of(X, y):
+    """PLS after SNV with one to six latent variables: the error of the calibration, and of a cross-validation in which row i is tested in fold i mod 5."""
+    snv = (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
+    counts = range(1, 7)
+
+    def path(Z, v, new):
+        T, W, P, _ = nipals(Z, v, 6)
+        q = np.linalg.lstsq(T, v - v.mean(), rcond=None)[0]
+        return np.array([v.mean() + (new - Z.mean(axis=0)) @ (W[:a].T @ np.linalg.inv(P[:a] @ W[:a].T) @ q[:a]) for a in counts])
+
+    fold = np.arange(len(y)) % 5
+    left = np.empty((6, len(y)))
+    for k in range(5):
+        left[:, fold == k] = path(snv[fold != k], y[fold != k], snv[fold == k])
+    rmse = lambda values: np.sqrt(np.mean((values - y) ** 2, axis=1)).tolist()
+    return {"components": list(counts), "rmsec": rmse(path(snv, y, snv)), "rmsecv": rmse(left)}
+
+
 def predicted_of(X, y, calibration):
     mean, level = X[calibration].mean(axis=0), y[calibration].mean()
     _, _, vectors = np.linalg.svd(X[calibration] - mean, full_matrices=False)
@@ -207,6 +225,7 @@ def main() -> None:
         "loadings": loadings_of(X[:40], y[:40]),
         "correlation": correlation_of(X[:40], y[:40]),
         "uses": uses_of(X[:40], y[:40]),
+        "plans": plans_of(X[:40], y[:40]),
         "predicted": predicted_of(X, np.array(beer["calibration"]["y"] + beer["test"]["y"], dtype=float), np.array([role == "calibration" for role in roles])),
     }
     target = ROOT / "crates/patworks-core/tests/fixtures/plots_reference.json"

@@ -18,5 +18,7 @@
  "contribution plot": ["contributions"],
  "selection frequency": ["stability"],
  "selected wavelengths": ["regions+FeatureSelectionPlot"],
- "confidence band": ["bootstrap+plotBootstrapCI"]
+ "confidence band": ["bootstrap+plotBootstrapCI"],
+ "which samples are tested": ["splits+plotCVSplits"],
+ "fold map": ["splits+plotCVSplits", "cvSchemes"]
 }

@@ -477,6 +477,41 @@ else {
 }
 ```
 
+## splits+plotCVSplits
+
+- Title: figure of the folds of a cross-validation
+- Stage: splits
+- Purpose: Draws which samples each fold or split trains on and which it tests, and counts the batches that are on both sides.
+- Use it when: You want to be sure what an error rests on before you believe it. Give the result of a cross-validation or a design, and groupBy the batch, the day or the sample a scan is of: a column that changes from training to test inside one group means that the model was tested on what it had almost seen. Look also for samples that are never tested, or many times, and for a fold with very few samples.
+- Not when: You want to know which design is best before you make one: cvSchemes puts several beside each other. The figure sees only the groups you name: without groupBy it cannot tell that two rows are scans of one tablet. That no group is torn does not make the folds like the future; for that they follow time.
+- Also called: fold map, cross validation design, leakage, data leak, train test map, which samples are tested, nested cross validation folds, figure, chart
+- Needs: response
+- Compare with: makeSplits, crossValidate, nestedValidate
+- Evidence: plots_patworks.json#plans.splits
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| groupBy | "group", "class", the name of a column of the file or a list with one value per sample: the samples stand in its order, and each split says how many groups it has in training and in test | | none | "group" in a study with batches |
+| innerOf | Shows the inner splits of this outer split, from 1. 0 shows the outer ones | | 0 | 1 |
+
+<!-- expect: \d+ folds, \d+ to \d+ samples in each -->
+<!-- expect: (no batch is on both sides|\d+ of \d+ folds have a batch on both sides) -->
+```js
+// Who is tested when, on the folds on screen: is a batch, here five neighbours where the study has none, on both sides?
+const batch = cal.groups ?? cal.ids.map((_, i) => `row ${5 * Math.floor(i / 5) + 1} on`);
+const cv = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const figure = await pw.plots.splits(cv, cal, { groupBy: batch });
+plot(figure);
+const { sharedGroups } = figure.info;
+const tested = figure.tables[1].columns.find(({ name }) => name === "Test").values;
+print(`${tested.length} folds, ${Math.min(...tested)} to ${Math.max(...tested)} samples in each`);
+const torn = sharedGroups.filter((count) => count > 0).length;
+print(torn ? `${torn} of ${tested.length} folds have a batch on both sides: the error is too low for a new batch` : "no batch is on both sides");
+// A search that is judged on samples it did not see divides each training set again: groupBy has no part in that here.
+const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(({ components }) => pw.pipeline(pw.pls({ components })), { components: [1] }, train, inner), cal.take(Array.from({ length: Math.min(cal.rows, 60) }, (_, i) => i)), { folds: 3 }).catch(() => null);
+if (nested) plot(await pw.plots.splits(nested, undefined, { innerOf: 1 }));
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

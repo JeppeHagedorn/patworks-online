@@ -18,7 +18,7 @@
 //   - `figure.tables` holds the numbers that were drawn (PATworks' Data) and
 //     `figure.info` what was computed beside them (its Info).
 
-import { STEPS, stepName } from "./contract.js";
+import { stepName, STEPS } from "./contract.js";
 
 const FORM = 1;
 /** Of a figure, as figure.js has them (check_plots.mjs holds the two alike). */
@@ -29,7 +29,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, onlyOptions, predictionMetrics, preparedRows, sameAxis, scoreEllipse, shown, stable }) {
+export function functions({ Dataset, PatworksError, engineCall, fitSteps, formatG, onlyOptions, predictionMetrics, preparedRows, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -74,7 +74,7 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     return name ? `${name} (${text})` : text;
   }
 
-  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", plsda: "PLS-DA", knnRegression: "KNN" };
+  const MODEL_NAMES = { pls1: "PLS", pcr: "PCR", mlr: "MLR", plsda: "PLS-DA", knnRegression: "KNN", knn: "KNN", simca: "SIMCA", discriminantAnalysis: "Discriminant analysis" };
   const STEP_NAMES = { snv: "SNV", MeanCenter: "MC", RangeSelector: "Range", IndexSelector: "Selected" };
   /** A step in as few letters as a subtitle has room for: SG15 d1. */
   function stepText({ op, window, derivative, withStd }) {
@@ -2104,10 +2104,224 @@ export function functions({ Dataset, PatworksError, engineCall, fitSteps, format
     };
   }
 
+  // ------------------------------------------------------ plans and searches
+
+  const isObject = (value) => value !== null && typeof value === "object" && !isList(value);
+  const sum = (list) => Array.prototype.reduce.call(list, (total, v) => total + v, 0);
+  /** Refuse a promise of what `name` takes (`what`). */
+  function awaited(name, given, what, id) {
+    if (typeof given?.then === "function") throw refuse("INVALID_OPTION", `The ${what} given to ${name} is a promise: write await before the call that makes it.`, id);
+  }
+  /** What someone gave, for a refusal. */
+  const gotten = (value) => (value instanceof Dataset ? "a dataset" : isList(value) ? "a list that is none" : isObject(value) ? "an object that is none of them" : shown(value));
+  /** `most` of `count` places, from 0, spread evenly from the first to the last. */
+  const someOfMany = (count, most) => [...new Set(Array.from({ length: Math.min(count, most) }, (_, k) => Math.round((k * (count - 1)) / Math.max(1, Math.min(count, most) - 1))))];
+  /** Names with a number behind those that are there already, so that each is its own. */
+  const apart = (names) => names.map((one, k) => (names.indexOf(one) < k ? `${one} (${names.slice(0, k + 1).filter((other) => other === one).length})` : one));
+
+  /** The dataset that a plan is of, or the number of its samples: { dataset, count }. */
+  function samplesOf(name, data) {
+    if (data === undefined || data === null) return { dataset: null, count: null };
+    if (data instanceof Dataset) return { dataset: data, count: data.rows };
+    if (Number.isInteger(data) && data >= 2) return { dataset: null, count: data };
+    throw refuse("INVALID_OPTION", `${name} takes the dataset that the splits are of, or the number of its samples (2 or more); got ${gotten(data)}.`, "patworks:plot:Data");
+  }
+
+  /** The splits of fold ids, one for each fold with all other rows in training: { splits, names }. */
+  function splitsOfFolds(name, foldIds, foldNames) {
+    const list = Array.from(foldIds);
+    const missing = list.some((v) => v === null || v === undefined || Number.isNaN(v) || (typeof v === "string" && !v.trim()));
+    const numbers = list.every((v) => typeof v === "number");
+    const folds = [...new Set(list)];
+    if (numbers) folds.sort((a, b) => a - b);
+    if (missing || folds.length < 2) throw refuse("INVALID_SPLIT", `Fold ids given to ${name} name the fold of each sample, at least two folds in all; ${missing ? "some are missing" : `got ${shown(folds[0])} alone`}.`, "patworks:plot:Splits");
+    // (Every fold holds the rows of all others: one fold for each of very many samples would fill the memory.)
+    if (folds.length * list.length > 5e7) throw refuse("BUDGET_EXCEEDED", `${folds.length} folds of ${list.length} samples are too many for ${name} to hold; group the samples, or draw a part of them.`, "patworks:plot:Splits");
+    const place = new Map(folds.map((fold, k) => [fold, k]));
+    const splits = folds.map(() => ({ trainIndices: [], testIndices: [] }));
+    list.forEach((fold, i) => splits.forEach((split, k) => (k === place.get(fold) ? split.testIndices : split.trainIndices).push(i)));
+    return { splits, names: folds.map((fold, k) => (foldNames ? String(foldNames[k]) : numbers ? `Fold ${folds[0] === 0 ? fold + 1 : fold}` : String(fold))) };
+  }
+
+  /**
+   * The splits of a plan: of a makeSplits() design or a list of splits, of a
+   * cross-validation, a nested validation or a search, or of fold ids. Gives {
+   * splits, testCounts, n, names (one for each split), label (what they are),
+   * dataset, ids }. `innerOf`: those within one outer split of a nested
+   * validation, by its number from 1, as rows of the whole.
+   */
+  function planOf(name, given, data, innerOf = 0) {
+    const id = "patworks:plot:Splits";
+    awaited(name, given, "plan", id);
+    const { dataset, count } = samplesOf(name, data);
+    const splitsIn = (list) => isList(list) && list.length > 0 && Array.prototype.every.call(list, (one) => isObject(one) && isList(one.trainIndices) && isList(one.testIndices));
+    const bare = splitsIn(given) ? given : splitsIn(given?.splits) ? given.splits : null;
+    const foldIds = bare ? null : isList(given) ? given : given?.foldIds;
+    if (!bare && !(isList(foldIds) && foldIds.length)) throw refuse("INVALID_OPTION", `${name} takes what pw.makeSplits() gives, a list of { trainIndices, testIndices }, the result of a cross-validation, a nested validation or a search, or the fold of each sample; got ${gotten(given)}.`, id);
+    const ids = isObject(given) ? given.predictions?.ids ?? given.bestCV?.predictions?.ids : null;
+    const told = (isObject(given) ? given.testCounts?.length : null) ?? foldIds?.length ?? ids?.length;
+    const last = () => bare.reduce((most, { trainIndices, testIndices }) => [trainIndices, testIndices].reduce((m, list) => (typeof list[0] === "boolean" ? list.length : Array.prototype.reduce.call(list, (a, b) => Math.max(a, b + 1), m)), most), 0);
+    const n = count ?? told ?? last();
+    if (told !== undefined && told !== n) throw refuse("SHAPE_MISMATCH", `The plan is of ${told} samples, and ${dataset ? "the dataset" : "the number"} given to ${name} says ${n}.`, "patworks:plotting:CVSampleCount");
+    if (dataset && ids?.length === n && ids.some((one, i) => one !== dataset.ids[i])) throw refuse("SHAPE_MISMATCH", `The dataset given to ${name} is not the one this result is of: its samples are others, or in another order.`, "patworks:plotting:CVSampleCount");
+    let list = bare;
+    let names;
+    let label = "Split";
+    if (bare) {
+      const repeated = bare.every(({ repeat, fold }) => Number.isInteger(repeat) && Number.isInteger(fold));
+      if (repeated) label = "Repeat / fold";
+      names = bare.map(({ repeat, fold }, k) => (repeated ? `R${repeat + 1} / F${fold + 1}` : `Split ${k + 1}`));
+    } else {
+      ({ splits: list, names } = splitsOfFolds(name, foldIds, given.foldNames));
+      label = given.foldNames ? "Left out" : "Fold";
+    }
+    if (innerOf) {
+      const wrong = (why) => refuse("INVALID_OPTION", `innerOf of ${name} is the number of an outer split of a pw.nestedValidate() result, from 1${why}.`, "patworks:plotting:CVInnerFold");
+      if (!isList(given?.outerFolds)) throw wrong("; this plan is no such result");
+      const outer = given.outerFolds[innerOf - 1];
+      if (!outer) throw wrong(` to ${given.outerFolds.length}; got ${innerOf}`);
+      // The rows of an inner split are counted among those of the outer training set.
+      const rows = Array.from(list[innerOf - 1].trainIndices);
+      const inner = outer.innerFoldIds ? { ...splitsOfFolds(name, outer.innerFoldIds), label: "Inner fold" } : outer.innerSplits ? { splits: outer.innerSplits, names: outer.innerSplits.map((_, k) => `Split ${k + 1}`), label: "Inner split" } : null;
+      if (!inner) throw wrong("; this result does not hold its inner splits");
+      const placed = (places) => Array.from(places, (k) => rows[k]);
+      list = inner.splits.map(({ trainIndices, testIndices, gapIndices }) => ({ trainIndices: placed(trainIndices), testIndices: placed(testIndices), ...(gapIndices && { gapIndices: placed(gapIndices) }) }));
+      ({ names, label } = inner);
+    }
+    const { splits, testCounts } = splitDesign(list, n);
+    return { splits, testCounts, n, names, label, dataset, ids: dataset?.ids ?? (ids?.length === n ? ids : Array.from({ length: n }, (_, i) => String(i + 1))) };
+  }
+
+  /** How many groups an axis has room to name. */
+  const NAMED_GROUPS = 30;
+  /**
+   * The samples in the order in which a map of a plan has them, group by group
+   * where `groupBy` names a column: { order, axis, groups, codes (the group of
+   * each row), marks (lines between groups), column (for a table) }.
+   */
+  function inGroups(name, dataset, groupBy, ids) {
+    const n = ids.length;
+    const all = ids.map((_, i) => i);
+    const ends = [0.5, n + 0.5];
+    const whole = { order: all, groups: null, groupText: "", marks: [], column: [], axis: { label: "Sample, in the order of the data", domain: ends, whole: true, names: ids.slice() } };
+    if (groupBy === undefined || groupBy === null) return whole;
+    const id = "patworks:plot:GroupBy";
+    if (!dataset && !isList(groupBy)) throw refuse("INVALID_OPTION", `groupBy: ${shown(groupBy)} of ${name} is a column of the samples: give the dataset, not their number.`, id);
+    const { values, label, text } = askedFor(name, dataset ?? { rows: n }, groupBy, "groupBy", id);
+    const called = values.map((v, i) => (v === null || v === undefined || Number.isNaN(v) || v === "" || (v instanceof Date && Number.isNaN(v.getTime())) ? MISSING : v instanceof Date ? text?.(i) ?? v.toISOString() : String(v)));
+    const numbers = values.every((v) => typeof v === "number");
+    const groups = [...new Set(called)].sort((a, b) => (a === MISSING) - (b === MISSING) || (numbers ? a - b : a < b ? -1 : a > b ? 1 : 0));
+    const placeOf = new Map(groups.map((group, k) => [group, k]));
+    const codes = called.map((group) => placeOf.get(group));
+    const order = all.slice().sort((a, b) => codes[a] - codes[b] || a - b);
+    const ordered = order.map((i) => codes[i]);
+    const edges = ordered.flatMap((code, k) => (k && code !== ordered[k - 1] ? [k + 0.5] : []));
+    const from = [0.5, ...edges];
+    const to = [...edges, n + 0.5];
+    const what = label && !/^group$/i.test(label) ? label : "";
+    return {
+      order, groups, codes,
+      /** "8 groups (Batch)" */
+      groupText: `${counted(groups.length, "group")}${what && ` (${what})`}`,
+      marks: groups.length <= n / 3 ? edges.map((at) => ({ mark: "rule", axis: "x", at, colour: "ink" })) : [],
+      column: [{ name: capital(what || "group"), values: order.map((i) => called[i]) }],
+      axis: { label: `Sample, by ${what || "group"}`, domain: ends, names: order.map((i) => ids[i]), ...(groups.length <= NAMED_GROUPS ? { ticks: groups.map((group, k) => ({ at: (from[k] + to[k]) / 2, text: group })) } : { whole: true }) },
+    };
+  }
+  /** Which groups have samples on both sides of a split. */
+  const onBothSides = ({ trainIndices, testIndices }, codes) => {
+    const trained = new Set(trainIndices.map((i) => codes[i]));
+    return [...new Set(testIndices.map((i) => codes[i]))].filter((code) => trained.has(code));
+  };
+
+  /** What a sample is in a split, by its number in PATworks (RoleCodes). */
+  const ROLES = [{ label: "Not used", colour: "missing" }, { label: "Training", colour: 1 }, { label: "Test", colour: 3 }, { label: "Gap", colour: 7 }];
+  /** Splits that one map shows; of more so many, spread evenly. */
+  const MAPPED = 80;
+  /** The height of a map with so many rows. */
+  const mapHeight = (rows) => Math.min(560, Math.max(190, 70 + 24 * rows));
+
+  /**
+   * splits(plan, dataset, { groupBy, innerOf, title, subtitle }): which samples
+   * each split of a cross-validation trains on and which it tests, a row for
+   * each split and a column for each sample (patworks.plot.splits,
+   * plotting.plotCVSplits). The plan is what pw.makeSplits() gives, a list of
+   * splits, the result of crossValidate(), nestedValidate() or a search, or a
+   * list with the fold of each sample; in place of the dataset stands the number
+   * of samples, or nothing. `groupBy`: a column of the samples; they are put in
+   * its order, and the groups that a split has on both sides are counted.
+   * `innerOf`: the inner splits of one outer split of a nested validation, from
+   * 1. Of more than 80 splits so many are drawn. A second panel says how often
+   * each sample is tested, where that is not once.
+   */
+  function splits(plan, data, given) {
+    const name = "plots.splits()";
+    const [rows, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["groupBy", "innerOf", "title", "subtitle"]);
+    const { groupBy, innerOf = 0 } = options;
+    if (!Number.isInteger(innerOf) || innerOf < 0) throw refuse("INVALID_OPTION", `innerOf of ${name} is the number of an outer split, from 1, or 0 for the outer ones; got ${shown(innerOf)}.`, "patworks:plotting:CVInnerFold");
+    const { splits: list, testCounts, n, names, label, dataset, ids } = planOf(name, plan, rows, innerOf);
+    const heading = headings(name, options, { title: innerOf ? `Inner splits of outer split ${innerOf}` : isList(plan?.outerFolds) ? "Outer splits of the nested validation" : "Cross-validation splits" });
+    const { order, axis, groups, codes, marks, column, groupText } = inGroups(name, dataset, groupBy, ids);
+    const K = list.length;
+    const drawn = someOfMany(K, MAPPED);
+    const place = new Int32Array(n);
+    order.forEach((row, k) => (place[row] = k));
+    const roles = new Uint8Array(drawn.length * n);
+    drawn.forEach((k, at) => ["trainIndices", "testIndices", "gapIndices"].forEach((field, role) => list[k][field]?.forEach((row) => (roles[at * n + place[row]] = role + 1))));
+    const present = ROLES.filter((_, code) => code === 1 || code === 2 || roles.includes(code));
+    const shared = groups && list.map((split) => onBothSides(split, codes).length);
+    const counts = (field) => list.map((split) => split[field]?.length ?? 0);
+    const [trained, tested, gaps] = ["trainIndices", "testIndices", "gapIndices"].map(counts);
+    const times = order.map((row) => testCounts[row]);
+    const most = times.reduce((a, b) => Math.max(a, b), 0);
+    const never = times.filter((count) => !count).length;
+    const once = times.every((count) => count === 1);
+    const several = shared?.filter(Boolean).length;
+    const about = once ? `Each of the ${n} samples is tested once` : `${never ? `${n - never} of ${n}` : `All ${n}`} samples are tested, ${most > 1 ? (times.every((count) => count === most) ? `${most} times each` : `up to ${most} times`) : "once"}${never ? `; ${never} never` : ""}`;
+    const sides = groups && (several ? `${several} of ${counted(K, "split")} ${several === 1 ? "has" : "have"} samples of one group in training and test: up to ${rangeOf(shared)[1]} of ${groupText}` : `None of the ${groupText} is in training and test of one split`);
+    const notes = [...(drawn.length < K ? [`${drawn.length} of ${K} splits are drawn, evenly spread; the table of the splits has all.`] : []), ...(groups && groups.length > NAMED_GROUPS ? [`There are ${groups.length} groups, too many to name along the axis; a tap says which sample it is.`] : [])];
+    const matrix = new Float64Array(n * drawn.length);
+    for (let k = 0; k < drawn.length; k++) for (let i = 0; i < n; i++) matrix[i * drawn.length + k] = roles[k * n + i];
+    return {
+      figure: FORM,
+      kind: "splits",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [counted(K, "split"), ...(groups ? [groupText] : []), dataset ? describeData(dataset) : `n = ${n}`].join("  ·  "),
+      panels: [
+        {
+          height: mapHeight(drawn.length),
+          x: axis,
+          y: { label, domain: [drawn.length + 0.5, 0.5], categories: drawn.map((k) => names[k]) },
+          marks: [{ mark: "cells", x: order.map((_, k) => k + 1), y: drawn.map((_, k) => k + 1), codes: roles, kinds: ROLES.map((role) => ({ ...role })), what: "The sample is" }, ...marks],
+        },
+        ...(once ? [] : [{
+          title: "How often each sample is tested",
+          height: 190,
+          x: { ...axis, names: axis.names.slice() },
+          y: { label: "Times", domain: [0, most * 1.1], whole: true },
+          marks: [{ mark: "bars", at: order.map((_, k) => k + 1), to: times, thick: 1, touching: n <= 200, colour: 3, names: order.map((row) => ids[row]), rows: order.map((_, k) => k) }],
+        }]),
+      ],
+      legend: present.map(({ label: one, colour }) => ({ label: one, colour, shape: "square" })),
+      card: [about, ...(sides ? [sides] : [])],
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `${heading.title}: ${counted(K, "split")} of ${n} samples, with ${rangeText(trained)} in training and ${rangeText(tested)} in test. ${about}${sides ? `. ${sides}` : ""}.`,
+      tables: [
+        { name: "Samples (1 training, 2 test, 3 gap, 0 not used)", columns: [{ name: "Sample", values: order.map((row) => ids[row]) }, ...column, { name: "Times tested", values: times.slice() }], matrix: { columns: drawn.map((k) => names[k]), values: matrix } },
+        { name: "Splits", columns: [{ name: label, values: names.slice() }, { name: "Training", values: trained }, { name: "Test", values: tested }, ...(gaps.some(Boolean) ? [{ name: "Gap", values: gaps }] : []), { name: "Not used", values: list.map((_, k) => n - trained[k] - tested[k] - gaps[k]) }, ...(shared ? [{ name: "Groups on both sides", values: shared }] : [])] },
+      ],
+      info: { numSplits: K, numSamples: n, roleNames: ROLES.map((role) => role.label), roleCodes: { rows: drawn.length, cols: n, values: roles.slice() }, splitIndices: drawn, order, testCounts: testCounts.slice(), sharedGroups: shared && shared.slice() },
+    };
+  }
+  /** "32", or "30 to 34": how many there are in each of several. */
+  const rangeText = (counts) => (([low, high]) => (low === high ? String(low) : `${low} to ${high}`))(rangeOf(counts));
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
+    splits,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

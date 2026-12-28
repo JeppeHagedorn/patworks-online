@@ -65,7 +65,7 @@ is("one figure holds as much for the functions as for the drawing", KEPT, LIMITS
 console.log("\nThe form of a figure\n");
 /** A figure with everything a mark can have. */
 const whole = () => ({
-  figure: 1, kind: "example", title: "Example", subtitle: "four panels", says: "Three lines and a band, points, bars and intervals.",
+  figure: 1, kind: "example", title: "Example", subtitle: "six panels", says: "Three lines and a band, points, bars and intervals.",
   panels: [
     { title: "One", x: { label: "x", domain: [0, 3] }, y: { label: "y", domain: [0, 9] }, marks: [
       { mark: "span", from: [1], to: [2], colour: "muted" },
@@ -84,15 +84,23 @@ const whole = () => ({
       { mark: "cells", x: [2, 1], y: [1, 2, 3], values: [0, 1, -1, 0.5, NaN, 0] },
       { mark: "cells", x: [1], y: [1, 2], colour: [1, "muted"], names: ["a", "b"], rows: [1, 0] },
     ] },
+    { x: { label: "x", domain: [0.1, 1000], scale: "log", ticks: [{ at: 1, text: "one" }] }, y: { label: "y", domain: [0, 2], names: ["first", "second"] }, marks: [
+      { mark: "cells", x: [1, 10, 100], y: [1], codes: Uint8Array.of(0, 1, 1), kinds: [{ label: "none", colour: null }, { label: "test", colour: 3 }], what: "It is", text: ["", "a", "b"], framed: [2] },
+      { mark: "lines", x: [1, 100], y: [0, 1], count: 1, strong: true }, { mark: "points", x: [10], y: [1], ring: true, quiet: true },
+    ] },
+    { bare: true, x: { label: "", domain: [0, 2] }, y: { label: "", domain: [1, 0] }, scale: { map: "sequential", domain: [0, 1], label: "z" }, marks: [
+      { mark: "boxes", x0: [0, 1], x1: [0.8, 1.8], y0: [0, 0], y1: [1, 1], text: [["Step", "a setting"], []], values: [0.2, NaN], strong: [true, false], names: ["a", "b"], rows: [0, 1] },
+      { mark: "boxes", x0: [0], x1: [1], y0: [0], y1: [1], text: [["said"]], open: true, light: true, quiet: true },
+    ] },
   ],
   legend: [{ label: "a", colour: 1, shape: "line" }, { label: "band", colour: "ink", shape: "band" }, { label: "limit", colour: "limit", shape: "dash" }, { label: "b", colour: 3, shape: "triangle" }],
   card: ["R² 0.98"], note: "One value is missing.",
   tables: [{ name: "Lines", columns: [{ name: "Name", values: ["b", "a"] }, { name: "Drawn", values: [true, false], quiet: true }], matrix: { columns: [1, 2], values: [1, NaN, -3, 1 / 3] } }],
   info: {},
 });
-is("a figure with four panels, every mark and a table has no fault", faultOf(whole()), null);
+is("a figure with six panels, every mark and a table has no fault", faultOf(whole()), null);
 {
-  const [one, two, three, four] = [0, 1, 2, 3].map((k) => (figure) => figure.panels[k]);
+  const [one, two, three, four, five, six] = [0, 1, 2, 3, 4, 5].map((k) => (figure) => figure.panels[k]);
   const lines = (figure) => one(figure).marks[2];
   const faults = {
     "no figure": [() => "text", /no figure/],
@@ -126,7 +134,7 @@ is("a figure with four panels, every mark and a table has no fault", faultOf(who
     "columns of two lengths": [(f) => (f.tables[0].columns[1].values.pop(), f), /different lengths/],
     "a wide part of another length": [(f) => (f.tables[0].matrix.values.pop(), f), /2 rows/],
     "a legend without a colour": [(f) => (delete f.legend[0].colour, f), /legend/],
-    "a legend of another shape": [(f) => ((f.legend[3].shape = "star"), f), /legend .*line, dash, area, band, circle, square, triangle, diamond/],
+    "a legend of another shape": [(f) => ((f.legend[3].shape = "star"), f), /legend .*line, dash, area, band, ring, frame, circle, square, triangle, diamond/],
     "a panel that is a slit": [(f) => ((three(f).height = 20), f), /height of panel 3/],
     "another aspect": [(f) => ((three(f).aspect = 2), f), /aspect of panel 3/],
     "a bar without an end": [(f) => (three(f).marks[0].to.pop(), f), /"bars" of panel 3 has 1 values in to, not 2/],
@@ -144,10 +152,21 @@ is("a figure with four panels, every mark and a table has no fault", faultOf(who
     "a point of a row that is not there": [(f) => ((three(f).marks[7].rows[0] = -1), f), /row that its table does not have/],
     "a cell too few": [(f) => (four(f).marks[0].values.pop(), f), /"cells" of panel 4 has 5 values in values, not 6/],
     "a colour too few for the cells": [(f) => (four(f).marks[1].colour.pop(), f), /1 values in colour, not 2/],
-    "cells without a colour": [(f) => (delete four(f).marks[0].values, f), /neither values nor a list of colours/],
+    "cells without a colour": [(f) => (delete four(f).marks[0].values, f), /neither values nor codes nor a list of colours/],
     "cells that stand in no order": [(f) => ((four(f).marks[0].y = [1, 3, 2]), f), /places in y that neither rise nor fall/],
     "two columns of cells at one place": [(f) => ((four(f).marks[0].x = [1, 1]), f), /places in x that neither rise nor fall/],
     "a category without a name": [(f) => ((four(f).y.categories[1] = 2), f), /categories of the y axis of panel 4/],
+    "a scale of an axis that is none": [(f) => ((five(f).x.scale = "root"), f), /scale of the x axis of panel 5 is "log"/],
+    "a log axis from zero": [(f) => ((five(f).x.domain = [0, 10]), f), /x axis of panel 5 has a log scale/],
+    "a tick without a text": [(f) => ((five(f).x.ticks = [{ at: 1 }]), f), /ticks of the x axis of panel 5/],
+    "names that are no list": [(f) => ((five(f).y.names = "a"), f), /names of the y axis of panel 5/],
+    "a code that is no kind": [(f) => ((five(f).marks[0].codes[1] = 2), f), /codes that are none of its kinds/],
+    "a kind without a label": [(f) => (delete five(f).marks[0].kinds[0].label, f), /a kind without a label/],
+    "a text too few": [(f) => (five(f).marks[0].text.pop(), f), /2 values in text, not 3/],
+    "a frame around no cell": [(f) => ((five(f).marks[0].framed = [3]), f), /frame around a cell that is not there/],
+    "a box without an end": [(f) => (six(f).marks[0].x1.pop(), f), /"boxes" of panel 6 has 1 values in x1, not 2/],
+    "a box with a text that is no list": [(f) => ((six(f).marks[0].text[0] = "Step"), f), /no list of lines/],
+    "a box at no place": [(f) => ((six(f).marks[0].y0[0] = NaN), f), /y0 that is no number/],
     "more than one can draw": [(f) => (Object.assign(lines(f), { x: new Float64Array(2), y: new Float64Array(2 * (LIMITS.values / 2 + 1)), count: LIMITS.values / 2 + 1, colour: 1, names: undefined, labels: undefined, rows: undefined }), f), /too many to draw/],
   };
   const missed = Object.entries(faults).flatMap(([what, [spoil, told]]) => (told.test(faultOf(spoil(whole())) ?? "") ? [] : [`${what}: ${faultOf(spoil(whole()))}`]));
@@ -187,7 +206,7 @@ is("... and to read: six figures, a true minus sign", [1 / 3, -1234567.8, 2e-7, 
 function sound(what, figure) {
   const faults = [faultOf(figure)].filter(Boolean);
   const within = ([a, b], values) => Array.prototype.every.call(values, (v) => !Number.isFinite(v) || (v >= Math.min(a, b) && v <= Math.max(a, b)));
-  for (const [k, { x, y, marks }] of figure.panels.entries()) for (const mark of marks) if (mark.mark === "rule" ? mark.dash && !within({ x, y }[mark.axis].domain, [mark.at]) : !within(x.domain, mark.x ?? mark.at ?? [...mark.from, ...mark.to]) || !within(y.domain, mark.y ?? [...(mark.at ? [...mark.to, 0] : []), ...(mark.low ?? []), ...(mark.high ?? [])])) faults.push(`panel ${k + 1} does not hold its ${mark.mark}`);
+  for (const [k, { x, y, marks }] of figure.panels.entries()) for (const mark of marks) if (mark.mark === "rule" ? mark.dash && !within({ x, y }[mark.axis].domain, [mark.at]) : !within(x.domain, mark.x ?? mark.at ?? [...(mark.from ?? mark.x0), ...(mark.to ?? mark.x1)]) || !within(y.domain, mark.y ?? mark.y0?.concat(mark.y1) ?? [...(mark.at ? [...mark.to, 0] : []), ...(mark.low ?? []), ...(mark.high ?? [])])) faults.push(`panel ${k + 1} does not hold its ${mark.mark}`);
   if (!figure.tables.length) faults.push("no table");
   if (/NaN|undefined|Infinity|\bnull\b/.test([figure.title, figure.subtitle, figure.says, figure.note, ...labels(figure), ...figure.panels.flatMap(({ x, y, scale }) => [x.label, y.label, scale?.label])].join(" "))) faults.push(`it says ${JSON.stringify([figure.subtitle, figure.says, figure.note, ...labels(figure)])}`);
   if (JSON.stringify(structuredClone(figure)) !== JSON.stringify(figure)) faults.push("it does not go through a message");
@@ -1747,6 +1766,67 @@ console.log(`\nplots.bootstrap(): PATworks' own tests\n`);
   await refusedAs("what the result does not have", [[() => bootstrap({ x: 1 }), none], [() => bootstrap(null), none], [() => bootstrap(pca, { quantity: "vip" }), none, /loadings and scores/], [() => bootstrap(result, { column: 2 }), "patworks:plot:Column", /one column/], [() => bootstrap(result, { quantity: "loadings", column: [1, 3] }), "patworks:plot:Column"], [() => bootstrap(result, { quantity: "loadings", column: 0 }), "patworks:plot:Column"], [() => bootstrap(made, { bands: "simultaneous" }), "patworks:plot:NoSimultaneous"], [() => bootstrap(result, cal), "patworks:plot:Axis"], [() => bootstrap(result, data(), { quantity: "scores" }), "patworks:plot:Axis"]]);
 }
 
+// ------------------------------------------------------ plans and searches
+
+const { candidates, cvCurve, cvSchemes, preprocessing, screening, searchPath, splits, tuning } = pw.plots;
+const { plans } = upstream;
+/** Rows and places from 0, of those that PATworks counts from 1. */
+const from0 = (list) => list.map((v) => v - 1);
+const splitOf = ([train, test]) => ({ trainIndices: from0(train), testIndices: from0(test) });
+const values = ({ values: list }) => Array.from(list);
+const lotsOf = (count, each) => Array.from({ length: count }, (_, i) => `P${String(Math.floor(i / each) + 1).padStart(2, "0")}`);
+/** Beer in eight batches of five. */
+const batched = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `b${Math.floor(i / 5) + 1}`), groupName: "Batch" });
+
+console.log(`\nplots.splits(): PATworks' own tests\n`);
+{
+  const { splits: whole } = plans;
+  const { explicit, repeated, inner, time, foldIds, large } = whole;
+  const given = plain(explicit.ids.map((_, i) => [i, 1]), { ids: explicit.ids, groups: explicit.groups });
+  const figure = await splits(explicit.splits.map(splitOf), given, { groupBy: "group" });
+  sound("two splits of our own", figure);
+  is("training, test and unused samples, how often each is tested, and what both sides share (plotCVSplits)", [values(figure.info.roleCodes), figure.info.testCounts, figure.info.sharedGroups, Array.from(column(figure.tables[1], "Not used"))], [explicit.roles, explicit.tested, explicit.shared, explicit.unused]);
+  is("... the drawing and the table hold the same, and the second panel the counts", [Array.from(marksOf(figure, "cells")[0].codes), rowOf(figure.tables[0], 2), marksOf(figure, "bars")[0].to, column(figure.tables[0], "Sample")], [explicit.roles, [2, 1], explicit.tested, explicit.ids]);
+  is("... a tap finds the name of a sample, and not its number", [figure.panels[0].x.names, figure.panels[0].x.ticks.map(({ text: t }) => t)], [explicit.ids, ["A", "B", "C", "D"]]);
+
+  const lots = lotsOf(repeated.samples, repeated.each);
+  const drawn = await pw.makeSplits(repeated.samples, { method: "random", numFolds: repeated.folds, numRepeats: repeated.repeats, groups: lots, seed: repeated.seed });
+  const repeats = await splits(drawn, plain(lots.map((_, i) => [i, 0]), { groups: lots }), { groupBy: "group" });
+  sound("repeats by group", repeats);
+  is("repeats have their names, and no group is on both sides", [[2, 3].map((k) => repeats.panels[0].y.categories[k]), repeats.panels[0].y.label, repeats.info.sharedGroups], [repeated.names, "Repeat / fold", Array(6).fill(0)]);
+
+  const nested = { testCounts: Array(inner.samples).fill(1), splits: [splitOf(inner.outer)], outerFolds: [{ innerSplits: inner.splits.map(([train, test]) => ({ trainIndices: train.map((v) => inner.outer[0].indexOf(v)), testIndices: test.map((v) => inner.outer[0].indexOf(v)) })) }] };
+  const within1 = await splits(nested, { innerOf: 1 });
+  sound("the inner splits of a design", within1);
+  is("inner splits stand among all rows, those of the outer test unused", [values(within1.info.roleCodes), within1.info.testCounts], [inner.roles, inner.tested]);
+  const real = await pw.nestedValidate((train, folds) => pw.gridSearch(({ components }) => pw.pipeline(pw.pls({ components })), { components: [1, 2] }, train, folds), cal, { folds: 4 });
+  const second = await splits(real, cal, { innerOf: 2 });
+  sound("the inner folds of nestedValidate()", second);
+  const outer = cal.ids.flatMap((_, i) => (real.foldIds[i] === 1 ? [] : [i]));
+  is("... those of nestedValidate() by its fold ids", values(second.info.roleCodes).slice(0, 40), cal.ids.map((_, i) => (outer.includes(i) ? (real.outerFolds[1].innerFoldIds[outer.indexOf(i)] === 0 ? 2 : 1) : 0)));
+
+  const windows = await splits(await pw.makeSplits(time.samples, time.options));
+  sound("windows in time", windows);
+  is("windows in time: the first, and what is never tested", [values(windows.info.roleCodes).slice(0, time.samples), windows.info.testCounts], [time.first, time.tested]);
+  const gapped = await splits(await pw.makeSplits(batched, { method: "group-time", groups: true, numFolds: 3, gap: 1 }), batched);
+  is("a gap that the design names is one", [labels(gapped), Math.max(...column(gapped.tables[1], "Gap"))], [["Not used", "Training", "Test", "Gap"], 5]);
+
+  is("fold ids: each fold against all others", values((await splits(foldIds.ids)).info.roleCodes), foldIds.roles);
+  const single = await splits(Array.from({ length: large.samples }, (_, i) => i + 1));
+  sound("more splits than are drawn", single);
+  is("... so many are drawn, the first and the last among them, and it says so", [single.info.roleCodes.rows, single.info.splitIndices[0], single.info.splitIndices.at(-1), column(single.tables[1], "Fold").length, /^80 of 113/.test(single.note), single.info.testCounts.every((v) => v === 1)], [large.drawn, 0, large.samples - 1, large.samples, true, true]);
+
+  const cv = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), batched, { method: "groups" });
+  const byBatch = await splits(cv, batched, { groupBy: "group" });
+  sound("a cross-validation", byBatch);
+  is("a cross-validation by group: its folds have the names of the groups, in their order, none on both sides", [byBatch.panels[0].y.categories, byBatch.info.sharedGroups, byBatch.card[0], byBatch.panels.length], [cv.foldNames, Array(8).fill(0), "Each of the 40 samples is tested once", 1]);
+  const search = await pw.gridSearch(({ components }) => pw.pipeline(pw.pls({ components })), { components: [1] }, cal, { folds: 5 });
+  is("a search, and a cross-validation of a design without fold ids", [(await splits(search, cal)).info.numSplits, (await splits(await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, { splits: await pw.makeSplits(40, { method: "holdout", numRepeats: 3 }) }), cal)).info.numSplits], [5, 3]);
+  const mask = [true, true, false, false];
+  is("splits as lists of true and false", values((await splits([{ trainIndices: mask, testIndices: mask.map((v) => !v) }])).info.roleCodes), [1, 1, 2, 2]);
+  await refusedAs("what is no plan", [[() => splits({ x: 1 }), "patworks:plot:Splits"], [() => splits(3), "patworks:plot:Splits"], [() => splits([1, 1, 1]), "patworks:plot:Splits", /at least two folds/], [() => splits(pw.makeSplits(10)), "patworks:plot:Splits", /await/], [() => splits(cv, beer), "patworks:plotting:CVSampleCount", /40.*60/], [() => splits(cv, new pw.Dataset({ ...cal, ids: cal.ids.slice().reverse() })), "patworks:plotting:CVSampleCount", /another order/], [() => splits(cv, { innerOf: 1 }), "patworks:plotting:CVInnerFold"], [() => splits(real, { innerOf: 5 }), "patworks:plotting:CVInnerFold", /1 to 4; got 5/], [() => splits(cv, 40, { groupBy: "group" }), "patworks:plot:GroupBy"], [() => splits(cv, cal, { groupBy: "nothing" }), "patworks:plot:GroupBy"], [() => splits(cv, "beer"), "patworks:plot:Data"], [() => splits([{ trainIndices: [0, 1], testIndices: [1] }], 4), "patworks:modelSelection:InvalidSplits", /overlap/]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -1810,6 +1890,8 @@ await called("plots.stability(): the arguments of a call", (d) => pw.plots.stabi
 await called("plots.regions(): the arguments of a call", (d) => pw.plots.regions(shares.map((v) => v > 0.7), d), { data: cal });
 const resampled = await pw.bootstrapPLS(2, cal, { numBootstraps: 50, method: "percentile", quantities: ["reg", "vip", "scores"] });
 await called("plots.bootstrap(): the arguments of a call", (d) => pw.plots.bootstrap(resampled, d, { quantity: "reg" }), { data: cal });
+const divided = await pw.makeSplits(40, { numFolds: 5 });
+await called("plots.splits(): the arguments of a call", (d) => pw.plots.splits(divided, d, { groupBy: Array.from(cal.y, (v) => Math.round(v)) }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -1871,8 +1953,10 @@ await called("plots.bootstrap(): the arguments of a call", (d) => pw.plots.boots
     "regions(search, data)": () => pw.plots.regions(search, cal),
     "bootstrap(result)": () => pw.plots.bootstrap(resampled, { quantity: "coefficients" }),
     "bootstrap(result, data, { quantity: \"scores\" })": () => pw.plots.bootstrap(resampled, cal, { quantity: "scores" }),
+    "splits(plan, data)": () => pw.plots.splits(divided, cal),
+    "splits(cv)": () => pw.plots.splits(cv),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {
