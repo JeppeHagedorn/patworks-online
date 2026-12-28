@@ -2963,8 +2963,9 @@ impl Smoother {
                             return Err(Error::new(
                                 "patworks:preprocessing:SingularSystem",
                                 format!(
-                                    "EISC with Order {order} needs at least {} variables to find constituent spectra from the responses; there are {p}: its polynomial alone makes every spectrum the reference. Use a lower Order, more variables, or give ConstituentSpectra.",
-                                    order + 3
+                                    "EISC with Order {order} needs at least {} variables to find constituent spectra from the responses; there are {p}: its polynomial alone makes every spectrum the reference. Use {}more variables.",
+                                    order + 3,
+                                    if *order > 0 { "a lower Order or " } else { "" }
                                 ),
                             ));
                         }
@@ -4323,6 +4324,8 @@ mod tests {
                 let error = eisc.fit(&few, Some(&y(q)), None).map(|_| ()).unwrap_err();
                 assert_eq!(error.id, "patworks:preprocessing:SingularSystem");
                 assert!(error.message.contains(&format!("needs at least {} variables", order + 3)), "{error}");
+                // (Constituents that are given need order + 3 variables too, and there is no Order below 0.)
+                assert!(error.message.ends_with(if order > 0 { "Use a lower Order or more variables." } else { "Use more variables." }), "{error}");
             }
         }
         let enough = Mat::new(12, 5, (0..60).map(|k| (1.7 * (k * k) as f64).sin() + 2.0).collect()).unwrap();
