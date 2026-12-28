@@ -656,7 +656,15 @@ console.log("wave-8 merge: GroupCenter, fitted selectors and the algorithm acros
   console.log("\nThe file of the searches and the bootstraps\n");
   check("web/refits.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("refits.js"), [...atStart()].join(", "));
   const said = await without("refits.js", (away) => Promise.all([away.gridSearch(null, [], null), away.randomSearch(null, [], null), away.intervalPLSSearch(null), away.multiIntervalPLSSearch(null), away.plsPathSearch([[]], [1], null), away.plsdaPathSearch([[]], [1], null), away.bootstrapPLS(null, null), away.bootstrapPCA(1, null)].map(saidBy)));
-  check("where it does not load, each of its eight functions is LOAD_FAILED", said.length === 8 && said.every((words) => words.startsWith("LOAD_FAILED: The searches and the bootstraps did not load; is the device offline?")), said.join(" | "));
+  check("where it does not load, each of its eight functions is LOAD_FAILED", said.length === 8 && said.every((words) => words.startsWith("LOAD_FAILED: The searches, and what is fitted many times or of several blocks did not load; is the device offline?")), said.join(" | "));
+  // What moved there later: the cross-validations of its own loop, the scores of classes and the models of named blocks.
+  const moved = await without("refits.js", async (away) => {
+    const rows = Array.from({ length: 8 }, (_, i) => i);
+    const data = new away.Dataset({ ids: rows.map(String), axis: [1, 2, 3], X: rows.flatMap((i) => [i, i % 3, (i * i) % 5]), y: rows, classes: rows.map((i) => (i % 2 ? "a" : "b")), className: "c" });
+    const cv = (model) => away.crossValidate(away.pipeline(model), data, { folds: 2 });
+    return Promise.all([cv(away.plsda({ components: 1 })), cv(away.knn({ neighbors: 1 })), cv(away.knnRegression({ neighbors: 1 })), cv(away.lssvm()), away.evaluate(data, { ids: data.ids, labels: data.classes }), away.multiBlockRegressor().fit({ a: data })].map(saidBy));
+  });
+  check("... and so each of the cross-validations, scores and models that are in it too", moved.length === 6 && moved.every((words) => words.startsWith("LOAD_FAILED: The searches, and what")), moved.join(" | "));
 }
 
 console.log(`\n(${((performance.now() - t0) / 1000).toFixed(1)} s)`);

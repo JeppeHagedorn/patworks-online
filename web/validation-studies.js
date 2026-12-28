@@ -16,7 +16,7 @@ import { sampleColumns, textColumns } from "./csv.js";
 import { entryLabel, isMissing } from "./sample-table.js";
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelColumns, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePlace, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
+export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, isMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelColumns, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePlace, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
   // ---- challengeModel and compareChallenges
 
   const CHALLENGE_KINDS = ["shift", "gain", "offset", "tilt", "broadening", "noise", "combined"];
@@ -154,7 +154,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         throw vfail("patworks:validation:UnfittedModel", "Supply a fitted pipeline (or bias-corrected model) with a predict method.");
       }
       refuseClassifierModel(model, "challengeModel()");
-      if (model instanceof FittedMultiBlock) throw new PatworksError("UNSUPPORTED_MODEL", `challengeModel() disturbs the spectra of one dataset, and a multiBlockRegressor() model predicts named blocks (${model.blockNames.join(", ")}): it cannot be challenged, in PATworks neither.`);
+      if (isMultiBlock(model)) throw new PatworksError("UNSUPPORTED_MODEL", `challengeModel() disturbs the spectra of one dataset, and a multiBlockRegressor() model predicts named blocks (${model.blockNames.join(", ")}): it cannot be challenged, in PATworks neither.`);
       const names = model.responseNames ?? [model.responseName];
       const width = names.length; // (how many responses it predicts)
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "challengeModel() needs a dataset of raw held-out spectra.");

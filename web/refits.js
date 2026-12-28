@@ -2,11 +2,14 @@
 // settings (pw.gridSearch, pw.randomSearch), which preprocessing and how many
 // components (pw.plsPathSearch, pw.plsdaPathSearch), which windows of the
 // spectrum (pw.intervalPLSSearch, pw.multiIntervalPLSSearch), and bootstrap
-// intervals (pw.bootstrapPLS, pw.bootstrapPCA). patworks.js loads this file
-// with the first call of one of them. No DOM.
+// intervals (pw.bootstrapPLS, pw.bootstrapPCA). Also the cross-validations that
+// fit the pipeline anew in every fold in JavaScript (all but those of pls(), pcr()
+// and mlr()), the scores of predicted classes, and the models of several named
+// blocks (pw.multiBlockRegressor). patworks.js loads this file with the first
+// call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ applySteps, asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkAxis, checkFlat, checkInput, checkRows, checkSplitGroups, classMetric, ClassPredictions, classScoring, leavingColumns, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fittedGroupCodes, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWarnings, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, sourceAfter, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, UNSEEN_ADVICE, unpackResult, viaCopies, viaExtras, wholeNumber, withNotes, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ applySteps, asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkAxis, checkFlat, checkInput, checkRows, checkSplitGroups, classMetric, ClassPredictions, classScoring, leavingColumns, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fittedGroupCodes, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWarnings, rowWeights, runClassSearch, sameAxis, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, sourceAfter, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, tiedScores, uncertaintyError, uncertaintyFailure, UNSEEN_ADVICE, unpackResult, viaCopies, viaExtras, wholeNumber, withNotes, workflowError, workflowFolds, workflowOptions, xengine, NO_CURVE, rethrow, heldLabels, unassignedHeld, mixtureError, foldStage, pooledRMSE, groupSpellingWarnings, checkDataset, heldOutRows, nativeScore, SCORINGS, scoreCurve, scoringOptions, isUnassigned, unassignedAsText, classificationScore, classificationReport, regressorFailure, refused, predictsOne, step, withoutReferences, withY, fitPreprocessing, regressorError, responsesOf, filterWarnings, doubtsOf, chainRows, predictionsOf, oneBeside, responsePositions, scoreResponse, hasColumns, responseMatrix }) {
   /** `fitted.preprocessed(dataset, { steps })`: see patworks.js. */
   function preprocessed(fitted, dataset, options) {
     onlyOptions("preprocessed()", options, ["steps"]);
@@ -1526,6 +1529,677 @@ export function functions({ applySteps, asPatworksError, callback, callScore, ch
   }
 
   // (The first line are the functions; the second serves permutationTest() and nestedValidate() in studies.js.)
+  /** scoredCV for a classifier route: from its out-of-fold labels (plsda(): of every count), every metric weighted. */
+  async function scoredClassCV(result, dataset, scorer) {
+    const folds = scorer.folds ?? heldOutRows(result.foldIds);
+    const scored = await scorer.all(result.predictions.labels, folds);
+    const weighted = (labels, metric) => nativeScore(dataset.classes, labels, metric, scorer.weights);
+    if (!result.outOfFold) {
+      return { ...result, ...scored, foldScores: Float64Array.from(scored.foldScores), metrics: Object.fromEntries(SCORINGS.map((m) => [m, weighted(result.predictions.labels, m)])) };
+    }
+    const { scores, best } = scorer.metric ? await scoreCurve(result.outOfFold, folds, scorer) : { scores: null, best: null };
+    return {
+      ...result,
+      ...scored,
+      scores,
+      curve: Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(result.outOfFold, (labels) => weighted(labels, m))])),
+      bestComponents: best === null ? null : best + 1,
+    };
+  }
+
+  /**
+   * crossValidate for a plsda() pipeline: out-of-fold class labels with
+   * 1..components components (one PLS-DA fit per fold, preprocessing that
+   * learns from the data refitted in every training fold), scored on all
+   * held-out rows together. options: the split options of crossValidate and
+   * `scoring` ("balancedAccuracy", the default of plsdaPathSearch, or
+   * "accuracy", "mcc"). Returns the resolved split, `predictions` (labels
+   * with `components`), `score` (the scoring metric with `components`), the
+   * curves `curve.accuracy`, `curve.balancedAccuracy`, `curve.mcc` over
+   * 1..components, `scores` (the scoring metric's curve), `bestComponents`
+   * (highest score, the fewest on ties) and `outOfFold` (labels per count).
+   */
+  async function crossValidateClasses(template, dataset, options, plan) {
+    const last = template.steps[template.steps.length - 1];
+    const scoring = classScoring(options.scoring ?? "balancedAccuracy");
+    const names = dataset.groupNames();
+    const split = resolveSplit(dataset.rows, splitOnly(options), names.length);
+    requireClasses(dataset, "crossValidate of plsda()");
+    const foldIds = splitFoldIds(dataset, split, names);
+    const components = Array.from({ length: last.components }, (_, a) => a + 1);
+    // The engine's PLS-DA path search takes plain steps only.
+    if (plan.loop === "refit") return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan);
+    const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" }, plan);
+    const { summary, scores, outOfFold } = core.readClassSearch(search, last.components);
+    const curve = core.classCurves(classMetric, dataset.classes, outOfFold);
+    return {
+      ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings: leakWarnings(dataset, { split, foldIds, names }),
+      numFolds: summary.numFolds,
+      foldIds: Array.from(foldIds),
+      scoring,
+      components: last.components,
+      predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: outOfFold[last.components - 1], classes: summary.classes, className: dataset.className, components: last.components }),
+      score: scores[last.components - 1],
+      scores,
+      curve,
+      bestComponents: summary.bestNumComponents,
+      outOfFold,
+    };
+  }
+
+  /**
+   * crossValidateClasses for steps the engine's path search does not take (the
+   * smoothers section's): in every training fold the preprocessing is fitted
+   * on the training rows, as plsda().fit fits it, and PLS-DA with 1..components
+   * components (one fit per count: the first a components of a PLS fit do not
+   * depend on how many follow) classifies the held-out rows. Same result
+   * object, scored on all held-out rows together, as the engine's route.
+   *
+   * With missingX: "em" and no step before it every count has an imputation of
+   * its own, so only `components` is fitted: `scores`, `curve`,
+   * `bestComponents` and `outOfFold` are null, and `metrics` has the pooled
+   * accuracy, balancedAccuracy and mcc.
+   */
+  async function crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan) {
+    const last = template.steps[template.steps.length - 1];
+    const pre = template.steps.slice(0, -1);
+    const classes = classMetric(requireClasses(dataset, "PLS-DA cross-validation"), dataset.classes, "accuracy").classOrder;
+    checkInput(plan, dataset);
+    checkFlat(pre, dataset);
+    const numFolds = core.greatest(foldIds) + 1;
+    if (!plan.model.path) {
+      const labels = new Array(dataset.rows).fill(null);
+      const em = emLog(numFolds);
+      await refitFolds(template, dataset, foldDesign(foldIds), (p, test) => test.forEach((row, j) => (labels[row] = p.labels[j])), foldFailure(dataset, { split, foldIds, names }), null, em);
+      const metrics = nativeScores(dataset.classes, labels);
+      if (!Number.isFinite(metrics[scoring])) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");
+      return {
+        ...split,
+        ...(split.method === "groups" ? { foldNames: names } : {}),
+        warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings],
+        numFolds,
+        foldIds: Array.from(foldIds),
+        scoring,
+        components: last.components,
+        predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels, classes: classes.slice(), className: dataset.className, components: last.components }),
+        score: metrics[scoring],
+        scores: null,
+        curve: null,
+        bestComponents: null,
+        outOfFold: null,
+        curveNote: NO_CURVE,
+        metrics,
+        ...em.fields(),
+      };
+    }
+    const outOfFold = Array.from({ length: last.components }, () => new Array(dataset.rows).fill(null));
+    const em = emLog(numFolds);
+    await refitFolds(template, dataset, foldDesign(foldIds), (labels, test, _, a) => test.forEach((row, j) => (outOfFold[a - 1][row] = labels[j])), rethrow, {
+      plan,
+      counts: () => outOfFold.map((_, a) => a + 1),
+      // All counts are reported, so the largest decides before any is fitted.
+      tooMany({ rows, cols }, k) {
+        const limit = Math.min(rows, cols);
+        if (last.components <= limit) return;
+        throw new PatworksError(
+          "COMPONENTS_UNAVAILABLE",
+          `plsda() with ${last.components} components needs at least that many rows and variables in every training fold; fold ${k + 1} of ${numFolds} gives min(${rows}, ${cols}) = ${limit}.`,
+        );
+      },
+    }, em);
+    const curve = core.classCurves(classMetric, dataset.classes, outOfFold);
+    const scores = curve[scoring];
+    // As the engine's path search with errorAction "error": an undefined score cannot be ranked.
+    if (!scores.every(Number.isFinite)) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");
+    const ranked = tiedScores(scores, scoring);
+    let best = 0;
+    ranked.forEach((v, a) => v > ranked[best] && (best = a));
+    return {
+      ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings],
+      numFolds,
+      foldIds: Array.from(foldIds),
+      scoring,
+      components: last.components,
+      predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: outOfFold[last.components - 1], classes: classes.slice(), className: dataset.className, components: last.components }),
+      score: scores[last.components - 1],
+      scores: Float64Array.from(scores),
+      curve,
+      bestComponents: best + 1,
+      outOfFold,
+      ...em.fields(),
+    };
+  }
+
+  /**
+   * evaluate() for class predictions (of a classifier pipeline): the labels of
+   * `predictions` against dataset.classes, matched by row id. Returns n,
+   * accuracy, balancedAccuracy, mcc, the confusion matrix (counts, true
+   * classes in rows) with its classes, classRecall, classMcc, the
+   * classification report and one row per prediction { id, reference,
+   * predicted, correct }. options: weights (one per prediction, in
+   * predictions.ids order: every metric but the report is weighted),
+   * classOrder. A label null (or "", NaN) is "not assigned" (a strict SIMCA
+   * prediction): the metrics then compare the labels as text with "" as one
+   * more class, as PATworks scores SIMCA's string labels, and `notAssigned`
+   * counts them; predictions with a SIMCA `membership` also get
+   * `membershipReport` (every class model judged on its own).
+   */
+  async function evaluateClasses(dataset, predictions, options) {
+    if (options === null || typeof options !== "object" || Array.isArray(options) || ArrayBuffer.isView(options)) throw new PatworksError("INVALID_OPTION", "evaluate options must be an object.");
+    if (options.by !== undefined) throw new PatworksError("INVALID_OPTION", "Scoring by group is for numeric predictions; class predictions are scored as a whole.");
+    scoringOptions(options, ["weights", "classOrder"]);
+    if (!Array.isArray(predictions.ids) || !predictions.labels || typeof predictions.labels.length !== "number" || predictions.labels.length !== predictions.ids.length) {
+      throw new PatworksError("INVALID_OPTION", "Class predictions need ids and one label per id ({ ids, labels }, as predict() returns them).");
+    }
+    if (!predictions.ids.length) throw new PatworksError("EMPTY", "There are no predictions to score.");
+    requireEngine();
+    // (a boundary's labels: numbers, and no list of classes beside them)
+    if (!predictions.classes && Array.from(predictions.labels).every((label) => label === 1 || label === -1) && typeof dataset.classes?.[0] !== "number") {
+      throw new PatworksError(dataset.classes ? "INVALID_LABELS" : "NO_CLASSES", "These predictions say 1 for a sample inside a boundary and -1 for one outside. To count how many are right, give the samples the classes 1 (belongs inside) and -1, as numbers: pw.datasets.withClasses(dataset, labels).");
+    }
+    const classes = requireClasses(dataset, "Scoring class predictions");
+    const position = new Map(dataset.ids.map((id, i) => [id, i]));
+    const truth = predictions.ids.map((id) => {
+      if (!position.has(id)) throw new PatworksError("UNKNOWN_ID", `Prediction for "${id}" has no reference row.`);
+      return classes[position.get(id)];
+    });
+    const labels = Array.from(predictions.labels);
+    const weightKeys = Object.keys(options).filter((key) => ["weights", "sampleweights"].includes(key.toLowerCase()) && options[key] !== undefined);
+    if (weightKeys.length > 1) throw new PatworksError("INVALID_OPTION", `Give the weights once, not as ${weightKeys.join(" and ")}.`);
+    const weights = weightKeys.length ? options[weightKeys[0]] : undefined;
+    // Not assigned (a strict SIMCA label): scored as PATworks scores SIMCA's
+    // string labels, every label as text and "" one more (always wrong) class.
+    const unassigned = labels.filter(isUnassigned).length;
+    const [t, p, order] = unassigned ? unassignedAsText(truth, labels, options.classOrder) : [truth, labels, options.classOrder];
+    const scored = Object.fromEntries(
+      SCORINGS.map((metric) => [metric, classificationScore(t, p, { metric, weights, classOrder: order })]),
+    );
+    const details = scored.accuracy;
+    const membership = Array.isArray(predictions.membership) && Array.isArray(predictions.classes) && predictions.membership.length === labels.length;
+    return {
+      n: truth.length,
+      ...(unassigned || membership ? { notAssigned: unassigned } : {}),
+      accuracy: details.value,
+      balancedAccuracy: scored.balancedAccuracy.value,
+      mcc: scored.mcc.value,
+      classes: details.classOrder,
+      confusion: details.confusionMatrix,
+      classRecall: details.classRecall,
+      classMcc: details.classMcc,
+      ...(weights !== undefined ? { totalWeight: details.totalWeight, positiveWeightCount: details.positiveWeightCount } : {}),
+      report: classificationReport(truth, labels),
+      // SIMCA: every class model judged on its own (sensitivity = acceptance by the own class).
+      ...(membership ? { membershipReport: classificationReport(truth, predictions.membership, { classes: predictions.classes }) } : {}),
+      rows: predictions.ids.map((id, k) => ({ id, reference: truth[k], predicted: labels[k], correct: truth[k] === labels[k] })),
+    };
+  }
+
+  /** What crossValidate of a native classifier and of knnRegression() says of a failing fold: the rows that failed, then the error. */
+  const foldFailure = (dataset, folds) => (error, stage, k) => {
+    if (!(error instanceof PatworksError)) throw error;
+    throw new PatworksError(error.code, `${foldStage(dataset, folds, k, stage, true)}: ${error.message}`, error.details);
+  };
+
+  /** Accuracy, balanced accuracy and MCC of labels that may be "not assigned". */
+  function nativeScores(truth, labels) {
+    return Object.fromEntries(SCORINGS.map((m) => [m, nativeScore(truth, labels, m)]));
+  }
+
+  /**
+   * crossValidate for a simca(), knn() or discriminantAnalysis() pipeline,
+   * as PATworks' crossValidate: the whole pipeline refitted on the training
+   * rows of every fold, the held-out rows predicted. options: the split
+   * options of crossValidate and `scoring` ("accuracy", PATworks' default for
+   * classifiers; "balancedAccuracy", "mcc"). Returns the resolved split,
+   * `predictions` (out-of-fold labels; for SIMCA also strict, nearest,
+   * membership, rejected and ambiguous, in the classes of all rows), `score`
+   * (pooled over all held-out rows), `foldScores` and `meanScore`, and
+   * `metrics` (pooled accuracy, balancedAccuracy, mcc), and `scoring` (the
+   * metric of `score`). A strict SIMCA label null counts as wrong; for SIMCA
+   * the result also counts `notAssigned`, `rejected` (no class model accepts)
+   * and `ambiguous` (several do) out of fold, and warns when most rows are
+   * not assigned.
+   */
+  async function crossValidateNative(template, dataset, options, plan) {
+    const scoring = classScoring(options.scoring ?? "accuracy");
+    const names = dataset.groupNames();
+    const split = resolveSplit(dataset.rows, splitOnly(options), names.length);
+    const truth = requireClasses(dataset, `crossValidate of ${template.steps[template.steps.length - 1].op}()`);
+    checkInput(plan, dataset);
+    const foldIds = splitFoldIds(dataset, split, names);
+    const classes = classMetric(truth, truth, "accuracy").classOrder;
+    const held = {};
+    const foldScores = [];
+    const onFold = (p, test) => {
+      const parts = heldLabels(p, classes);
+      for (const [key, list] of Object.entries(parts)) test.forEach((row, j) => ((held[key] ??= new Array(dataset.rows).fill(null))[row] = list[j]));
+      foldScores.push(nativeScores(test.map((i) => truth[i]), parts.labels)[scoring]);
+    };
+    const em = emLog(core.greatest(foldIds) + 1);
+    await refitFolds(template, dataset, foldDesign(foldIds), onFold, foldFailure(dataset, { split, foldIds, names }), null, em);
+    const metrics = nativeScores(truth, held.labels);
+    const { counts, warnings } = unassignedHeld(template, held);
+    return {
+      ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings, ...warnings],
+      numFolds: core.greatest(foldIds) + 1,
+      foldIds: Array.from(foldIds),
+      scoring,
+      model: template.steps[template.steps.length - 1].op,
+      ...counts,
+      predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: held.labels, classes, className: dataset.className, model: template.steps[template.steps.length - 1].op, ...held }),
+      score: metrics[scoring],
+      foldScores: Float64Array.from(foldScores),
+      meanScore: foldScores.reduce((s, v) => s + v, 0) / foldScores.length,
+      metrics,
+      ...em.fields(),
+    };
+  }
+
+  /**
+   * crossValidate for a knnRegression() pipeline: refitted on every training
+   * fold (PATworks' crossValidate); returns the resolved split,
+   * `predictions` (out of fold) and `rmse` (the pooled RMSECV).
+   */
+  async function crossValidateNeighbors(template, dataset, options, plan) {
+    const names = dataset.groupNames();
+    const split = resolveSplit(dataset.rows, options, names.length);
+    checkInput(plan, dataset);
+    const foldIds = splitFoldIds(dataset, split, names);
+    const em = emLog(core.greatest(foldIds) + 1);
+    const values = await outOfFold(template, dataset, foldIds, foldFailure(dataset, { split, foldIds, names }), em);
+    const rmse = pooledRMSE(dataset.y, values);
+    return {
+      ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...groupSpellingWarnings(dataset, names), ...em.warnings],
+      numFolds: core.greatest(foldIds) + 1,
+      foldIds: Array.from(foldIds),
+      predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
+      rmse,
+      components: null,
+      ...em.fields(),
+    };
+  }
+
+  /**
+   * crossValidate of a cls() or pacls() pipeline: the whole pipeline is
+   * refitted on every training fold (preprocessing and model, a fixed
+   * library included) and predicts the held-out rows. Same result as
+   * crossValidate's, with components and bestComponents null and one-value
+   * rmsecv and rmsec (the RMSE of the model fitted on every row, on its rows).
+   */
+  async function crossValidateMixture(template, dataset, options, plan) {
+    const names = dataset.groupNames();
+    const split = resolveSplit(dataset.rows, options, names.length);
+    // The score needs the references, a fixed library or not.
+    checkInput(plan, dataset, { response: true });
+    checkFlat(template.steps.slice(0, -1), dataset);
+    const foldIds = splitFoldIds(dataset, split, names);
+    const em = emLog(core.greatest(foldIds) + 1);
+    const values = await outOfFold(template, dataset, foldIds, (error, stage, k) => {
+      const typed = error instanceof PatworksError ? error : mixtureError(error, "CV_FAILED");
+      throw new PatworksError(cvCode(typed.code), `${foldStage(dataset, { split, foldIds, names }, k, stage)}: ${typed.message}`, typed.details);
+    }, em);
+    const full = await template.fit(dataset);
+    let rmsec;
+    try {
+      rmsec = pooledRMSE(dataset.y, (await full.predict(dataset)).values);
+    } finally {
+      full.dispose();
+    }
+    const rmse = pooledRMSE(dataset.y, values);
+    return {
+      ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings],
+      numFolds: core.greatest(foldIds) + 1,
+      foldIds: Array.from(foldIds),
+      predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
+      rmse,
+      components: null,
+      rmsecv: Float64Array.of(rmse),
+      rmsec: Float64Array.of(rmsec),
+      bestComponents: null,
+      ...em.fields(),
+    };
+  }
+
+  /**
+   * Cross-validation by refitting `template` on every training fold: the
+   * out-of-fold predictions and their RMSE. Same split options, folds and
+   * warnings (grouped data split row-wise, group names alike) as
+   * crossValidate. These models, and pls() with missingX: "em", have no curve
+   * over component counts:
+   * rmsecv, rmsec and bestComponents are null.
+   */
+  async function refitCrossValidate(template, dataset, options, how) {
+    checkDataset(dataset, "crossValidate()");
+    const plan = workflowFolds(dataset, options, template);
+    checkInput(how, dataset);
+    const em = emLog(plan.numFolds);
+    const values = await outOfFold(template, dataset, plan.foldIds, refitFailure(dataset, plan), em);
+    const last = template.steps?.[template.steps.length - 1];
+    const warnings = plan.warnings.slice();
+    warnings.push(...groupSpellingWarnings(dataset, plan.names), ...em.warnings);
+    return {
+      ...plan.split,
+      ...(plan.split.method === "groups" ? { foldNames: plan.names } : {}),
+      warnings,
+      numFolds: plan.numFolds,
+      foldIds: Array.from(plan.foldIds),
+      predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
+      rmse: pooledRMSE(dataset.y, values),
+      components: last?.components ?? null,
+      rmsecv: null,
+      rmsec: null,
+      bestComponents: null,
+      ...(last?.op === "pls1" ? { curveNote: NO_CURVE } : {}),
+      ...em.fields(),
+    };
+  }
+
+  /** A dataset of row-major rows with a plain index axis (blocks, joined matrices); `responses`: { responseNames, responseUnits } of a `y` with a row of values for each. */
+  function matrixDataset(X, rows, cols, ids, y, name = "matrix", responses = null) {
+    return new Dataset({
+      name, axis: Float64Array.from({ length: cols }, (_, j) => j), axisName: "column", axisUnit: "index",
+      ...(responses ? { ...responses, Y: y } : { responseName: "y", responseUnit: "", y: y ? Float64Array.from(y) : new Float64Array(rows).fill(NaN) }), X: Float64Array.from(X),
+      ids: ids.slice(), roles: ids.map(() => "calibration"), sourceRows: ids.map((_, i) => i), source: {},
+    });
+  }
+
+  /** A block as { X (row-major Float64Array or array of rows), ids } or a Dataset. */
+  function blockOf(name, block) {
+    if (block instanceof Dataset) return { X: block.X, rows: block.rows, cols: block.cols, ids: block.ids.map(String), axis: block.axis, dataset: block };
+    if (!block || typeof block !== "object" || !("X" in block) || !("ids" in block)) {
+      throw regressorFailure("patworks:regression:InvalidBlocks", `Block "${name}" needs data and sample ids: a dataset, or { X, ids }.`);
+    }
+    const ids = Array.from(block.ids, (id) => {
+      if ((typeof id !== "string" && typeof id !== "number") || id === "" || (typeof id === "number" && !Number.isFinite(id))) {
+        throw regressorFailure("patworks:regression:InvalidSampleIDs", "Use non-empty text or finite numeric sample ids.");
+      }
+      return String(id);
+    });
+    let X;
+    let cols;
+    if (Array.isArray(block.X) && Array.isArray(block.X[0])) {
+      cols = block.X[0].length;
+      if (!block.X.every((r) => r.length === cols)) throw regressorFailure("patworks:regression:InvalidBlocks", `The rows of block "${name}" differ in length.`);
+      X = Float64Array.from(block.X.flat());
+    } else {
+      X = Float64Array.from(block.X);
+      cols = ids.length ? X.length / ids.length : 0;
+    }
+    const rows = Array.isArray(block.X) && Array.isArray(block.X[0]) ? block.X.length : ids.length;
+    if (rows !== ids.length || !Number.isInteger(cols)) throw regressorFailure("patworks:regression:SampleIDsMismatch", `Block "${name}": its ids must label every data row.`);
+    return { X, rows, cols, ids, axis: block.axis ? Float64Array.from(block.axis) : null, dataset: null };
+  }
+
+  function validateBlocks(blocks) {
+    if (!blocks || typeof blocks !== "object" || Array.isArray(blocks) || blocks instanceof Dataset || !Object.keys(blocks).length) {
+      throw regressorFailure("patworks:regression:InvalidBlocks", "Supply an object of named spectral blocks, e.g. { nir, raman }.");
+    }
+    const parsed = {};
+    for (const [name, block] of Object.entries(blocks)) {
+      const b = blockOf(name, block);
+      if (new Set(b.ids).size !== b.ids.length) throw regressorFailure("patworks:regression:DuplicateSampleIDs", "Sample identifiers must be unique within each block.");
+      if (!b.ids.length) throw regressorFailure("patworks:regression:InvalidSampleIDs", "Use a nonempty numeric or text identifier vector.");
+      parsed[name] = b;
+    }
+    return parsed;
+  }
+
+  /** PATworks' alignedBlocks: the requested ids each block holds (strict: all of them), and the rows of each block for them, as a dataset with its columns and groups. */
+  function alignBlocks(parsed, names, requested, join) {
+    let retained = requested.slice();
+    for (const name of names) {
+      const ids = new Set(parsed[name].ids);
+      if (join === "strict" && (parsed[name].ids.length !== requested.length || !requested.every((id) => ids.has(id)))) {
+        throw regressorFailure("patworks:regression:SampleIDsMismatch", "Strict block alignment requires matching sample sets.");
+      }
+      retained = retained.filter((id) => ids.has(id));
+    }
+    if (!retained.length) throw regressorFailure("patworks:regression:SampleIDsMismatch", "The blocks have no common samples.");
+    const parts = names.map((name) => {
+      const b = parsed[name];
+      const position = new Map(b.ids.map((id, i) => [id, i]));
+      const rows = retained.map((id) => position.get(id));
+      if (b.dataset) return b.dataset.take(rows);
+      const X = new Float64Array(rows.length * b.cols);
+      rows.forEach((i, k) => X.set(b.X.subarray(i * b.cols, (i + 1) * b.cols), k * b.cols));
+      return new Dataset({ ...matrixDataset(X, rows.length, b.cols, retained, null, name), ...(b.axis ? { axis: b.axis } : {}) });
+    });
+    return { parts, retained };
+  }
+
+  /**
+   * The references that `what` is given, and the ids of their rows: `y` with
+   * `sampleIds` (default: the ids of the first block), or those of the first
+   * block, a dataset. `response` is null where there are none, else row by row
+   * with `cols` values each, of the responses `names`, where these are known.
+   */
+  function blockReferences(parsed, { y, sampleIds, responseNames, responseUnits }, what) {
+    const first = Object.values(parsed)[0];
+    if (y === undefined && sampleIds !== undefined) throw new PatworksError("INVALID_OPTION", `${what}: sampleIds are the ids of the rows of y; give y too.`);
+    const ids = sampleIds !== undefined ? Array.from(sampleIds, String) : y instanceof Dataset ? y.ids : first.ids;
+    const source = y ?? first.dataset;
+    if ((source ?? null) === null || (y === undefined && source.Y.every(Number.isNaN))) return { ids, response: null };
+    const { values: response, cols } = source instanceof Dataset ? { values: source.Y, cols: source.responseNames.length } : hasColumns(source) ? responseMatrix(source, "y") : { values: Float64Array.from(source), cols: 1 };
+    if (response.length !== ids.length * cols) throw regressorFailure("patworks:regression:ResponseSize", "Responses must have one row per sample id.");
+    if (new Set(ids).size !== ids.length) throw regressorFailure("patworks:regression:DuplicateSampleIDs", "Sample identifiers must be unique.");
+    if (responseNames !== undefined && [responseNames].flat().length !== cols) throw new PatworksError("INVALID_OPTION", `${what}: responseNames needs a name for each of the ${cols} column${cols > 1 ? "s" : ""} of y; got ${shown(responseNames)}.`);
+    const names = responseNames ?? (cols > 1 ? source.responseNames : undefined);
+    return { ids, response, cols, names, units: responseUnits ?? (cols > 1 ? source.responseUnits : undefined) };
+  }
+
+  /** An error of the steps of the block `name`: one that names no sample says which block it is. */
+  function blockError(error, name, fallback, ids) {
+    const e = regressorError(error, fallback, { ids });
+    return e.details?.ids ? e : new PatworksError(e.code, `Block "${name}": ${e.message}`, e.details);
+  }
+
+  /** What the steps of a block say, with its name. */
+  const saidOfBlock = (name, texts) => texts.map((text) => `Block "${name}": ${text}`);
+
+  async function fitMultiBlock(o, blocks, given = {}) {
+    const parsed = validateBlocks(blocks);
+    const names = Object.keys(parsed);
+    onlyOptions("fit()", given, ["y", "sampleIds", "responseNames", "responseUnits"]);
+    const { ids, response, cols: q, names: called, units } = blockReferences(parsed, given, "fit(blocks, { y, sampleIds })");
+    if (!response) throw new PatworksError("INVALID_OPTION", "fit(blocks, { y }) needs the responses y (or a first block that is a dataset with references).");
+    const { parts, retained } = alignBlocks(parsed, names, ids, o.join);
+    const position = new Map(ids.map((id, i) => [id, i]));
+    const yAligned = partOfY(response, q, retained.map((id) => position.get(id)), [...Array(q).keys()]);
+    if (retained.length < 2) throw regressorFailure("patworks:regression:TooFewSamples", "At least two aligned calibration samples are required.");
+    const unknown = Object.keys(o.preprocessing).filter((name) => !names.includes(name));
+    if (unknown.length) throw regressorFailure("patworks:regression:BlockNamesMismatch", `Preprocessing names must refer to actual blocks (${unknown.join(", ")}).`);
+    /** The references of several responses, as a dataset has them; null of one. */
+    const responses = q > 1 ? { responseNames: called ?? Array.from({ length: q }, (_, j) => `y${j + 1}`), ...(units === undefined ? {} : { responseUnits: units }) } : null;
+    const plan = responses && planOf(o.estimator, "multiBlockRegressor");
+    if (plan?.model.response === "none") throw refused(predictsOne(plan.model, responses.responseNames));
+    const fittedBlocks = [];
+    const joined = [];
+    try {
+      names.forEach((name, b) => {
+        const part = parts[b];
+        const steps = o.preprocessing[name] ?? [step("StandardScaler", { WithStd: false })];
+        const ds = new Dataset(responses ? { ...withoutReferences(part), ...responses, Y: yAligned } : withY(part, yAligned));
+        let prepared;
+        try {
+          prepared = fitPreprocessing(steps, ds, resolvePlan(steps, "multiBlockRegressor", { responses: responses?.responseNames }).response);
+        } catch (error) {
+          throw blockError(error, name, "FIT_FAILED", retained);
+        }
+        let scale = 1;
+        if (o.blockScaling === "unit-variance") {
+          // sqrt(sum(var(processed, 0, 1))): the block's total standard deviation.
+          const n = retained.length;
+          let total = 0;
+          for (let j = 0; j < prepared.cols; j++) {
+            let mean = 0;
+            for (let i = 0; i < n; i++) mean += prepared.X[i * prepared.cols + j];
+            mean /= n;
+            let ss = 0;
+            for (let i = 0; i < n; i++) ss += (prepared.X[i * prepared.cols + j] - mean) ** 2;
+            total += ss / (n - 1);
+          }
+          if (Math.sqrt(total) > 0) scale = Math.sqrt(total);
+        }
+        fittedBlocks.push({ name, steps, handle: prepared.handle, width: part.cols, outCols: prepared.cols, scale, axis: parsed[name].axis?.slice() ?? null });
+        joined.push(Float64Array.from(prepared.X, (v) => v / scale));
+      });
+    } catch (error) {
+      fittedBlocks.forEach((b) => b.handle?.free());
+      throw regressorError(error, "FIT_FAILED");
+    }
+    const width = fittedBlocks.reduce((t, b) => t + b.outCols, 0);
+    const matrix = joinColumns(joined, fittedBlocks.map((b) => b.outCols), retained.length);
+    let model;
+    try {
+      model = await o.estimator.fit(matrixDataset(matrix, retained.length, width, retained, yAligned, "joined blocks", responses));
+    } catch (error) {
+      fittedBlocks.forEach((b) => b.handle?.free());
+      throw error;
+    }
+    return new FittedMultiBlock(o, fittedBlocks, model, retained, width);
+  }
+
+  function joinColumns(parts, widths, rows) {
+    const total = widths.reduce((t, w) => t + w, 0);
+    const out = new Float64Array(rows * total);
+    for (let i = 0; i < rows; i++) {
+      let offset = 0;
+      parts.forEach((part, b) => {
+        out.set(part.subarray(i * widths[b], (i + 1) * widths[b]), i * total + offset);
+        offset += widths[b];
+      });
+    }
+    return out;
+  }
+
+  class FittedMultiBlock {
+    #says;
+    constructor(options, blocks, model, retained, width) {
+      this.modelType = "MultiBlockRegressor";
+      this.options = options;
+      this.blocks = blocks;
+      this.model = model;
+      this.blockNames = blocks.map((b) => b.name);
+      this.blockWidths = blocks.map((b) => b.width);
+      this.blockScale = Float64Array.from(blocks, (b) => b.scale);
+      this.trainingSampleIds = retained.slice();
+      this.numFeaturesIn = width;
+      if (model.responseNames) Object.assign(this, responsesOf(model));
+      this.#says = { warnings: [...blocks.flatMap(({ name, handle }) => saidOfBlock(name, filterWarnings(handle))), ...(model.warnings ?? [])], doubts: doubtsOf(model) };
+    }
+
+    /** What the steps of the blocks and the model said of the fit. */
+    get warnings() {
+      return this.#says.warnings.slice();
+    }
+
+    /** Why its numbers may be far off, as the model has it: see doubtsOf. */
+    get doubts() {
+      return this.#says.doubts.slice();
+    }
+
+    /** The joined, preprocessed (and block-scaled) matrix of `blocks`: { X, rows, cols, ids }, and `warnings` where the steps have something to say of these rows. */
+    transform(blocks) {
+      if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
+      const parsed = validateBlocks(blocks);
+      const given = Object.keys(parsed);
+      if (given.length !== this.blockNames.length || !given.every((n) => this.blockNames.includes(n))) {
+        throw regressorFailure("patworks:regression:BlockNamesMismatch", "Prediction needs the same named blocks.");
+      }
+      const requested = parsed[given[0]].ids;
+      const { parts, retained } = alignBlocks(parsed, this.blockNames, requested, this.options.join);
+      const warnings = [];
+      const joined = this.blocks.map((b, k) => {
+        if (parts[k].cols !== b.width) throw regressorFailure("patworks:regression:BlockFeatureMismatch", "Each block must preserve its calibration feature count.");
+        let X = parts[k].X;
+        if (b.handle) {
+          try {
+            X = Float64Array.from(chainRows(b.handle, X, parts[k]));
+            saidOfBlock(b.name, rowWarnings(b.handle)).forEach((text) => warnings.push(text));
+          } catch (error) {
+            // The engine numbers the aligned rows, which are the retained ids.
+            throw blockError(error, b.name, "PREDICT_FAILED", retained);
+          }
+        }
+        return Float64Array.from(X, (v) => v / b.scale);
+      });
+      return { X: joinColumns(joined, this.blocks.map((b) => b.outCols), retained.length), rows: retained.length, cols: this.numFeaturesIn, ids: retained, ...(warnings.length && { warnings }) };
+    }
+
+    /** Predictions of `blocks`, in the order of the first given block's ids: { ids, values }, and `warnings` as predict() of a pipeline; of several responses all that such a pipeline gives. */
+    async predict(blocks) {
+      const m = this.transform(blocks);
+      const p = await this.model.predict(matrixDataset(m.X, m.rows, m.cols, m.ids, null, "joined blocks"));
+      const warnings = [...(m.warnings ?? []), ...(p.warnings ?? [])];
+      if (this.responseNames) return predictionsOf(m.ids, p.values, this, warnings);
+      return { ids: m.ids, values: p.values, ...(warnings.length && { warnings }) };
+    }
+
+    /**
+     * PATworks' diagnostics(BLOCKS, Y): the predictions of `blocks` against
+     * their references: { ids, values, residuals (reference - prediction),
+     * metrics (as evaluate(): rmse, mae, bias, r2, ...) }. `y` and `sampleIds`
+     * as in fit(): by default the references of the first block. residuals and
+     * metrics are null without any; a sample that lacks its own is refused. Of
+     * several responses, matched by name where `y` has names, residuals are row by
+     * row and metrics a list with { response, rmse, ... } for each.
+     */
+    async diagnostics(blocks, options = {}) {
+      onlyOptions("diagnostics()", options, ["y", "sampleIds", "responseNames"]);
+      return this.#judged(blocks, blockReferences(validateBlocks(blocks), options, "diagnostics(blocks, { y, sampleIds })"));
+    }
+
+    /** R² of the predictions of `blocks` (PATworks' score), of several responses their mean; `y` and `sampleIds` as in diagnostics(). */
+    async score(blocks, options = {}) {
+      onlyOptions("score()", options, ["y", "sampleIds", "responseNames"]);
+      const source = blockReferences(validateBlocks(blocks), options, "score(blocks, { y, sampleIds })");
+      if (!source.response) throw new PatworksError("MISSING_RESPONSES", "score(blocks, { y }) needs the responses y (or a first block that is a dataset with references). (patworks:estimator:MissingResponses)", { id: "patworks:estimator:MissingResponses" });
+      const { metrics } = await this.#judged(blocks, source);
+      return [metrics].flat().reduce((sum, { r2 }) => sum + r2, 0) / [metrics].flat().length;
+    }
+
+    async #judged(blocks, { ids: rows, response, cols, names }) {
+      const mine = this.responseNames;
+      const q = mine?.length ?? 1;
+      if (response && !mine && names?.length > 1) throw oneBeside("y", names, "the model predicts");
+      if (response && cols !== q && !(mine && names)) throw regressorFailure("patworks:regression:ResponseSize", `Expected ${q} response columns${mine ? ` (${mine.join(", ")})` : ""}, received ${cols}.`);
+      const places = response && (mine && names ? responsePositions({ responseNames: names }, mine) : [...Array(q).keys()]);
+      const { ids, values, warnings } = await this.predict(blocks);
+      const said = { ...(mine && { rows: ids.length, cols: q, ...responsesOf(this) }), ...(warnings && { warnings }) };
+      if (!response) return { ids, values, residuals: null, metrics: null, ...said };
+      const position = new Map(rows.map((id, i) => [id, i]));
+      const unknown = ids.filter((id) => !position.has(id));
+      if (unknown.length) throw regressorFailure("patworks:regression:SampleIDsMismatch", `Every aligned sample id must be among the sampleIds of y; these are not: ${unknown.join(", ")}.`);
+      const reference = partOfY(response, cols, ids.map((id) => position.get(id)), places);
+      const missing = ids.filter((_, i) => !reference.slice(i * q, (i + 1) * q).every(Number.isFinite));
+      if (missing.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${missing.join(", ")}. Leave them out of the blocks.`, { ids: missing, id: "MATLAB:validators:mustBeFinite" });
+      const own = (list, j) => list.filter((_, k) => k % q === j);
+      const metrics = mine ? mine.map((response, j) => ({ response, ...scoreResponse(own(reference, j), own(values, j)) })) : scoreResponse(reference, values);
+      return { ids, values, residuals: reference.map((v, i) => v - values[i]), metrics, ...said };
+    }
+
+    /** Release the engine's copies of the steps and the model. */
+    dispose() {
+      for (const b of this.blocks) {
+        b.handle?.free();
+        b.handle = null;
+      }
+      this.model?.dispose();
+      this.model = null;
+    }
+  }
+
   return { preprocessed, gridSearch, randomSearch, plsPathSearch, plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, bootstrapPLS, bootstrapPCA,
+    crossValidateClasses, crossValidateMixture, crossValidateNative, crossValidateNeighbors, evaluateClasses, fitMultiBlock, refitCrossValidate, scoredClassCV,
     engineRows, heldFields, planFailure, planRecord, refittedHeld, scoreHeld, searchPlan, splitFailure };
 }

@@ -364,6 +364,11 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("plsdaPathSearch()", (fresh) => [[[], [fresh.snv()]], [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.plsdaPathSearch);
   await first("bootstrapPLS()", (fresh) => [fresh.pipeline(fresh.snv(), fresh.pls({ components: 2 })), scans(fresh), { numBootstraps: 50, seed: 3 }], (fresh) => (...args) => fresh.bootstrapPLS(...args).then(({ seconds: _, ...result }) => result));
   await first("bootstrapPCA()", (fresh) => [{ components: 2, steps: [fresh.snv()] }, scans(fresh), { numBootstraps: 50, seed: 3 }], (fresh) => (...args) => fresh.bootstrapPCA(...args).then(({ seconds: _, ...result }) => result));
+  const sorted = (d) => new d.constructor({ ...d, classes: d.ids.map((_, i) => (i % 3 ? "a" : "b")), className: "kind" });
+  for (const model of ["knn", "knnRegression", "lssvm"]) await first(`crossValidate() of ${model}()`, (fresh) => [fresh.pipeline(fresh.snv(), fresh[model]({})), sorted(scans(fresh)), { foldIds: folds() }], (fresh) => fresh.crossValidate);
+  await first("crossValidate() of plsda()", (fresh) => [fresh.pipeline(fresh.snv(), fresh.plsda({ components: 2 })), sorted(scans(fresh)), { foldIds: folds() }], (fresh) => fresh.crossValidate);
+  await first("evaluate() of classes", (fresh) => { const d = sorted(scans(fresh)); return [d, { ids: d.ids.slice(), labels: d.classes.map((one, i) => (i % 5 ? one : "a")) }, { weights: source.y.map((_, i) => 1 + (i % 2)) }]; }, (fresh) => fresh.evaluate);
+  await first("fit() of a multiBlockRegressor()", (fresh) => [{ a: scans(fresh), b: scans(fresh) }], (fresh) => async (blocks) => { const model = await fresh.multiBlockRegressor().fit(blocks); return [model.model.coef, (await model.predict({ a: scans(fresh), b: scans(fresh) })).values]; });
   // explain.js
   await first("predictionGateway()", async (fresh) => [await fitted(fresh), { response: 0 }], (fresh) => (...args) => fresh.predictionGateway(...args).then(({ provenance }) => provenance));
   await first("permutationImportance()", async (fresh) => [await fitted(fresh), scans(fresh), { variableGroups: [[0, 1], [4]], numRepeats: 2 }], (fresh) => fresh.permutationImportance);
