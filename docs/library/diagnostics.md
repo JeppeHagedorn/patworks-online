@@ -5,7 +5,7 @@
 - Title: PCA
 - Stage: explore
 - Purpose: Finds the main directions in the spectra: scores, loadings, T² and Q.
-- Use it when: You look at new spectra for the first time: do samples form groups, follow the batches or the order of measuring, or lie alone? Look at components 1 and 2, then at the next ones; point at a sample to see its name, T² and Q. No reference value is used. In a script pw.pca gives the loadings too, and can stand in front of a classifier.
+- Use it when: You look at new spectra for the first time: do samples form groups, follow the batches or the order of measuring, or lie alone? Look at components 1 and 2, then at the next ones; point at a sample to see its name, T² and Q. No reference value is used. In a script pw.pca gives the loadings too, with the limits of T² and Q in its diagnostics, and can stand in front of a classifier.
 - Not when: You want to predict: the components follow what varies most, not the content. In beer from 400 to 2250 nm, after SNV, the first holds 90 % of the variation, and its correlation with the extract is 0.16. Use PLS. Samples that lie together in two components can be far apart in the others or in Q. One odd sample can make a component of its own. What you see depends on the preprocessing. The sign of a component means nothing; another program may turn the plot over.
 - Also called: principal component analysis, scores, loadings, explore, score plot, explained variance, clusters, scree plot, loadings plot, biplot, number of components
 - Needs: nothing
@@ -202,7 +202,7 @@ print(`not in the PCA: ${count} of ${cal.rows} outside the ellipse of components
 - Title: T² and Q at every component count
 - Stage: explore
 - Purpose: Gives T² and Q of every sample with 1, 2, 3, ... components of one fitted model.
-- Use it when: You want to see what each component does to the samples. Q of one sample drops at once and its T² jumps: that component describes this sample alone. Q of new spectra stays high while it falls in the calibration: more components no longer help them. test takes such spectra, best samples that were left out of the fit. A model of several responses has one T² and Q for all of them.
+- Use it when: You want to see what each component does to the samples. Q of one sample drops at once and its T² jumps: that component describes this sample alone. Q of new spectra stays high while it falls in the calibration: more components no longer help them. test takes such spectra, best samples that were left out of the fit. A model of several responses has one T² and Q for all of them; a fitted pw.pca gives the same.
 - Not when: You choose the number of components: take the error of the cross-validation. Its limits are the 95th percentile of the samples of the fit, so about 5 % of these are always above them. Of 40 beers left out, 15 are above that of Q with 4 components and 31 with 10; above the limit of the outlier plot, which lies higher, 7 with 4. For new samples take a limit from many samples that were left out, as in the example: one odd sample moves it far.
 - Also called: number of components, overfitting, q, t2, spe, path, latent variables, outlier limits, how many components, number of factors, lv, lvs, rank, model complexity
 - Needs: response

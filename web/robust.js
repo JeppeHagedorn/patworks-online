@@ -391,7 +391,7 @@ export function functions({
           const model = fitted(step, input);
           try {
             const { scoreDistance, orthogonalDistance, ...details } = learned(model, input.dataset.ids);
-            return { transform: (X, rows) => ofRows(rows, () => model.transform(X, rows)), transformed: model.scores, names: namesOf(step.numComponents), details, free: () => model.free() };
+            return { transform: (X, rows) => ofRows(rows, () => model.transform(X, rows)), transformed: model.scores, names: namesOf(step.numComponents), details, fitted: (data) => new FittedRobustPca(step, model, data), free: () => model.free() };
           } catch (error) {
             model.free();
             throw error;

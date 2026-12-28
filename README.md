@@ -1442,6 +1442,19 @@ out along the mean spectrum would pass. An `mlr()` pipeline has no scores or X r
 statistics are those of its PLS model of the class indicators, as PATworks'
 detectors read a `PLSDA`: of the spectra, not of the classes.
 
+A fitted `pw.pca()` has the same in its `diagnostics()`, beside the scores and
+the residuals: `limits`, `rows`, `dmodx`. So have `pw.fitSteps([...])` that end in
+a PCA of any kind, asked with the spectra as they were before the first step
+(PATworks' detectors take such a pipeline). There `{ calibration: rows }` takes
+the limits of Q and DModX from other rows than those of the fit, and
+`{ meanCentered: false }` gives DModX the degree of freedom that a model without
+a centre does not use. Checked on PATworks' own 13 cases of a PCA (`OutliersReferenceTest`,
+with rows apart for the limits), on beer against scikit-learn and SciPy
+(4·10⁻¹⁴ at most), on the closed forms of `AuditNumericsFixesTest`, and against
+a `pcr()` of the same spectra (`tools/check_models.mjs`). The first question of a
+model of 786 × 2729 spectra takes about 1.5 s (Node, a shared machine), as the
+limit of Q needs the eigenvalues of all residuals; later ones use it again.
+
 These port `patworks.outliers.HotellingT2`, `QResiduals`, `DModX` and
 `Leverage`, with PATworks' departures from the chemotools originals. All
 28 PCA, PLS and PLS-DA cases of PATworks' `OutliersReferenceTest` (one and two
@@ -1531,8 +1544,8 @@ const ellipse = await pw.scoreEllipse(path.calibration.scores, { components: [1,
   rows) as descriptive limits. A count beyond the stable components or with
   a zero score variance is NaN with its reason. With `fittedImputerStep()`
   first, NaN spectra of any cohort are filled by it. A model of several
-  responses has one Q and T² for all. PCA models have the raw
-  binding `PcaModel.latentDiagnostics`.
+  responses has one Q and T² for all. A fitted `pw.pca()` has the method
+  too, and so have fitted steps that end in one.
 - `pw.scoreEllipse(scores, { components, confidence, points, numVertices })`
   (`patworks.outliers.scoreEllipse`): the new-row T² limit of one or two
   score columns (1-based), k(n² − 1)/(n(n − k)) F⁻¹(c; k, n − k), its
@@ -3006,7 +3019,12 @@ pca.numComponentsFitted; pca.explainedVarianceRatio; pca.noiseVariance; pca.comp
 await pw.pca({ numComponents: 3, whiten: true, solver: "covariance_eigh" }).fit(cal); // or "full" (default), "auto"
 const t = await pca.transform(test);          // { ids, scores (rows x A), columns, warnings }; transformLatent: raw
 await pca.inverseTransform(t.scores);         // { X, rows, cols, axis }; the numbers or a list of rows, not t itself
-await pca.diagnostics(test);                  // scores, reconstruction, residuals, qResiduals, hotellingT2
+const judged = await pca.diagnostics(test);   // scores, reconstruction, residuals, qResiduals, hotellingT2, dmodx
+judged.limits; judged.rows;                   // of T², Q and DModX, and each sample against them, as of a pls() pipeline
+await pca.diagnostics();                      // the calibration samples, as the model's own
+await pca.latentDiagnostics(undefined, { test });             // Q and T² with 1, 2, ... components
+const steps = await pw.fitSteps([pw.snv(), pw.pca({ numComponents: 3 })], cal);
+await steps.diagnostics(test);                // the same of steps that end in a PCA; test as it was measured
 await pca.modelContributions(test);           // as fitted.modelContributions() of a pls() pipeline
 // Missing values: EM imputation of calibration gaps, TSR / PMP scores of new rows with gaps.
 const em = await pw.pca({ numComponents: 4, missingX: "em" }).fit(gappedCal);  // NaN in X
@@ -3273,7 +3291,7 @@ residual; no T² or Q, so every archetype is "not-assessed").
 `modelContributions(dataset, { class })` of a simca() pipeline splits that
 class PCA's Q and T² (class-centred, or autoscaled with `scale: true`).
 
-Checked by `tools/check_models.mjs` (131 checks) against PATworks' own
+Checked by `tools/check_models.mjs` against PATworks' own
 values, `models_patworks.json` (`tools/extract_models_fixtures.py`, pinned to
 004e1f4): the NumPy NIPALS XWeights and VIP of all four algorithms
 (AbsTol 1e-10, as PLSVIPAlgorithmTest; measured below 1e-14), SIMPLS and

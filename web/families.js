@@ -1,10 +1,12 @@
 // What the families of methods made from wave 12 on share: preprocessing with a
-// step of theirs in it, and their fitted classifier. patworks.js loads this
-// file with the first model or step of one of them, beside that family's own
-// file and the engine's third module (pkg/patworks_more). No DOM.
+// step of theirs in it, and their fitted classifier; and what a PCA of any kind
+// says of T², Q and DModX, alone or at the end of fitted steps. patworks.js
+// loads this file with the first model or step of one of them, beside that
+// family's own file and the engine's third module (pkg/patworks_more), or with
+// the first pca(). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, requireFinite, resolvedLater, rowsApart, answerNames, asksFor, severalPart, withheld, withY, applySteps, checkConfidence, columnsAfter, fittedPca, modelsCall, outlierRow, shown, undefinedLimits }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -182,7 +184,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
           if (layout.axis || !/patworks:(data:SpectralAxis|preprocessing:NoAxis)/.test(error?.message)) throw error;
           throw new PatworksError(error.code, `${error.message} The columns that reach it were computed by ${steps[at - 1].op} and stand at no wavelength: put it before that step.`, error.details);
         }
-        parts.push({ at, op: made.op, codes: made.codes, width: made.cols, axis, handle: made.handle, before: layout });
+        parts.push({ at, steps: engines, op: made.op, codes: made.codes, width: made.cols, axis, handle: made.handle, before: layout });
         layout = through(layout, made);
         data = new Dataset({ ...data, X: made.X, axis: Float64Array.from(layout.axis ?? new Float64Array(made.cols).fill(NaN)) });
       }
@@ -238,6 +240,33 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       return this.#through(X, rows, codes, dataset);
     }
 
+    /** Whether the last step is one whose model is worth a question of its own: a PCA of any kind. */
+    get endsInModel() {
+      const { op, handle, steps } = this.#parts.at(-1);
+      return op ? Boolean(handle.fitted) : declared(steps.at(-1)).item === "pca";
+    }
+
+    /** That model: `fitted(rows)` makes it of the rows that reach it, which `before` gives (null: nothing comes before), and `columns` says what stands at them. */
+    ending() {
+      const [last, parts] = [this.#parts.at(-1), this.#parts.slice(0, -1)];
+      let chain = null;
+      let { before: columns } = last;
+      let fitted = last.handle.fitted;
+      if (!last.op) {
+        const model = last.handle.lastScores();
+        chain = last.handle.beforeScores();
+        if (last.steps.length > 1) {
+          parts.push({ ...last, handle: chain });
+          columns = through(columns, columnsAfter(chain, { axis: last.axis }));
+        }
+        fitted = (rows) => fittedPca(last.steps.at(-1), model, rows);
+      }
+      const { axis, features } = columns;
+      const before = parts.length ? new FittedChain(parts, columns, { X: null, cols: (features ?? axis).length, groups: this.prepGroupNames ?? [] }, this.#answer) : null;
+      if (before) before.copied = chain;
+      return { before, columns, fitted, copied: Boolean(chain) };
+    }
+
     /** One list of the engine's chains (JSON), its columns those of the data. */
     #listed(name) {
       const all = this.#parts.flatMap(({ op, handle, before }) => {
@@ -272,6 +301,101 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     free() {
       for (const { handle } of this.#parts.splice(0)) handle.free?.();
     }
+  }
+
+  // ---------------------------------------------- the model that steps end in
+
+  const OUTLIER_LIMITS = ["t2", "t2Calibration", "q", "qChiSquare", "qPercentile", "dmodx"];
+  /**
+   * HotellingT2, QResiduals and DModX of a PCA in any form and of a rotated
+   * model, for its diagnostics(dataset, options). `own`: its calibration rows as
+   * it sees them, { X, rows, ids }; `rowsOf(dataset)`: the X of others;
+   * `limitsOf(X, rows, meanCentered, confidence)`: the engine's outlierLimits.
+   * Gives `rows`, what is to be scored, and judge(found): the limits and a row for
+   * each of the spectra whose Q and T² the engine `found`. The limits of the own
+   * rows are kept, so that other data are judged quickly.
+   */
+  function outlierJudge(fitted, own, rowsOf, limitsOf) {
+    const kept = new Map();
+    return (dataset, options, more = []) => {
+      onlyOptions("diagnostics()", options, ["confidence", "cohort", "calibration", "meanCentered", ...more]);
+      const { confidence = 0.95, cohort = "new", calibration = null, meanCentered = true, missingX } = options;
+      checkConfidence(confidence);
+      if (cohort !== "new" && cohort !== "calibration") throw new PatworksError("INVALID_OPTION", `cohort must be "new" or "calibration"; got ${shown(cohort)}.`);
+      if (typeof meanCentered !== "boolean") throw new PatworksError("INVALID_OPTION", `meanCentered must be true or false; got ${shown(meanCentered)}.`);
+      dataset ??= null;
+      const isOwn = dataset === null || cohort === "calibration";
+      if (isOwn && calibration !== null) throw new PatworksError("INVALID_OPTION", "calibration gives other rows for the limits of Q and DModX to come from; the model's own rows are compared with the limits that they set themselves. Leave it out, or give the rows to be judged as new ones.");
+      if (isOwn && missingX !== undefined) throw new PatworksError("INVALID_OPTION", "missingX of diagnostics() is for new rows; the calibration rows are scored with their gaps imputed.");
+      let rows = own;
+      if (dataset !== null) {
+        const X = rowsOf(dataset);
+        if (!isOwn) rows = { X, rows: dataset.rows, ids: dataset.ids };
+        else if (dataset.rows !== own.rows || dataset.ids.some((id, i) => id !== own.ids[i]) || X.some((v, i) => v !== own.X[i])) {
+          throw new PatworksError("NOT_CALIBRATION", 'cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra); leave the dataset out for them.');
+        }
+      }
+      const from = calibration === null ? own : { X: rowsOf(calibration), rows: calibration.rows };
+      if (calibration !== null) requireFinite(calibration);
+      const judge = ({ qResiduals, hotellingT2, residuals }) => {
+        const key = `${confidence} ${meanCentered}`;
+        const numbers = (from === own && kept.get(key)) || modelsCall("DIAGNOSTICS_FAILED", () => limitsOf(from.X, from.rows, meanCentered, confidence));
+        if (from === own) kept.set(key, numbers);
+        const limits = Object.fromEntries(OUTLIER_LIMITS.map((name, k) => [name, numbers[k]]));
+        // DModX.m: the residual variance of a row over that of the calibration rows; these with their correction (Workset).
+        const [sse, ofVariables, ofSamples, n] = numbers.slice(OUTLIER_LIMITS.length);
+        const workset = isOwn ? (ofSamples > 0 ? Math.sqrt(n / ofSamples) : NaN) : 1;
+        const width = residuals.length / rows.rows;
+        const counts = rows.ids.map((_, i) => (missingX === "error" || isOwn ? 0 : residuals.subarray(i * width, (i + 1) * width).filter(Number.isNaN).length));
+        const judged = rows.ids.map((id, i) => outlierRow(id, isOwn, hotellingT2[i], qResiduals[i], Math.sqrt(qResiduals[i] / ofVariables / (sse / (ofSamples * ofVariables))) * workset, limits, counts[i]));
+        const warnings = undefinedLimits({ components: fitted.numComponentsFitted ?? fitted.numComponents, numSamples: fitted.numSamples, calibration: from }, limits, isOwn);
+        return { dmodx: Float64Array.from(judged, (row) => row.dmodx), confidence, components: fitted.numComponentsFitted ?? fitted.numComponents, cohort: isOwn ? "calibration" : "new", limits, rows: judged, warnings };
+      };
+      return { ...rows, missingX, judge };
+    };
+  }
+
+  /**
+   * diagnostics(), latentDiagnostics() and modelContributions() of the model
+   * that fitted `steps` end in, a PCA of any kind, for datasets as they were
+   * before the first step. `handle`: the fitted chain; `fittedOn`: the rows of
+   * its fit, which set the limits; `scores()`: copies of the engine's PCA and
+   * of the steps before it; `check(dataset)` refuses what the steps cannot take.
+   */
+  function modelOfSteps(handle, steps, fittedOn, scores, check) {
+    let own = [];
+    const engines = () => {
+      const { preprocessor: before, model } = scores();
+      own = [before];
+      const columns = before ? columnsAfter(before, fittedOn) : { kept: Array.from(fittedOn.axis, (_, j) => j), axis: Array.from(fittedOn.axis), features: null };
+      return { before, columns, fitted: (rows) => fittedPca(steps.at(-1), model, rows), copied: true };
+    };
+    const { before, columns, fitted, copied } = handle.ending ? handle.ending() : engines();
+    /** `dataset` as it reaches the last step. */
+    const seen = (dataset) => {
+      if (dataset === undefined || dataset === null) return undefined;
+      check(dataset);
+      const X = before ? applySteps(before, steps.slice(0, -1), dataset) : dataset.X;
+      return new Dataset({ ...dataset, axis: Float64Array.from(columns.features ?? columns.axis, (v, k) => (columns.features ? k : v)), X: Float64Array.from(X) });
+    };
+    const model = fitted(seen(fittedOn));
+    /** The options of a method, the datasets among them (`names`) as they reach the last step. */
+    const through = (options, names) => ({ ...options, ...Object.fromEntries(names.filter((name) => options?.[name]).map((name) => [name, seen(options[name])])) });
+    return {
+      diagnostics: (dataset, options) => model.diagnostics(seen(dataset), through(options, ["calibration"])),
+      latentDiagnostics: (reference, options) => model.latentDiagnostics(seen(reference), through(options, ["test", "validation"])),
+      async modelContributions(dataset, options) {
+        if (!model.modelContributions) throw new PatworksError("UNSUPPORTED_MODEL", "modelContributions() is for pca(), rotatedPca() and sparsePca(): PATworks has none of a robust PCA.");
+        const { kept, axis, features } = columns;
+        const place = features ? { axis: null, columns: null, names: features.map((f) => f.name) } : { axis: Float64Array.from(axis), columns: kept.slice() };
+        return { ...(await model.modelContributions(seen(dataset), options)), ...place };
+      },
+      /** The copies of the engine's; the model of a family's step is freed with the step. */
+      free() {
+        if (copied) model.dispose();
+        for (const one of [...own, before?.copied]) one?.free();
+      },
+    };
   }
 
   // ------------------------------------------------------- classifiers
@@ -351,5 +475,5 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     };
   }
 
-  return { FittedLaterClassifier, fitChain, requirePredicted, grown, referencesOf, columnOf, squaredRows, shapeOf, everyResponse };
+  return { FittedLaterClassifier, fitChain, outlierJudge, modelOfSteps, requirePredicted, grown, referencesOf, columnOf, squaredRows, shapeOf, everyResponse };
 }
