@@ -13,7 +13,7 @@
 // starts with (codes, refusals, JSON for the engine) is there.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
+export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePlace, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
   // ---- challengeModel and compareChallenges
 
   const CHALLENGE_KINDS = ["shift", "gain", "offset", "tilt", "broadening", "noise", "combined"];
@@ -345,7 +345,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           mandatoryRange: Array.from(plan.mandatory),
           minCoverage,
           response,
-          ...(width > 1 ? { responseName: names[response - 1] } : {}),
+          ...(width > 1 ? { responseName: names[response - 1], responseNames: [...names] } : {}),
           noiseSD,
           seed,
           numRepeats: R,
@@ -434,8 +434,10 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       }
       // Equal references are those of one response, however it is called; without any only the names say which was judged.
       const judged = [a, b].map((r) => r.design.responseName);
-      if (judged.every(Boolean) && judged[0].normalize("NFC") !== judged[1].normalize("NFC") && !a.design.references?.some(Number.isFinite)) {
-        throw vfail("patworks:validation:ChallengeMismatch", `The two challenges judge different responses, ${names[0]} ${JSON.stringify(judged[0])} and ${names[1]} ${JSON.stringify(judged[1])}: name one of them in both, challengeModel(..., { response: ${JSON.stringify(judged[0])} }).`);
+      const theirs = [a, b].map((r) => r.design.responseNames ?? [r.design.responseName]); // (all that each model predicts)
+      if (judged.every(Boolean) && !a.design.references?.some(Number.isFinite) && [0, 1].some((k) => responsePlace([judged[1 - k]], judged[k], theirs[k]) < 0)) {
+        const shared = judged.find((name) => theirs.every((all) => all.some((one) => one.normalize("NFC") === name.normalize("NFC"))));
+        throw vfail("patworks:validation:ChallengeMismatch", `The two challenges judge different responses, ${names[0]} ${JSON.stringify(judged[0])} and ${names[1]} ${JSON.stringify(judged[1])}: ${shared === undefined ? "if these are two names of one, give both challenges its reference values, challengeModel(..., { y }), which then tell" : `name one of them in both, challengeModel(..., { response: ${JSON.stringify(shared)} })`}.`);
       }
       const grid = a.design.severity;
       const nominal = grid.indexOf(0);

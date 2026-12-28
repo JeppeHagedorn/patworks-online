@@ -4247,6 +4247,7 @@ console.log("\nThe same samples in another order, and what a figure does not say
     is("several responses: of CO and Co each by its name, by its place and by itself", await Promise.all([[twins, { response: "CO" }], [twins, { response: 0 }], [twins, { response: "Co" }], [twins, { response: 1 }], [twins.response("Co"), {}]].map(([d, options]) => drawnBy(ofTwins, d, options))), [first, first, wanted(fittedValues), wanted(fittedValues), wanted(fittedValues)]);
     is("... in a second dataset too", (await pw.plots.predicted(ofTwins, twins, twins.response(["Co", "CO"]), { response: 1 })).info.metrics.map(({ rmse }) => rmse), Array(2).fill((await pw.plots.predicted(model, one)).info.metrics[0].rmse));
     is("... and as the colours", Array.from((await pw.plots.predicted(ofTwins, twins, { colorBy: "Co" })).panels[0].marks[1].values), Array.from(one.y));
+    await told("... but not of a name that could be either", () => pw.plots.predicted(ofTwins, twins, { colorBy: "co" }), /^NO_COLUMN: colorBy .*"co" is not a response \(CO, Co\)/);
     await told("a name that could be either", () => pw.plots.predicted(ofTwins, twins, { response: "co" }), /^UNKNOWN_RESPONSE.*CO, Co/);
     await told("... of the data, with no option that says it again", () => pw.plots.predicted(ofTwins, new pw.Dataset({ ...one, responseName: "co" })), /^RESPONSE_MISMATCH: (?!.*option response).*new pw\.Dataset/);
     const ofCO = await pw.pipeline(pw.pls({ components: 2 })).fit(twins.response("CO"));

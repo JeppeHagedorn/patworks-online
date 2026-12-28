@@ -30,7 +30,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions, pcr, pipeline, predictionMetrics, preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
+export function functions({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions, pcr, pipeline, placeOf, predictionMetrics, preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -130,22 +130,6 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
   /** The colour that a part of a study has everywhere on the page. */
   const COLOUR_OF_ROLE = new Map(Object.entries({ calibration: 1, cal: 1, train: 1, training: 1, validation: 2, val: 2, test: 3, prediction: 3, external: 3 }));
   const HOUR = 3600000;
-
-  /**
-   * The place among `names` of the response called `name`: the one written so,
-   * else the only one that differs in capitals and in space around it alone.
-   * -1 for none, and where the one that is left is another response: `beside`
-   * are the names that stand beside `name` in its dataset ("CO" and "Co").
-   */
-  function placeOf(names, name, beside = []) {
-    const key = (text) => (typeof text === "string" ? text.normalize("NFC") : ""); // (an accent is one character or two, by the file)
-    const loose = (text) => key(text).trim().toLowerCase();
-    if (!loose(name)) return -1;
-    const exact = names.findIndex((one) => key(one) === key(name));
-    if (exact >= 0) return exact;
-    const near = names.flatMap((one, j) => (loose(one) === loose(name) ? [j] : []));
-    return near.length === 1 && !beside.some((other) => key(other) === key(names[near[0]])) ? near[0] : -1;
-  }
 
   /** The values that `colorBy`, or another `option` of that kind, asks for: { values, label, text(i) }. */
   function askedFor(name, dataset, colorBy, option = "colorBy", id = "patworks:plot:ColorBy") {
@@ -4580,8 +4564,8 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
-  /** colouring() of a figure of one response of `whole`, taken out as `dataset`: by the name of another too. */
-  const colouringBeside = (name, { whole, dataset }, colorBy) => colouring(name, typeof colorBy === "string" && placeOf(whole.responseNames, colorBy) >= 0 ? whole : dataset, colorBy);
+  /** colouring() of a figure of one response of `whole`, taken out as `dataset`: by the name of another too, and refused by one that could be two of them. */
+  const colouringBeside = (name, { whole, dataset }, colorBy) => colouring(name, typeof colorBy === "string" && whole.responseNames.some((one) => placeOf([one], colorBy) === 0) ? whole : dataset, colorBy);
 
   /** What `colouring` gives for all samples, of these rows alone, with the groups that they have. */
   function coloursAt(colour, rows) {

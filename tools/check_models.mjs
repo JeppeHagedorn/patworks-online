@@ -707,6 +707,14 @@ console.log("\nThe API's contract");
   const sw = await outcome(() => mlr.score(test, { sampleWeights: [1, -1] }));
   check("score() of mlr() with bad sample weights: INVALID_OPTION (metrics:InvalidWeights, as metrics.r2)", sw.error?.code === "INVALID_OPTION" && sw.error.details?.id === "patworks:metrics:InvalidWeights", shown(sw.error));
   const plsScore = await pw.pipeline(pw.pls({ components: 2 })).fit(cal);
+  // No samples, no metrics (regressionInputs.m): said so, not that the values are not finite.
+  const none = test.take([]);
+  const bare = [];
+  for (const [what, run] of [["predictionDiagnostics()", () => plsScore.predictionDiagnostics(none)], ["predictionDiagnostics()", () => mlr.predictionDiagnostics(none)], ["score()", () => mlr.score(none)]]) {
+    const said = await run().catch((error) => `${error.code}: ${error.message} ${error.details?.id}`);
+    if (said !== `EMPTY: ${what} compares predictions with reference values, and these data have no samples. patworks:metrics:InvalidResponses`) bare.push(said);
+  }
+  check("a dataset without samples is refused by predictionDiagnostics() and score() of mlr(), and score() of pls() is NaN", !bare.length && Number.isNaN(await plsScore.score(none)), bare.join("; "));
   const pw2 = await outcome(() => plsScore.score(test, { sampleWeights: new Array(20).fill(-1) }));
   check("score() of pls() with bad sample weights: INVALID_OPTION (regression:InvalidSampleWeight, as PLS.score)", pw2.error?.code === "INVALID_OPTION" && pw2.error.details?.id === "patworks:regression:InvalidSampleWeight", shown(pw2.error));
   const single = await plsScore.score(test.take([0]));

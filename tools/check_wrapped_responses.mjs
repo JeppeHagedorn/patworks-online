@@ -543,6 +543,13 @@ console.log("\nchallengeModel() of several responses\n");
   const against = (one, other) => async () => pw.compareChallenges(await go(one, joint)(), await go(other, turnedModel)());
   await refused("compareChallenges(): one place of two models, which is another response in each, without references", against({ response: place + 1, y: null }, { response: place + 1, y: null }), "CHALLENGE_MISMATCH", `The two challenges judge different responses, A "${NAMES[place]}" and B "${turnedModel.responseNames[place]}": name one of them in both`, "patworks:validation:ChallengeMismatch");
   await refused("... with references", against({ response: place + 1 }, { response: place + 1 }), "CHALLENGE_MISMATCH", "differ in references", "patworks:validation:ChallengeMismatch");
+  // Without references the names alone tell, and one name may be written in two ways.
+  const named = async (names, response) => pw.challengeModel(await P(pw.pls({ components: 2 })).fit(new pw.Dataset({ ...cal, responseNames: names })), test, "gain", grid, { limit: 1, y: null, response });
+  const [plain, other] = [NAMES, NAMES.map((name) => ` ${name.toUpperCase()}`)];
+  check("... in capitals or not is one name", (await pw.compareChallenges(await named(plain, 1), await named(other, 1))).procedures.length === 2);
+  const twins = ["CO", "Co", "Fat"];
+  await refused("... but CO and Co of one model are two", async () => pw.compareChallenges(await named(twins, 1), await named(twins, 2)), "CHALLENGE_MISMATCH", 'A "CO" and B "Co": name one of them in both, challengeModel(..., { response: "CO" })');
+  await refused("... two names that no model has both: what to give", async () => pw.compareChallenges(await named(twins, 1), await named(plain, 1)), "CHALLENGE_MISMATCH", `A "CO" and B "${NAMES[0]}": if these are two names of one, give both challenges its reference values, challengeModel(..., { y }), which then tell.`);
   check("... one response by its name, at another place in each, is compared, with and without references", (await Promise.all([{}, { y: null }].map((o) => against({ response: NAMES[place], ...o }, { response: NAMES[place], ...o })()))).every(({ procedures }) => procedures.length === 2));
 }
 

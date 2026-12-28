@@ -74,6 +74,12 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     if (search.bestEstimator?.classes || search.classes || search.bestCV?.predictions?.labels || search.bestCV?.pooledPredictions?.labels || search.bestPredictions?.labels) throw reportError("Search", `search of ${name} is of classifiers, and this report is of a model that predicts numbers.`);
   }
 
+  /** The names of the responses that a search is of; none where it kept neither predictions nor a model. */
+  function responsesOf({ bestCV, bestPredictions, bestEstimator }) {
+    const said = [bestCV?.predictions, bestCV?.pooledPredictions, bestPredictions, bestEstimator].find((one) => one && ("responseName" in one || Array.isArray(one.responseNames)));
+    return said ? (said.responseNames ?? [said.responseName]) : [];
+  }
+
   const passed = ({ status }) => status === undefined || status === "passed";
   /** How the search split the data, in words. */
   function designOf(search) {
@@ -434,5 +440,5 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     if (warnings.length) list("What the bootstrap warned of", warnings.map((sentence) => ({ flagged: false, sentence })));
   }
 
-  return { checkBootstrap, checkRows, checkSearch, chosenIn, coefficientsOf, cooksOf, diagnosticsPage, groupErrors, importanceOf, interpretationOf, interpretationPage, largestErrors, loadingsOf, otherResponses, outsideRows, responseIn, sameModel, scoresOf, searchOf, selectionOf, selectionPage, uncertaintyOf, uncertaintyPage };
+  return { checkBootstrap, checkRows, checkSearch, chosenIn, coefficientsOf, cooksOf, diagnosticsPage, groupErrors, importanceOf, interpretationOf, interpretationPage, largestErrors, loadingsOf, otherResponses, outsideRows, responseIn, responsesOf, sameModel, scoresOf, searchOf, selectionOf, selectionPage, uncertaintyOf, uncertaintyPage };
 }

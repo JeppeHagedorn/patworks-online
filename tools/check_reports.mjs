@@ -792,6 +792,30 @@ console.log("\nThe report of one of several responses\n");
     const answer = await refusal(run);
     check(`${what}: refused`, words.test(answer), answer);
   }
+  // Two names that differ in capitals alone are two responses.
+  {
+    const twins = [several(24, 0, ["CO", "Co"], ["", ""]), several(12, 24, ["Co", "CO"], ["", ""])];
+    const ofBoth = await template.fit(twins[0]);
+    const turned = twins[1].response(["CO", "Co"]);
+    for (const response of ["CO", "Co"]) {
+      const e = await evidence(ofBoth, ...twins, { response, crossValidation: await engine.crossValidate(template, twins[0], { folds: 4 }) });
+      const wanted = (await engine.evaluate(turned.response(response), (await ofBoth.predict(turned)).response(response))).rmse;
+      check(`CO and Co: the report of ${response} is of that one, in the model, the test set and the cross-validation`, e.response.name === response && Math.abs(rowOf(e, "RMSEP").rmse - wanted) < 1e-12 && rowOf(e, "RMSECV").n === 24, asText(e.metrics));
+    }
+    const ofCo = await template.fit(twins[0].response("Co"));
+    check("... a name that could be either is refused", /patworks:report:NoResponse.*no response "co" \(it has "CO", "Co"\)/.test(await refusal(() => evidence(ofBoth, twins[0], null, { response: "co" }))));
+    check("... and a model of Co for a report of CO", /ResponseMismatch.*predicts "Co", and the reference values of cal are "CO"\. .*response: "Co"/.test(await refusal(() => evidence(ofCo, twins[0], null, { response: "CO" }))));
+    check("... a test set of Co alone has none of CO", !rowOf(await evidence(ofBoth, twins[0], twins[1].response("Co"), { response: "CO" }), "RMSEP"));
+  }
+  // A search of another response is shown, and that it is of another is said.
+  {
+    const path = (d, how = {}) => engine.gridSearch(({ k }) => pipeline(snv(), pls({ components: k })), { k: [1, 2] }, d, { folds: 4, ...how });
+    const of = async (search, response) => (await engine.report.calibration(fit, cal, null, { search, response })).checks.filter(({ rule }) => rule === "response of the search");
+    const [other] = await of(await path(cal.response("Ash")), "Protein");
+    check("a search of another response is flagged", other?.flagged && other.sentence === 'The search is of "Ash", and this report of "Protein": what it chose, it chose for another response. Run it again with cal.response("Protein").', asText(other));
+    check("... one that kept no model too, and a screen", (await of(await path(cal.response("Ash"), { refit: false }), "Protein")).length === 1 && (await of(await engine.screenPLS({ a: [null] }, [1, 2], cal.response("Ash"), { folds: 4 }), "Protein")).length === 1);
+    check("... one of this response or of all is not", !(await of(await path(cal.response("Ash")), "Ash")).length && !(await of(await path(cal), "Ash")).length);
+  }
   // Names that nobody gave ("y1", "y2") are names as soon as both sides have one of them.
   const [plain, plainTest] = [several(24, 0, ["y1", "y2"], ["", ""]), several(12, 24, ["y1", "y2"], ["", ""])];
   const second = await template.fit(plain.response(1));

@@ -13,7 +13,7 @@ import { functions as validationFunctions } from "./report-validation.js";
 import { entryLabel } from "./sample-table.js";
 
 export function functions(needs) {
-  const { API_VERSION, Dataset, PatworksError, buildId, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
+  const { API_VERSION, Dataset, PatworksError, buildId, findColumn, labelsOf, nativeScore, numbersOf, onlyOptions, permutationImportance, regressionStatistics, resolveSteps, responsePlace, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
   const { badOption, draft, reportError, settingsFile, textGiven, titleOf } = reportFunctions(needs);
 
   // -------------------------------- the evidence of a calibration, as data
@@ -43,6 +43,8 @@ export function functions(needs) {
     const key = String(name ?? "").trim().toLowerCase();
     return key === "y" || key === "response" ? "" : key;
   };
+  /** The place among `names` of the response `name`, which stands in its own dataset with `beside`, or -1: as it is written, else in any case, but never one of two ("CO" and "Co"). One without a name is at none. */
+  const namedAt = (names, name, beside) => (nameKey(name) === "" ? -1 : responsePlace(names, name, beside));
 
   /**
    * Prediction metrics of one set (metricsRow.m), of the pairs that both have:
@@ -117,7 +119,7 @@ export function functions(needs) {
    */
   function chosenResponse(cal, response) {
     const names = cal.responseNames;
-    const at = typeof response === "string" ? names.findIndex((name) => nameKey(name) === nameKey(response)) : response;
+    const at = typeof response === "string" ? (nameKey(response) === "" ? names.findIndex((name) => nameKey(name) === "") : responsePlace(names, response)) : response;
     if (at === -1) throw reportError("NoResponse", `cal has no response ${shown(response)} (it has ${quoted(names)}).`);
     if (!Number.isInteger(at) || !(at in names)) throw reportError("NoResponse", `response must be a name, or a place from 0 to ${names.length - 1}; got ${shown(response)}.`);
     const own = cal.response(at);
@@ -137,9 +139,8 @@ export function functions(needs) {
    * One name on both sides, such as "y2", and they count as names.
    */
   function placeOf(theirs, { at, names }) {
-    const same = (a, b) => nameKey(a) !== "" && nameKey(a) === nameKey(b);
-    const k = theirs.findIndex((other) => same(other, names[at]));
-    if (k >= 0 || theirs.length !== names.length || theirs.some((other) => names.some((name) => same(name, other)))) return k;
+    const k = namedAt(theirs, names[at], names);
+    if (k >= 0 || theirs.length !== names.length || theirs.some((other) => namedAt(names, other) >= 0)) return k;
     return unnamed(theirs) || unnamed(names) ? at : -1;
   }
 
@@ -154,7 +155,7 @@ export function functions(needs) {
     const q = theirs.length;
     const k = placeOf(theirs, chosen);
     if (k < 0) {
-      const known = names.find((one) => theirs.some((other) => nameKey(other) !== "" && nameKey(other) === nameKey(one)));
+      const known = names.find((one) => namedAt(theirs, one, names) >= 0);
       const advice = known !== undefined ? ` For a report of the other one: response: ${JSON.stringify(known)}.` : q === 1 && names.length > 1 && unnamed(theirs) ? ` If they are the same, give the data with that response alone: cal.response(${JSON.stringify(names[at])}).` : "";
       throw mismatch(`${what} predicts ${quoted(theirs)}, and the reference values of cal are ${shown(nameKey(names[at]) ? names[at] : name)}.${advice}`);
     }
@@ -307,7 +308,7 @@ export function functions(needs) {
     const none = (note) => ({ y: new Float64Array(test.rows).fill(NaN), unit: "", note });
     if (!test.Y.some(Number.isFinite)) return none("the test set has no reference values");
     const k = placeOf(theirs, chosen);
-    const someNamed = theirs.some((other) => names.some((one) => nameKey(one) !== "" && nameKey(one) === nameKey(other)));
+    const someNamed = theirs.some((other) => namedAt(names, other) >= 0);
     if (k < 0 && unnamed(names) && !someNamed) return none(`the calibration responses have no names and the test set has ${countOf(theirs.length, "response")} (${theirs.join(", ")}) against ${names.length}, so they cannot be matched; name the responses of both sets`);
     if (k < 0) return none(`the test set has no response named "${someNamed ? names[at] : name}" (it has ${theirs.join(", ")})`);
     const { y, responseUnit } = test.response(k);
@@ -1055,6 +1056,10 @@ export function functions(needs) {
     }
     if (cv && !foldsCertain && !(selection && search === options.crossValidation)) unsureOf("cross-validation", begun, add);
     if (selection && !searchCertain) unsureOf("search", begun, add);
+    const ofSearch = selection ? parts.responsesOf(search) : [];
+    if (ofSearch.some((other) => nameKey(other) !== "") && nameKey(chosen.names[chosen.at]) !== "" && placeOf(ofSearch, chosen) < 0) {
+      add("response of the search", true, `The search is of ${quoted(ofSearch)}, and this report of ${shown(chosen.name)}: what it chose, it chose for another response. Run it again with cal.response(${JSON.stringify(chosen.names[chosen.at])}).`);
+    }
     for (const [what, run] of [["cross-validation", cv && options.crossValidation], ["search", selection && search !== options.crossValidation && search]]) {
       const rows = run ? filledSince(run, chosen) : [];
       if (rows.length) add(`references since the ${what}`, true, `The ${what} left ${countOf(rows.length, "row")} out of its score for want of a reference value (${listed(rows)}), and cal lacks none there now: it is of the data as they were before. Run it again with cal.`);

@@ -3362,7 +3362,9 @@ options (camelCase), defaults, rules and error identifiers:
   when not given), with its own references; a channel that is not required must
   move none of them. **compareChallenges** disqualifies a procedure that
   fails any size in the mandatory range, then orders the qualified ones by
-  nominal RMSEP.
+  nominal RMSEP. Two challenges of different responses are refused, by their references or,
+  without any, by their names, which may differ in capitals unless a model has
+  both ("CO" and "Co").
 - **spectralDistance** keeps PATworks' scaling safeguards (norms scaled by
   the largest magnitude, binary rescaling before centring and in the
   Mahalanobis geometry, the half-angle formula), so magnitudes from 10⁻²⁵⁰
@@ -6966,6 +6968,9 @@ results (of the study on screen, of beer behind a file, of the file under a spli
 with other columns), a report holds back those of every test set, but for samples
 that it knows as others: with the ID and the spectrum, number for number, of one whose
 results the page shows, whole or in the window of the model on screen. So the same samples under other names, averaged, cut or
+A search of another response than the report is of is shown and flagged; a
+cross-validation, a bootstrap or a model of another is refused. A response is found by its
+name in capitals or not, but where the data have "CO" and "Co" as it is written.
 renumbered are held back too; and so are shown samples that are cut or averaged, and
 those of an unrelated study, for which the
 report names the way out, `confirmation: false`. Hidden samples in `cal` or in the
