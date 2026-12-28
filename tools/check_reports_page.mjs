@@ -80,8 +80,14 @@ const run = async (page, code, read = BEER) => {
   return JSON.parse(told.slice(5));
 };
 const logLines = (page) => page.evaluate(() => globalThis.patworksPage.logLines("blind").length);
+/** The rows of test samples in every table of samples with their reference values, by the names of its columns. */
+const testRows = (text) =>
+  [...text.matchAll(/^(SampleID,Set,Reference,[^\n]*)\n((?:[^\n]*,(?:calibration|cross-validation|test),[^\n]*\n)*)/gm)].flatMap(([, head, rows]) => {
+    const names = head.split(",");
+    return rows.split("\n").map((row) => Object.fromEntries(row.split(",").map((cell, k) => [names[k], cell]))).filter((row) => row.Set === "test");
+  });
 /** A report that shows nothing of the test results: held back by its own word, without a set that is scored, and without a reference value or an error in its files. */
-const silent = ({ heldBack, name, scored, text, refused }) => refused ?? (heldBack && /-blind\.html$/.test(name) && !scored && !/"RMSEP"|RMSEP \(/.test(text) && [...text.matchAll(/^[^\n,]*,test,([^,\n]*),[^,\n]*,([^,\n]*)/gm)].every(([, reference, error]) => reference === "NaN" && error === "NaN"));
+const silent = ({ heldBack, name, scored, text, refused }) => refused ?? (heldBack && /-blind\.html$/.test(name) && !scored && !/"RMSEP"|RMSEP \(/.test(text) && testRows(text).length > 0 && testRows(text).every(({ Reference, Error: error }) => Reference === "NaN" && error === "NaN"));
 
 // The ways a script has to hand over the same samples so that they look like others, or to say that they may be shown.
 const DISGUISES = {

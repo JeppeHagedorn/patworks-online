@@ -7,11 +7,12 @@
 
 import { spectrumMark } from "./batches.js";
 import { stepName, walkSteps } from "./contract.js";
+import { functions as partFunctions } from "./report-parts.js";
 import { functions as reportFunctions, whole } from "./reports.js";
 import { entryLabel } from "./sample-table.js";
 
 export function functions(needs) {
-  const { API_VERSION, Dataset, PatworksError, buildId, findColumn, numbersOf, onlyOptions, resolveSteps, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
+  const { API_VERSION, Dataset, PatworksError, buildId, findColumn, numbersOf, onlyOptions, permutationImportance, resolveSteps, rowsOfFit, scoreResponse, shown, sprintfG, stable, writtenApart } = needs;
   const { badOption, draft, reportError, textGiven, titleOf } = reportFunctions(needs);
 
   // -------------------------------- the evidence of a calibration, as data
@@ -344,12 +345,12 @@ export function functions(needs) {
     return { ...out, pooled: { rows: pooledSampleIndices, values: column } };
   }
 
-  /** The seeds that a result records (recordedSeeds.m). One that its folds did not use, as they were not random, says nothing. */
-  const seedsOf = (given) => [
+  /** The seeds that a result records (recordedSeeds.m). One that its folds did not use, as they were not random, says nothing (`always`: the seed is of something else). */
+  const seedsOf = (given, name = "Cross-validation", always = false) => [
     ...new Set(
       [given, given.split, given.options]
-        .filter((place) => place && Number.isFinite(place.seed) && (place.method === undefined || place.method === "kfold"))
-        .map(({ seed }) => `Cross-validation: seed = ${seed}`),
+        .filter((place) => place && Number.isFinite(place.seed) && (always || place.method === undefined || place.method === "kfold"))
+        .map(({ seed }) => `${name}: seed = ${seed}`),
     ),
   ];
 
@@ -692,7 +693,8 @@ export function functions(needs) {
    * chance), ids (of the fit, or null), learnt (test samples that the model was
    * fitted on), unsure (ids that cal and test share, where it is not known which
    * of the two the model was fitted on), strange (ids of test samples under which it
-   * was fitted on a spectrum that neither set has) }. While results are held back, data
+   * was fitted on a spectrum that neither set has), shared (ids of cal that the test
+   * set has too), byRows(model) }. While results are held back, data
    * and models that would tell them are refused.
    */
   function begin(NAME, fitted, cal, test, option) {
@@ -717,6 +719,12 @@ export function functions(needs) {
     const is = (same, { id, data, i }, set, at) => at(id) !== undefined && same(data, i, set, at(id));
     // (A gap that was filled in cal after the fit does not make its row another sample.)
     const ofCal = (row) => (row.data ? is(sameSpectrum, row, cal, atCal) || (is(sameButForGaps, row, cal, atCal) && !is(sameSpectrum, row, test, atTest)) : atCal(row.id) !== undefined);
+    /** For each row that a model has learnt from, whether it is one of cal: [{ id, is }]; null for a model that does not keep them. */
+    const byRows = (model) => {
+      const own = lessons(model);
+      return own.length && own.every(({ data }) => data) ? own.map((row) => ({ id: row.id, is: ofCal(row) })) : null;
+    };
+    const shared = new Set(test ? cal.ids.filter((id) => atTest(id) !== undefined) : []);
     const others = lessons(fitted).filter((row) => !ofCal(row));
     const placed = others.filter(({ id }) => atTest(id) !== undefined);
     const ofTest = (row) => !row.data || is(sameButForGaps, row, test, atTest);
@@ -731,7 +739,7 @@ export function functions(needs) {
     if (heldBack && strange.length) throw reportError("Data", `The model was fitted on ${countOf(strange.length, "row")} with the ${strange.length === 1 ? "ID" : "IDs"} of test samples (${listed(strange)}) and with spectra that neither cal nor the test set has, so this report cannot tell whether ${strange.length === 1 ? "that is a test sample" : "those are test samples"}, and the results of the test set are held back: give cal as the model was fitted on it.${wayOut}`);
     const overruled = [...new Set(others.filter((row) => confirmation.overruled(row.id) && !here(row) && !(row.data && confirmation.known(row.data, row.i))).map(({ id }) => id))];
     if (overruled.length) confirmation.checks.push({ rule: "hidden by the page", flagged: true, sentence: `The page hides the results of samples with the IDs of ${countOf(overruled.length, "row")} that this model has learnt from (${listed(overruled)}), and this report is made of it because its option confirmation says so.` });
-    return { confirmation, heldBack, test, forModel, inBoth, alike, ids, learnt, unsure, strange };
+    return { confirmation, heldBack, test, forModel, inBoth, alike, ids, learnt, unsure, strange, shared, byRows };
   }
 
   /** Whether `cal` has the ids of the rows of the fit, in any order. */
@@ -740,20 +748,28 @@ export function functions(needs) {
     return Boolean(known) && known.size === cal.rows && cal.ids.every((id) => known.has(id));
   };
 
+  /** What an item does without, as it does not apply to the model or the data: codes of this API, and identifiers of PATworks (notApplicable.m). */
+  const NOT_APPLICABLE = new Set(["UNSUPPORTED_MODEL", "NON_FINITE", "NOT_CALIBRATION", "patworks:diagnostics:InfluenceUnsupported", "patworks:diagnostics:InfluenceComponents", "patworks:diagnostics:InfluenceCalibrationOnly", "patworks:diagnostics:InfluencePrefix", "patworks:report:TooFewSamples"]);
+
   /** { notShown, warnings, guarded }: what an item that cannot be made leaves behind. */
   function guarding(heldBack) {
     const notShown = [];
     const warnings = [];
-    /** What `run` gives, or null and the reason in notShown: one item that fails does not lose the report (guarded.m, failureReason.m). */
-    const guarded = async (item, run) => {
+    /**
+     * What `run` gives, or null and the reason in notShown: one item that fails does
+     * not lose the report (guarded.m, failureReason.m). `section`: where it belongs;
+     * calOnly: it is made of the calibration rows alone.
+     */
+    const guarded = async (item, run, { section = "", calOnly = false } = {}) => {
       try {
         return await run();
       } catch (error) {
-        const expected = error?.code === "UNSUPPORTED_MODEL";
+        const own = error?.code === "UNSUPPORTED_MODEL";
+        const expected = own || NOT_APPLICABLE.has(error?.code) || NOT_APPLICABLE.has(error?.details?.id);
         // (A message can quote a column of the test samples.)
-        const message = heldBack && !expected ? "its message is not given while the test results are held back" : String(error?.message ?? error).replace(/\s+/g, " ").trim();
+        const message = heldBack && !own && !calOnly ? "its message is not given while the test results are held back" : withoutId(String(error?.message ?? error).replace(/\s+/g, " ").trim());
         const id = error?.details?.id ?? error?.code ?? error?.name ?? "no identifier";
-        notShown.push({ item, reason: expected ? message : `it could not be produced because of an unexpected error (${id}): ${message}`, expected });
+        notShown.push({ ...(section ? { section } : {}), item, reason: expected ? message : `it could not be produced because of an unexpected error (${id}): ${message}`, expected });
         if (!expected) warnings.push(`${item} could not be produced because of an unexpected error and is replaced by a note: ${message} (patworks:report:BlockFailed)`);
         return null;
       }
@@ -800,20 +816,24 @@ export function functions(needs) {
    * options: crossValidation (of crossValidate(), nestedValidate() or a search),
    * response (its name or its place from 0, where cal has several), units (those of cal), groupColumn (which column
    * groups the samples), confirmation (as in a recipe: with testResultsShown
-   * false the results of the test set are held back).
+   * false the results of the test set are held back), search (of plsPathSearch(),
+   * gridSearch(), screenPLS() ...), bootstrap (of bootstrapPLS()), sections (what is
+   * not asked for is not worked out).
    *
    * Returns { response: { name, unit, together (how many the model predicts) },
    * model: { text, steps, settings, given, used (variables) }, metrics (a row per
    * set), primary (the set that SEP, bias, slope, Syx and R² are taken from),
    * sets (name, size and ranges),
    * samples (a row per sample), limits (of T² and Q, or null), groups, checks:
-   * [{ rule, flagged, sentence }], crossValidationNote, seeds, said: [{ of, text }] (warnings
+   * [{ rule, flagged, sentence }], groupErrors (a row per group and set, or null),
+   * selection, diagnostics, interpretation, uncertainty (see report-parts.js; null
+   * where not asked for or not given), crossValidationNote, seeds, said: [{ of, text }] (warnings
    * of the fit, the predictions and the cross-validation), exposures (the log of
    * the test set, or null), log (where it is from: confirmationOf()), heldBack, notShown, warnings }.
    */
   async function calibrationEvidence(fitted, cal, test, options = {}) {
     const NAME = "report.calibration()";
-    onlyOptions(NAME, options, ["crossValidation", "response", "units", "groupColumn", "confirmation"]);
+    onlyOptions(NAME, options, ["crossValidation", "search", "bootstrap", "response", "units", "groupColumn", "confirmation", "sections"]);
     checkFitted(NAME, fitted);
     checkSets(NAME, cal, test);
     return evidenceOf(NAME, fitted, ...stable([cal, test ?? null, options]));
@@ -829,6 +849,15 @@ export function functions(needs) {
     const { confirmation, heldBack, forModel, ids } = begun;
     test = begun.test;
     const cv = crossValidated(NAME, options.crossValidation, chosen);
+    const asked = sectionsAsked(NAME, options.sections, SECTIONS, LATER);
+    // (Of a search and a bootstrap the rows are held to those of cal: one with test samples in it would tell their results.)
+    const rowsKnown = { byRows: begun.byRows, testIds: begun.shared, wayOut: confirmation.wayOut };
+    const search = asked.has("selection") ? parts.searchOf(options) : null;
+    if (search) parts.checkSearch(NAME, search);
+    const searchCertain = search && parts.checkRows("search", "Search", search, cal, rowsKnown);
+    const bootstrap = asked.has("uncertainty") ? (options.bootstrap ?? null) : null;
+    if (bootstrap !== null) parts.checkBootstrap(NAME, bootstrap);
+    const bootstrapCertain = bootstrap && parts.checkRows("bootstrap", "Bootstrap", bootstrap, cal, rowsKnown);
     // (sbc() is fitted on spectra without the analyte: their response is another one.)
     const ofModel = (predictions) => valuesOf(fitted.modelType === "SBC" ? { ...predictions, responseName: "" } : { values: predictions.values, responseName: fitted.responseName, responseNames: fitted.responseNames }, "The model", chosen);
     ofModel({ values: [] }); // (a model of another response is refused before anything is computed)
@@ -857,6 +886,7 @@ export function functions(needs) {
     } else if (cv?.pooled) crossValidationNote = "Cross-validation supplied neither one prediction per row nor complete pooled pairs. RMSECV and RPDCV are not reported.";
 
     const sameIds = ofTheFit(ids, cal) ? ids : null;
+    const of = (section, item, run, calOnly = true) => (asked.has(section) ? guarded(item, run, { section, calOnly }) : null);
     const statistics = await guarded("T² and Q of the samples", () => outlierStatistics(fitted, cal, forModel, sameIds, heldBack));
     const sameRows = statistics?.sameRows ?? Boolean(sameIds);
 
@@ -873,6 +903,29 @@ export function functions(needs) {
     rowChecks(fitted, begun, sameRows, "RMSEC", add, cal.ids.filter((id, i) => leftOut.has(id) && Number.isFinite(cal.y[i])));
     if (units && reference.unit && cal.responseUnit && reference.unit !== cal.responseUnit && rows.some(({ set }) => set === "test")) add("units", true, `The reference values of the test set are in ${reference.unit}, those of the calibration set in ${cal.responseUnit}: they are compared as they are.`);
     componentsCheck(fitted, cv, "RMSECV", add);
+    const sets = [{ set: "calibration", ids: cal.ids, reference: cal.y, predicted, labels: groups.calibration }, ...(cv?.values ? [{ set: "cross-validation", ids: cal.ids, reference: cal.y, predicted: cv.values, labels: groups.calibration }] : []), ...(test ? [{ set: "test", ids: test.ids, reference: reference.y, predicted: testPredicted, labels: groups.test }] : [])];
+    const groupErrors = asked.has("performance") && groups.kind === "column" ? parts.groupErrors(sets.filter(({ labels }) => labels)) : null;
+
+    // The parts beyond the errors: what each needs of the model, or why it is not there.
+    const coefficients = asked.has("interpretation") || bootstrap ? await (asked.has("interpretation") ? of("interpretation", "Regression vector", async () => parts.coefficientsOf(fitted, chosen)) : (async () => parts.coefficientsOf(fitted, chosen))().catch(() => null)) : null;
+    const selection = search && (await of("selection", "Search result", async () => parts.selectionOf(search, units, searchCertain)));
+    const uncertainty = bootstrap && (await of("uncertainty", "Bootstrap result", async () => parts.uncertaintyOf(bootstrap, coefficients, bootstrapCertain)));
+    const cooks = await of("diagnostics", "Cook's distance of the calibration samples", () => parts.cooksOf(fitted, cal, sameIds));
+    let interpretation = null;
+    if (asked.has("interpretation")) {
+      const vip = await of("interpretation", "Variable importance (VIP)", async () => {
+        if (typeof fitted.vip !== "function") throw new PatworksError("UNSUPPORTED_MODEL", "VIP needs a model that ends with pls()");
+        return fitted.vip();
+      });
+      const loadings = await of("interpretation", "Loadings of the first components", () => parts.loadingsOf(fitted));
+      const scores = await of("interpretation", `Scores of ${test ? "calibration and test samples" : "the calibration samples"}`, () => parts.scoresOf(fitted, cal, forModel), false);
+      const importance = coefficients || vip ? null : await of("interpretation", "Permutation importance", () => parts.importanceOf(fitted, cal, forModel, heldBack ? [] : reference.y, fitted.responseNames?.length > 1 ? placeOf(fitted.responseNames, chosen) : null), false);
+      interpretation = parts.interpretationOf(fitted, { coefficients, vip, loadings, scores, importance });
+    }
+    const unsureOf = (what) => add(`rows of the ${what}`, heldBack, `The ${what} does not record the spectra it was made of, and cal and the test set share IDs, so the report cannot tell whether it is of the calibration samples.`);
+    if (selection && !searchCertain) unsureOf("search");
+    if (uncertainty && !bootstrapCertain) unsureOf("bootstrap");
+    if (uncertainty?.same === false) add("model of the bootstrap", true, "The bootstrap is of another model than this one: its regression coefficients differ from those of the model, and so its intervals are not of this model.");
     slopeAndBias(rows, pooled, heldBack, suffix, add);
     const missing = [["SEP", primary.sep], ["slope", primary.slope], ["Syx", primary.syx], ["R²", primary.r2]].filter(([, value]) => !Number.isFinite(value)).map(([name]) => name);
     if (missing.length) add("statistics", false, `${missing.join(", ")} of the ${primary.set} set cannot be computed from its ${countOf(primary.n, "reference value")} (too few, or all equal) and ${missing.length === 1 ? "is" : "are"} shown as –.`);
@@ -891,7 +944,7 @@ export function functions(needs) {
         const row = byId?.get(id);
         return { id, set, reference: y[i], predicted: values[i], ...more(i), ...(row ? { t2: row.t2, q: row.q, outside: row.beyond } : {}) };
       });
-    return {
+    const e = {
       response: { name: chosen.name, unit: units, together: fitted.responseNames?.length ?? 1 },
       model: { ...((await guarded("Steps of the fitted model", async () => describedModel(fitted))) ?? { text: fitted.modelType ?? "a model of its own", steps: [], settings: [] }), given: cal.cols, used: fitted.outputAxis?.length ?? null },
       // The order of the sets is that of the page: calibration, cross-validation, test.
@@ -899,23 +952,22 @@ export function functions(needs) {
       primary: primary.set,
       sets: [setRow("calibration", cal, cal.y), ...(test ? [setRow("test", test, reference.y)] : [])],
       samples: [...sampleRows("calibration", cal, cal.y, predicted, statistics?.calibration, (i) => (cv?.values ? { crossValidated: cv.values[i] } : {})), ...(test ? sampleRows("test", test, reference.y, testPredicted, statistics?.test) : [])],
+      groupErrors, selection, uncertainty, interpretation,
+      diagnostics: asked.has("diagnostics") ? { cooks, outside: null, errors: statistics ? null : parts.largestErrors(sets) } : null,
       limits: statistics && { confidence: statistics.confidence, t2: statistics.limits.t2, t2Calibration: statistics.limits.t2Calibration, q: statistics.limits.q, ofFit: statistics.ofFit },
-      groups, checks: [...checks, ...groupChecks], crossValidationNote, seeds: cv?.seeds ?? [], said, exposures: confirmation.exposures, log: confirmation.log, heldBack, notShown, warnings,
+      groups, checks: [...checks, ...groupChecks], crossValidationNote, said, exposures: confirmation.exposures, log: confirmation.log, heldBack, notShown, warnings,
+      seeds: [...(cv?.seeds ?? []), ...(selection && search !== options.crossValidation ? seedsOf(search, "Search", Boolean(search.candidateIndices)) : []), ...(uncertainty ? seedsOf(bootstrap, "Bootstrap", true) : []), ...(interpretation?.importance ? [`Permutation importance: seed = ${interpretation.importance.seed}`] : [])],
     };
+    if (e.diagnostics && e.limits) e.diagnostics.outside = parts.outsideRows(e.samples, e.limits);
+    return e;
   }
 
   // ----------------------------------------- the report of a calibration, as a page
 
   /** The sections of a calibration's report that are here, in their order; and those that PATworks has besides, with why they are not. */
-  const SECTIONS = ["summary", "data", "pipeline", "performance", "provenance"];
-  const LATER = {
-    preprocessing: "pictures are not drawn yet; Pipeline lists the steps",
-    selection: "it is not in this report yet; a search given as crossValidation is used for its cross-validation alone",
-    diagnostics: "it is not in this report yet; T² and Q of every sample are under Performance",
-    interpretation: "it is not in this report yet; use vip() and the coefficients of the model",
-    uncertainty: "it is not in this report yet; bootstrapPLS() gives it as numbers",
-  };
-  const NO_PICTURES = "pictures are not drawn yet; the numbers behind them are in the table of the samples";
+  const SECTIONS = ["summary", "data", "pipeline", "selection", "performance", "diagnostics", "interpretation", "uncertainty", "provenance"];
+  const LATER = { preprocessing: "pictures are not drawn yet; Pipeline lists the steps" };
+  const NO_PICTURES = "pictures are not drawn yet; the numbers behind them are in the tables";
   const HELD_BACK = "Held back: the test references were not used for this report.";
 
   function notesGiven(name, { notes = [] }) {
@@ -981,9 +1033,14 @@ export function functions(needs) {
     /** A text with names in it: nothing in it is a mark. */
     const plain = (text) => put({ kind: "sentences", style: "note", lead: text, items: [] });
     const list = (lead, items) => put({ kind: "sentences", style: "normal", lead, items });
+    const say = (entries) => entries.forEach(({ item, reason, expected }) => builder.addNotShown(item, reason, { expected }));
     const missing = () => {
-      for (const { item, reason, expected } of e.notShown.splice(0)) builder.addNotShown(item, reason, { expected });
+      const here = e.notShown.filter(({ section }) => !section);
+      e.notShown = e.notShown.filter(({ section }) => section);
+      say(here);
     };
+    /** What a section of its own lacks, there. */
+    const lacking = (section) => say(e.notShown.filter((one) => one.section === section));
 
     function finished({ asked, crossValidation, name, ...more }) {
       const provenance = {
@@ -1018,15 +1075,15 @@ export function functions(needs) {
       }
       return content({ name: `${name}${heldBack ? "-blind" : ""}.html`, heldBack, provenance, ...more, checks: e.checks, warnings: e.warnings });
     }
-    return { builder, note, plain, list, missing, finished };
+    return { builder, note, plain, list, missing, lacking, finished };
   }
 
   /**
    * The report of a fitted regression model (patworks.report.calibration): its
    * errors, the checks that raise flags, the data, the steps and where it all
    * comes from, as one page. The model is not refitted. `fitted`, `cal` and
-   * `test` (null for none) and the options crossValidation, response, units,
-   * groupColumn and confirmation as for calibrationEvidence(); and
+   * `test` (null for none) and the options crossValidation, search, bootstrap,
+   * response, units, groupColumn and confirmation as for calibrationEvidence(); and
    *   title     ("Calibration report: <response>"), author, notes (a text or a
    *             list of lines, as addText() takes them; under the checks)
    *   sections  which of SECTIONS (all)
@@ -1035,14 +1092,14 @@ export function functions(needs) {
    */
   async function calibration(fitted, cal, test, options = {}) {
     const NAME = "report.calibration()";
-    onlyOptions(NAME, options, ["crossValidation", "response", "units", "groupColumn", "confirmation", "title", "author", "notes", "sections"]);
+    onlyOptions(NAME, options, ["crossValidation", "search", "bootstrap", "response", "units", "groupColumn", "confirmation", "title", "author", "notes", "sections"]);
     checkFitted(NAME, fitted);
     checkSets(NAME, cal, test);
     const [author, title] = [textGiven(`author of ${NAME}`, options.author), titleOf(NAME, options, null)];
     const lines = notesGiven(NAME, options);
     const asked = sectionsAsked(NAME, options.sections, SECTIONS, LATER);
-    const { crossValidation, response, units: given, groupColumn, confirmation } = options;
-    const own = stable([cal, test ?? null, { crossValidation, response, ...(given === undefined ? {} : { units: given }), ...(groupColumn === undefined ? {} : { groupColumn }), confirmation }]);
+    const { crossValidation, search, bootstrap, response, units: given, groupColumn, confirmation } = options;
+    const own = stable([cal, test ?? null, { crossValidation, search, bootstrap, sections: [...asked], response, ...(given === undefined ? {} : { units: given }), ...(groupColumn === undefined ? {} : { groupColumn }), confirmation }]);
     const e = await evidenceOf(NAME, fitted, ...own);
     // From here on the page has the evidence, and of the data cal alone: what is held back is not at hand.
     return calibrationPage(e, own[0], { title, author, lines, asked, engineBuild: await buildId().catch(() => "unavailable") });
@@ -1057,7 +1114,8 @@ export function functions(needs) {
     const [one, many] = wordsFor(cal);
     const axis = `${cal.axisName || "variable"}${cal.axisUnit ? ` (${cal.axisUnit})` : ""}`;
     const label = `${response.name}${bracket}`;
-    const { builder, note, plain, list, missing, finished } = pageOf(e, cal, { title: title ?? `Calibration report: ${response.name}`, author, engineBuild });
+    const page = pageOf(e, cal, { title: title ?? `Calibration report: ${response.name}`, author, engineBuild });
+    const { builder, note, plain, list, missing, finished } = page;
 
     if (asked.has("summary")) {
       builder.addSection("Summary");
@@ -1073,7 +1131,11 @@ export function functions(needs) {
       list("", e.checks);
       if (lines.some((line) => line.trim())) builder.addText(["**Notes**", "", ...lines]);
       missing();
-      if (asked.size === SECTIONS.length) builder.addNotShown(["Pictures", ...Object.keys(LATER).map((section) => (section === "selection" ? "Model selection" : capital(section)))], [NO_PICTURES, ...Object.values(LATER)]);
+      if (asked.size === SECTIONS.length) {
+        const without = [...(e.selection ? [] : ["Model selection (give `search`, a result of `plsPathSearch()`, `gridSearch()` or `screenPLS()`)"]), ...(e.uncertainty ? [] : ["Uncertainty (give `bootstrap`, a result of `bootstrapPLS()`)"])];
+        if (without.length) note(`Not included: ${without.join(" and ")}.`);
+        builder.addNotShown(["Pictures", ...Object.keys(LATER).map(capital)], [NO_PICTURES, ...Object.values(LATER)]);
+      }
     }
 
     if (asked.has("data")) {
@@ -1096,6 +1158,10 @@ export function functions(needs) {
       if (fit.length) list("What the fit warned of", fit.map(({ text }) => ({ flagged: false, sentence: text })));
     }
 
+    // (Without its result a section is there only when it was asked for by name; the Summary says so otherwise.)
+    const shows = (section) => asked.has(section) && (e[section] || asked.size < SECTIONS.length);
+    if (shows("selection")) parts.selectionPage(page, e);
+
     if (asked.has("performance")) {
       builder.addSection("Performance");
       note("How to read: predictions should follow the reference with a slope near 1 and a bias near 0, and their errors (prediction − reference) should show no pattern. Check whether errors of this size are acceptable for the intended use.");
@@ -1109,6 +1175,7 @@ export function functions(needs) {
       if (e.crossValidationNote) note(e.crossValidationNote);
       const rest = e.said.filter(({ of }) => of !== "the fit");
       if (rest.length) list("Warnings", rest.map(({ of, text }) => ({ flagged: false, sentence: `${capital(of)}: ${text}` })));
+      if (e.groupErrors) builder.addTable(e.groupErrors, { caption: `Errors per group (${groups.column}): RMSE and bias${bracket}; bias = mean of prediction − reference`, maxRows: 60 });
       const crossed = e.samples.some((row) => "crossValidated" in row);
       const scale = magnitude(e.samples.map((row) => row.reference));
       builder.addTable(
@@ -1120,9 +1187,15 @@ export function functions(needs) {
       );
     }
 
+    if (asked.has("diagnostics")) parts.diagnosticsPage(page, e, bracket);
+    if (asked.has("interpretation")) parts.interpretationPage(page, e, axis, bracket);
+    if (shows("uncertainty")) parts.uncertaintyPage(page, e, axis);
+
     const crossValidation = e.crossValidationNote || (has("cross-validation") ? "supplied result (out-of-fold predictions), as given by the caller" : "none");
     return finished({ asked, crossValidation, name: "calibration-report", metrics: metrics.map((row) => ({ ...row })) });
   }
+
+  const parts = partFunctions({ PatworksError, capital, cleaned, columnNames, countOf, describedModel, finite, isAre, listed, magnitude, ofTheFit, permutationImportance, placeOf, reportError, settingText, shown, sprintfG });
 
   // ------------------------------------ the evidence of a classification, as data
 

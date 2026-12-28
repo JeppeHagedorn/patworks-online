@@ -82,16 +82,18 @@ print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tabl
 - Title: Report of a calibration
 - Stage: validate
 - Purpose: Writes the errors of a fitted model, the checks that raise a flag, its steps and where the data come from, as one page to hand over.
-- Use it when: A model is chosen and others must judge it. Give the calibration samples it was fitted on, a test set it never saw, and its cross-validation. The page says whether batches were divided between training and test, whether more test samples lie outside T² or Q than chance explains, and whether the slope differs from 1. Nothing is refitted. A script can read the same in report.checks.
-- Not when: You are still choosing: every look at the test errors makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. No flag does not mean that the model is good enough: that depends on your use. Pictures, outlier maps, coefficients and searches are not in it yet, and the page says so.
+- Use it when: A model is chosen and others must judge it. Give the calibration samples it was fitted on, a test set it never saw, and its cross-validation. The page says whether batches were divided between training and test, whether more test samples lie outside T² or Q than chance explains, and whether the slope differs from 1. It lists unusual samples and the wavelengths the model goes by; with search how it was chosen, with bootstrap how steady it is. Nothing is refitted. A script can read the same in report.checks.
+- Not when: You are still choosing: every look at the test errors makes them less honest. While the page hides them, a report made in the Script cell holds them back, and those of any test set that it does not know: for other samples say confirmation: false. No flag does not mean that the model is good enough: that depends on your use. There are no pictures in it yet: outlier map, regression vector, VIP and the curve of a search are tables.
 - Also called: report, calibration report, model report, validation, rmsep, html, print, pdf, document, evidence, hand over
 - Needs: response
 - Compare with: Report, crossValidate, exportModel, regressionStatistics
-- Evidence: check_reports.mjs[beer: every error, its RPD] every number of the page against NumPy and SciPy
+- Evidence: check_reports.mjs[beer: every error, its RPD] every number of the page against NumPy and SciPy; check_reports.mjs[beer: regression vector, VIP, its regions] the sections beyond the errors against NumPy
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | crossValidation | The result of crossValidate, nestedValidate or a search on the same samples in the same order. Without it there is no RMSECV | | none | that of the model you report |
+| search | The result of plsPathSearch, gridSearch, randomSearch, screenPLS or an interval search on the same samples: the section Model selection. One given as crossValidation is shown too | | none | the search that chose the model |
+| bootstrap | The result of bootstrapPLS on the same samples: the section Uncertainty, with an interval for every variable | | none | leave out |
 | response | Which response the report is of, where the data have several: its name, or its place from 0 | | 0 | the name |
 | units | The unit of the response, instead of that of the data | | none | leave out |
 | groupColumn | The column about the samples that says which belong together. Without it: the batches of the data, a column Batch, BatchID or Group, or repeated entries of SampleID | | none | leave out |
@@ -99,7 +101,7 @@ print(`${page.name}, ${Math.round(page.html.length / 1000)} kB, with ${page.tabl
 | title | The heading. Without it, Calibration report: and the response | | none | leave out |
 | author | Your name, in front of the time | | none | who answers questions about it |
 | notes | A text, or a list of its lines, under the checks | | none | what you tried and left out |
-| sections | Which parts, of "summary", "data", "pipeline", "performance", "provenance" | | none | leave out |
+| sections | Which parts, of "summary", "data", "pipeline", "selection", "performance", "diagnostics", "interpretation", "uncertainty", "provenance" | | none | leave out |
 
 <!-- expect: (calibration-report\.html: RMSEP \d|too few samples) -->
 ```js

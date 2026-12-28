@@ -1311,6 +1311,7 @@
   "refits.js",
   "fonts/WouhSans-0.4.woff2",
   "fonts/WouhSans_LICENSE.txt",
+  "report-parts.js",
   "envelope.js",
   "robust.js",
   "explain.js",

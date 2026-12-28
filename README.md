@@ -6476,12 +6476,22 @@ const report = await pw.report.calibration(model, cal, test, { crossValidation: 
 save(report.name, report.html);     // one page, with a CSV file per table and report.json in report.files
 report.checks;                      // [{ rule, flagged, sentence }]: what the page says, for a script
 await pw.report.calibration(model, cal, test, { confirmation: { testResultsShown: false } });  // results held back
+await pw.report.calibration(model, cal, test, { search, bootstrap });  // of plsPathSearch() and bootstrapPLS(): how it was chosen, how steady it is
 ```
 
 `report.calibration` is the evidence of a fitted regression model, which is never
 refitted: Summary (errors, checks with the rule that raised each flag), Data,
-Pipeline (the steps), Performance (errors per set, every sample with T² and Q)
-and Provenance (software, data, seeds, the log of the test set, every setting).
+Pipeline (the steps), Model selection (every candidate of the search), Performance
+(errors per set and per group, every sample with T² and Q), Diagnostics (the samples
+outside the limits, Cook's distance; without T² and Q the ten largest errors),
+Interpretation (regression vector, VIP and its regions, loadings, scores; for a model
+with neither of the first two, permutation importance of twelve regions), Uncertainty
+(the intervals of the bootstrap) and Provenance (software, data, seeds, the log of the
+test set, every setting). Where PATworks draws, this gives tables. A search or a
+bootstrap of other samples than `cal`, by ID or by spectrum, is refused, as it could
+hold test results; a bootstrap whose coefficients are not those of the model is
+flagged. Permutation importance uses the test set, as in PATworks, but the calibration
+samples while the test results are held back.
 `crossValidation` takes the result of `crossValidate`, `nestedValidate` or a
 search. Groups come from `groupColumn`, the groups of the data, a column Batch,
 BatchID or Group, or repeated entries of a column SampleID; folds that divide one
@@ -6531,10 +6541,12 @@ file that is not on screen; `report.create` prints what it is given.
 
 Errors, T², Q and limits of beer and the binomial chance of samples outside are
 held to NumPy and SciPy (`tools/make_reports_reference.py`), read back from the
-page by their labels; the sentences to those PATworks' tests look for, with 16 of
-its 25 regression cases as pages. Differences from PATworks: no pictures, and no
-sections Preprocessing, Model selection, Diagnostics, Interpretation and
-Uncertainty yet, which the page says; no `Splits` with `Template` (give
+page by their labels, as are coefficients, VIP, loadings, scores, Cook's distance,
+the errors per group and those of a search; the sentences to those PATworks' tests
+look for, with its 25 regression cases as pages. Differences from PATworks: no
+pictures, and so no section Preprocessing, which the page says; the regions with a VIP
+above 1 as a table of their own; a search that is given as `crossValidation` is shown
+too; no `Splits` with `Template` (give
 `crossValidation`); folds are checked for divided groups in repeated
 cross-validation too; a warning for calibration rows that are not those of the
 fit, for a test spectrum that is in the calibration set or in the fit, for another
