@@ -305,6 +305,21 @@ console.log("Zero by definition: derivatives and baselines");
     const cv = await pw.crossValidate(make(), cal, { method: "venetian", folds: 5 });
     close(`beer, ${chain}, ${model} ${components}: RMSEP ${rmsep.toFixed(4)} and RMSECV ${rmsecv.toFixed(4)} from NumPy`, [rmse, cv.rmse], [rmsep, rmsecv], 1e-9);
   }
+  // A rubber band leaves nothing at the last channel for a model that scales to work with: README's table, and the same without it.
+  const readme = readFileSync(root + "README.md", "utf8");
+  const cut = pw.selectRange({ start: cal.axis[0], end: cal.axis[cal.cols - 2] });
+  for (const [said, make] of [
+    ['`lssvm({ kernel: "linear" })`', () => [pw.lssvm({ kernel: "linear" })]],
+    ["`lssvm()`", () => [pw.lssvm()]],
+    ['`svr({ kernel: "linear" })`', () => [pw.svr({ kernel: "linear" })]],
+    ["`svr()`", () => [pw.svr()]],
+    ["`gaussianProcess()`", () => [pw.gaussianProcess()]],
+    ["`standardScale()`, `pls({ components: 4 })`", () => [pw.standardScale(), pw.pls({ components: 4 })]],
+  ]) {
+    const [all, without] = await Promise.all([[], [cut]].map(async (steps) => (await pw.crossValidate(pw.pipeline(pw.snv(), pw.rubberband(), ...steps, ...make()), cal, { folds: 5 })).rmse));
+    close(`beer, SNV, rubber band, ${said}: RMSECV as without the last channel`, [all], [without], 1e-9);
+    check(`... ${all.toFixed(4)}, as README.md has it`, new RegExp(`^\\| ${said.replace(/[^\w ]/g, "\\$&")} \\| [\\d.]+ \\| ${all.toFixed(4)} \\|$`, "m").test(readme), all);
+  }
   // Every chain of a baseline, a scatter correction and a filter before Autoscale.
   const baseline = ["", "linear", "rubberband", "detrend(1)", "detrend(2)", "asls(1e5,0.01)"];
   const scatter = ["", "snv", "msc", "emsc(2)", "rnv(25)", "band(1100,1300)", "peak(1200)", "vector(2)", "range(minmax)", "range(max)"];

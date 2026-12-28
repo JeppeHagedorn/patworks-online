@@ -60,7 +60,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `RangeNormalizer` | ported | low | easy |  |
 | `RangeSelector` | ported | core | easy |  |
 | `RNV` | ported | medium | easy |  |
-| `RubberbandBaseline` | ported | medium | easy | exactly 0 at the corners of the hull and so at both ends, as `interp1` at its sample points and PATworks' exported program |
+| `RubberbandBaseline` | ported | medium | easy | exactly 0 at the corners of the hull and so at both ends, as `interp1` at its sample points and PATworks' exported program. Before, rounding could stay in the last channel, and what divides by its SD (`standardScale()`, `lssvm()`, `svr()`, `gaussianProcess()`) made a predictor of it: such models give other numbers now (beer after SNV, linear `lssvm()`, 5 folds: RMSECV 1.158, was 0.669), those that they give without that channel (README, *Channels that repeat one value*) |
 | `SavGol` | ported | core | easy |  |
 | `SNV` | ported | core | easy |  |
 | `StandardScaler` | ported | core | easy |  |

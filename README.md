@@ -3082,6 +3082,31 @@ PATworks too: a stretch where every spectrum is flat, each at a level of its
 own. Its derivative is about 10⁻¹⁶ and differs from row to row, so
 Autoscale gives it full weight.
 
+**The rubber band is now exactly 0 at the corners of its hull too**, so at both
+ends. Before, rounding (2·10⁻¹⁶) could stay in the last channel of a spectrum
+whose last two corners differ by more than a factor 2 or in sign, as after SNV or
+MSC; of the beers as measured none did. In the spectra this is nothing, but what divides each
+channel by its standard deviation made a predictor of full size of it:
+`standardScale()`, `lssvm()`, `svr()` and `gaussianProcess()`. **Such a model, run
+again from an old script, recipe or saved study, gives other numbers than before.** On beer,
+RMSECV of 5 folds after `snv()` and `rubberband()`:
+
+| Model | before | now |
+|---|--:|--:|
+| `lssvm({ kernel: "linear" })` | 0.6693 | 1.1579 |
+| `lssvm()` | 1.1816 | 1.1853 |
+| `svr({ kernel: "linear" })` | 5.3113 | 6.0618 |
+| `svr()` | 1.4632 | 1.4651 |
+| `gaussianProcess()` | 0.4061 | 0.4043 |
+| `standardScale()`, `pls({ components: 4 })` | 3.6796 | 4.5416 |
+
+Predictions of the test beers move by up to 0.09 % extract, after `msc()` too. The
+numbers of now are the right ones, also where they are worse: without the last
+channel every one of these models gives the same, and gave it before. The lower ones came from a
+channel that holds nothing but rounding. `pls()` and `pcr()` without a scaler, and
+`pls({ scale: true })`, give what they gave. The page does not say this when it
+opens a study from before.
+
 ### Flat spectra
 
 SNV, MSC, EMSC, `rangeNormalize()` (minimum to maximum), `subsetSNV()` and
