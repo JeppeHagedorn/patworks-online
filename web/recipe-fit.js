@@ -14,16 +14,21 @@
 
 import * as pw from "./patworks.js";
 import { analyze, calibrationClasses, classLabelsOf, isClassifier, isRecipeModel, NOT_ASSIGNED, parseClasses, plainWords, RECIPE_MODELS, withGaps } from "./analysis.js";
-import { planOf } from "./contract.js";
+import { declared, planOf } from "./contract.js";
+
+/** The unit of the axis for steps that need one: the page does not send its own. All rows here have the same, and recipe-card.js has seen that the study states it. */
+const OF_THE_STUDY = "in the unit of the study";
+/** What `steps`, those in the views of a SPORT among them, are to be told of the unit. */
+const unitFor = (steps) => (steps.flatMap((step) => [step, ...(step.views ?? []).flat()]).some((step) => declared(step).unit) ? OF_THE_STUDY : "");
 
 /** Rows of one part of the study (calibration or test) on the window [first, last), as a dataset of the API. */
-function datasetOf(study, part, role, rows, [first, last], classes) {
+function datasetOf(study, part, role, rows, [first, last], classes, axisUnit) {
   const { X, y, ids, groups } = study[part];
   const width = last - first;
   const data = new Float64Array(rows.length * width);
   rows.forEach((row, k) => data.set(X.data.subarray(row * X.cols + first, row * X.cols + last), k * width));
   return new pw.Dataset({
-    name: "study", axis: Float64Array.from(study.axis.subarray(first, last)), axisName: "", axisUnit: "", responseName: "", responseUnit: "",
+    name: "study", axis: Float64Array.from(study.axis.subarray(first, last)), axisName: "", axisUnit, responseName: "", responseUnit: "",
     X: data, y: Float64Array.from(rows, (row) => y[row]), ids: rows.map((row) => ids?.[row] ?? `${role === "test" ? "T" : "C"}${row + 1}`),
     roles: rows.map(() => role), sourceRows: rows.slice(), source: null,
     ...(groups ? { groups: rows.map((row) => String(groups[row])), groupName: study.groupName ?? null } : {}), // (a step can name the groups it reads)
@@ -38,7 +43,7 @@ function datasetOf(study, part, role, rows, [first, last], classes) {
  * there one of its own (as patworks.js does it); a step of a later family gets
  * the rows as a dataset.
  */
-function chainOf(fitted, features, kept) {
+function chainOf(fitted, features, kept, axisUnit) {
   const handle = fitted.preprocessor;
   if (!handle) return null;
   const names = handle.prepGroupNames;
@@ -51,7 +56,7 @@ function chainOf(fitted, features, kept) {
     transform(X, rows, groups) {
       const places = Array.from({ length: rows }, (_, i) => i);
       // (An error names a row as the engine does: analyze() puts the sample's name there.)
-      const known = handle.laterSteps && new pw.Dataset({ name: "study", axis: fitted.axis, X, y: new Float64Array(rows).fill(NaN), ids: places.map((i) => `row ${i} (0-based)`), roles: places.map(() => "test"), sourceRows: places, groups: groups ? Array.from(groups, String) : null });
+      const known = handle.laterSteps && new pw.Dataset({ name: "study", axis: fitted.axis, axisUnit, X, y: new Float64Array(rows).fill(NaN), ids: places.map((i) => `row ${i} (0-based)`), roles: places.map(() => "test"), sourceRows: places, groups: groups ? Array.from(groups, String) : null });
       if (!grouped) return handle.transform(X, rows, known);
       const codes = new Map(names.map((name, k) => [name, k]));
       const code = (name) => codes.get(name) ?? (codes.set(name, codes.size), codes.size - 1);
@@ -87,6 +92,7 @@ function ownClass(p, truth) {
  * cross-validation in the place of a curve.
  */
 async function withoutCounts(wasm, study, settings, { model, cal, included, template, foldIds, window }) {
+  const { axisUnit } = cal;
   const kind = model.op;
   const { name } = RECIPE_MODELS[kind];
   const classifies = isClassifier(kind);
@@ -119,7 +125,7 @@ async function withoutCounts(wasm, study, settings, { model, cal, included, temp
   const cv = await pw.crossValidate(classifies ? watch(template) : template, cal, { foldIds });
   const fitted = await template.fit(cal);
   try {
-    const rowsOf = (part, role, rows) => datasetOf(study, part, role, rows, window, null);
+    const rowsOf = (part, role, rows) => datasetOf(study, part, role, rows, window, null, axisUnit);
     const nTest = study.test.X.rows;
     const answer = (p) => (classifies ? p.labels.map((label) => label ?? NOT_ASSIGNED) : p.values);
     const test = nTest ? await fitted.predict(rowsOf("test", "test", Array.from({ length: nTest }, (_, i) => i))) : null;
@@ -182,6 +188,7 @@ export async function analyzeRecipe(wasm, study, settings) {
   const { steps, model } = settings.recipe;
   const window = [settings.first, settings.last];
   const single = isRecipeModel(model.op);
+  const unit = unitFor([...steps, model]);
   const template = (components) => pw.pipeline(...steps, single ? model : { ...model, components });
   if (study.gaps && planOf(template(settings.maxComponents), "fit").missing) {
     const back = (part) => ({ ...study[part], X: { ...study[part].X, data: withGaps(study[part].X.data, study.gaps[part]) } });
@@ -190,7 +197,7 @@ export async function analyzeRecipe(wasm, study, settings) {
   const out = new Set(settings.excluded ?? []);
   const included = Array.from({ length: study.cal.X.rows }, (_, i) => i).filter((i) => !out.has(i));
   const classifies = isClassifier(model.op);
-  const cal = datasetOf(study, "cal", "calibration", included, window, classifies ? calibrationClasses(study, settings, included) : null);
+  const cal = datasetOf(study, "cal", "calibration", included, window, classifies ? calibrationClasses(study, settings, included) : null, unit);
   const count = settings.maxComponents;
   const held = [];
   try {
@@ -208,7 +215,7 @@ export async function analyzeRecipe(wasm, study, settings) {
     const width = features?.length ?? kept.length;
     if (width < 2) throw new Error("Its steps leave one variable, and the charts here need at least 2.");
     if (kept?.length === cal.cols) kept = null;
-    const chain = chainOf(fitted, features, kept);
+    const chain = chainOf(fitted, features, kept, unit);
     const made = { chain, features, foldIds: Uint32Array.from(foldIds), full: fitted.model, notes: fitted.warnings.map(plainWords), ...alone };
     if (alone) {
       // (all of it is there)

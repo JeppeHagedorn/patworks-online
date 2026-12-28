@@ -1111,7 +1111,8 @@ A *Recipe* card above the settings then says what to know, and has *Undo* and
 *Close*. Where the controls cannot show a recipe (another order, two steps of a
 kind, an option without a control, more than 10 components, another model), its
 steps are used as they are (below). Refused are fitted selectors (`VIPSelector`,
-`SRSelector`), steps across the samples, missing values filled in by the model
+`SRSelector`), steps across the samples, registrations where the spectra do not
+say the unit of their axis, missing values filled in by the model
 (`missingX: "em"`), steps that need batches where there are none, and steps that
 leave a single variable.
 

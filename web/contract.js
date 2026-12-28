@@ -51,6 +51,7 @@
  *               place of the axis each), or new "features", which stand at no
  *               wavelength
  *   axis        "kept", or "gone" where no output has a wavelength any more
+ *   unit        whether it needs the unit of the axis (dataset.axisUnit)
  *   mixesRows   the output of a row depends on the rows beside it
  *   asEngines   of a step that one of its options makes "later": what it is
  *               without that option, for the advice of a refusal; else null
@@ -61,7 +62,7 @@
  * Only a step with learns "none" and without mixesRows may run once before
  * the folds of a cross-validation (leadingSteps).
  */
-const DEFAULTS = { item: "plain", module: "start", learns: "none", response: "none", responses: 1, rows: [], columns: [], columnsAt: "fit+predict", missing: "refuses", holdsFittedModel: false, nuisance: [], output: "same", axis: "kept", mixesRows: false, asEngines: null };
+const DEFAULTS = { item: "plain", module: "start", learns: "none", response: "none", responses: 1, rows: [], columns: [], columnsAt: "fit+predict", missing: "refuses", holdsFittedModel: false, nuisance: [], output: "same", axis: "kept", unit: false, mixesRows: false, asEngines: null };
 
 const SO_FAR = "one so far";
 
@@ -93,7 +94,7 @@ const composite = { item: "composite", module: "extra", output: "features" };
  */
 const laterStep = { item: "later", module: "more", learns: "x" };
 const ifEmpty = (option, yes, no) => (s) => (given(s[option]) ? no : yes);
-const aligned = { ...laterStep, module: "extra", learns: ifEmpty("reference", "x", "none"), output: "resampled" };
+const aligned = { ...laterStep, module: "extra", learns: ifEmpty("reference", "x", "none"), output: "resampled", unit: true };
 
 export const STEPS = {
   SNV: rowwise,

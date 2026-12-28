@@ -347,6 +347,9 @@ section("other spectra", async () => {
   check("another study opens: the card goes", [await page.isVisible("#recipe-card"), await card(page)], [false, null]);
   await openRecipe(page, recipe, "beer.json");
   check("... and a file that does not say its unit: opened, and said", says((await card(page)).notes.join(" "), /^It was made from other spectra \(beer\)\. Its method is used here on extract\.csv\. Its positions are in nm\. extract\.csv does not say its unit: check that it is the same\./));
+  for (const [what, list] of [["a registration", [pw.spectralRegistration({ maxShift: 6 }), pw.huberPls({ components: 3 })]], ["a registration in a view", [pw.sport({ views: [[], [pw.spectralRegistration({ maxShift: 6 })]] })]]]) {
+    check(`... ${what} is refused there, as it needs the unit`, says(await openRecipe(page, foreign(scripted(list)), "aligned.json"), /^aligned\.json was not opened: SpectralRegistration needs the unit of the axis, and extract\.csv does not say it\. .*Nothing changed\.$/));
+  }
   await context.close();
 });
 
@@ -807,6 +810,23 @@ section("other models", async () => {
     const titles = classifier ? ["Choosing the number of components"] : ["Choosing the number of components", "Outliers: Q residual against Hotelling T²", ...(name === "MLR" ? [] : ["Regression coefficients"]), "Sample diagnostics: leverage, studentized residuals, Cook's distance", "Model checks", "Calibration transfer"];
     check("... each card that is empty says why, and nothing else is in it", [seen.empty.map(([title]) => title), seen.empty.filter(([, why]) => !why.startsWith(`Empty with ${name}: `)), seen.rest, seen.odd, seen.tile[0], seen.count], [titles, [], [], [], "Model", [true, "as in the recipe", name.toLowerCase()]]);
     check("... Run it here agrees, and the recipe is written again", [says(await ran(page), classifier ? /^Same results: .* 0 different; largest difference in the accuracy, balanced accuracy and MCC 0\.0e\+0/ : /^Same results: .* largest difference from the plots 0\.0e\+0/), (await recipeOf(page)).steps], [true, plain(template.describe())]);
+  }
+  // Steps that need the unit of the axis, which the page knows of its study.
+  for (const [what, list] of [
+    ["spectralRegistration()", [pw.spectralRegistration({ maxShift: 6 }), snv(), pw.huberPls({ components: 3 })]],
+    ["spectralRegistration() in a view of sport()", [pw.sport({ views: [[pw.spectralRegistration({ maxShift: 6 })], [derivative]], components: [2, 1] })]],
+    ["interpolateAxisStep()", [pw.interpolateAxisStep({ commonXAxis: Array.from({ length: 60 }, (_, k) => 1105 + 10 * k) }), pw.huberPls({ components: 3 })]],
+    ["piecewiseSpectralRegistration() before a classifier", [pw.savgol({ window: 51, polyOrder: 2, derivative: 1 }), pw.piecewiseSpectralRegistration({ anchorWindows: [[1120, 1180], [1290, 1350]], maxShift: 30, minProminence: 0 }), pw.knn({})]],
+  ]) {
+    const classifier = CLASSIFIERS.includes(list.at(-1).op);
+    const said = await openRecipe(page, scripted(list, NEAR), "aligned.json");
+    const all = classifier ? lowHigh(study.window(1100, 1800)) : study.window(1100, 1800);
+    const [template, cal] = [pw.pipeline(...list), all.role("calibration")];
+    const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+    const predicted = await (await template.fit(cal)).predict(all.role("test"));
+    const n = await numbers(page);
+    check(`${what}: opened, with the numbers of the API, bit for bit`, [says(said, /^Opened aligned\.json/), classifier ? same(n.calibration, cv.predictions.labels.map((v) => v ?? "")) : same(n.outOfFold, cv.predictions.values), classifier ? same(n.test, predicted.labels.map((v) => v ?? "")) : same(n.testPredictions, predicted.values)], [true, true, true]);
+    check("... and Run it here agrees", says(await ran(page), /^Same results: /));
   }
   await click(page, "recipe-leave");
   const after = await cards(page);
