@@ -2,7 +2,7 @@
 
 ## DiscriminantAnalysis
 
-- Title: LDA, QDA and regularised
+- Title: Classification by LDA, QDA or regularised
 - Stage: model
 - Purpose: Separates classes by their means and covariances.
 - Use it when: Every sample belongs to one of a few known classes and you have few inputs: peak areas, band ratios, or the scores of a PCA that stands before it in the pipeline. LDA is the first choice: all classes share one covariance. QDA lets each class have its own, so it needs many more samples in every class than inputs; pooling and regularization lie in between. Every direction is weighed by its spread within the classes, which PLS-DA does not do.
