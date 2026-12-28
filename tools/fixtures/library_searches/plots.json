@@ -28,5 +28,6 @@
  "which choices mattered": ["searchPath"],
  "score map": ["tuning"],
  "pareto front": ["screening+ScreeningRatioPlot+ScreeningInspector"],
- "before and after": ["preprocessing+PreprocessingInspector"]
+ "before and after": ["preprocessing+PreprocessingInspector"],
+ "flow chart": ["pipeline"]
 }

@@ -2078,6 +2078,52 @@ console.log(`\nplots.preprocessing(): PATworks' own tests\n`);
   await refusedAs("without what the steps learned from", [[() => preprocessing(model, test), id, /MC learned from.*calibration: cal/], [() => preprocessing(model, new pw.Dataset({ ...half, X: half.X.map((v, k) => v + (k === 7)) })), id, /other values/], [() => preprocessing(model, half, { steps: 4 }), "patworks:plot:Steps", /to 3/], [() => preprocessing(pw.pipeline(pw.snv(), pw.pls({ components: 1 })), half), "patworks:plot:NotFitted"], [() => preprocessing(ofBands, bands), "patworks:plot:Model"], [() => preprocessing(model, half.window(1000, 1200)), "patworks:plot:Data"]]);
 }
 
+console.log(`\nplots.pipeline(): PATworks' own tests\n`);
+{
+  const { names, widths, range, selected, selectedName, kept, off } = plans.pipeline;
+  const { pipeline: draw } = pw.plots;
+  const d = data();
+  const half = d.role("calibration");
+  const template = pw.pipeline(pw.savgol({ window: 7, polyOrder: 2, derivative: 1 }), pw.snv(), pw.selectRange({ start: range[0], end: range[1] }), pw.meanCenter(), pw.pls({ components: 2 }));
+  const model = await template.fit(half);
+  const said = (figure, k) => column(figure.tables[0], "Said in the box")[k];
+  const figure = await draw(model, half);
+  sound("five steps", figure);
+  const [table] = figure.tables;
+  is("a box for the data and for each step, by its name and its settings", [column(table, "Name"), column(table, "Kind"), figure.info.numSteps, figure.info.orientation], [names, ["data", "preprocessing", "preprocessing", "selection", "preprocessing", "model"], 5, "vertical"]);
+  is("... with the variables that go in and out, what is kept and what was learned", [column(table, "Out"), column(table, "Variables in"), column(table, "Range")[3], /kept 30 of 50/.test(said(figure, 3)), /mean spectrum/.test(said(figure, 4)), /explains X /.test(said(figure, 5))], [widths, [50, 50, 50, 50, 30, 30], "1100–1390 nm", true, true, true]);
+  const predictions = (await model.predict(half)).values;
+  within("... and the error of the model", Math.abs(figure.info.metrics.rmse[0] - Math.sqrt(predictions.reduce((sum, v, i) => sum + (v - half.y[i]) ** 2, 0) / 20)), 1e-10);
+  const crossed = await draw(model, half, { predictions: Array.from(half.y, (v) => v + off) });
+  within("predictions of a cross-validation give the RMSECV", Math.abs(crossed.info.metrics.rmsecv[0] - off), 1e-12);
+  const cv = await pw.crossValidate(template, half, { folds: 4 });
+  within("... also its result", Math.abs((await draw(model, half, { predictions: cv })).info.metrics.rmsecv[0] - cv.rmse), 1e-10);
+  is("test samples have an RMSEP, samples of both kinds an RMSE", [(await draw(model, d.role("test"))).info.metrics.name, (await draw(model, d)).info.metrics.name], ["RMSEP", "RMSE"]);
+  const alone = await draw(model);
+  sound("without data", alone);
+  is("without data the widths are those of the fit, and there is no error", [column(alone.tables[0], "Out"), alone.card, alone.info.metrics], [widths, [], null]);
+  const lying = await draw(model, { orientation: "horizontal" });
+  const boxes = (one) => marksOf(one, "boxes").at(-1);
+  is("boxes lie side by side or one below the other", [boxes(lying).x0[1] > boxes(lying).x1[0], boxes(figure).y0[1] > boxes(figure).y1[0]], [true, true]);
+  const labelled = new pw.Dataset({ ...half, classes: Array.from(half.y, (v) => (v > 5.5 ? "high" : "low")) });
+  const chosen = await pw.pipeline(pw.snv(), pw.selectFeatures({ features: from0(selected) }), pw.plsda({ components: 2 })).fit(labelled);
+  const ofClasses = await draw(chosen, labelled);
+  sound("a classifier", ofClasses);
+  is("a selection of several ranges, and a classifier with its classes and no error", [column(ofClasses.tables[0], "Name")[2], said(ofClasses, 2), /2 classes/.test(said(ofClasses, 3)), ofClasses.card], [selectedName, kept, true, []]);
+  // What several selections kept, one after the other, and computed variables: against a fit of the steps alone.
+  const steps = [pw.snv(), pw.foldPLSSelector({ topK: 30 }), pw.selectFeatures({ features: [...Array(20).keys()] }), pw.covSelSelector({ topK: 8 }), pw.meanCenter(), pw.pca({ numComponents: 3 })];
+  const deep = await draw(await pw.pipeline(...steps, pw.pls({ components: 2 })).fit(half), half);
+  sound("several selections, and a PCA", deep);
+  is("each selection by what it kept of the one before", column(deep.tables[0], "Out"), [50, 50, 30, 20, 8, 8, 3, 2]);
+  const more = await pw.fitSteps([pw.snv(), pw.meanCenter()], half);
+  is("steps alone, a PCA alone, a model alone", [column((await draw(more)).tables[0], "Name"), column((await draw(ofBands)).tables[0], "Name"), column((await draw(await pw.pipeline(pw.pls({ components: 3 })).fit(half))).tables[0], "Name")], [["Spectra", "SNV", "MC"], ["Spectra", "PCA · 4 PC"], ["Spectra", "PLS · 3 LV"]]);
+  for (const [what, last, on] of [["knnRegression", pw.knnRegression({ neighbors: 3 }), half], ["svr", pw.svr(), half], ["simca", pw.simca({ components: 2 }), labelled], ["knn", pw.knn({ neighbors: 3 }), labelled], ["mlr", pw.mlr(), half]]) sound(what, await draw(await pw.pipeline(pw.selectFeatures({ features: [1, 9, 25] }), last).fit(on), on));
+  const two = await draw(await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(bothOf), bothOf);
+  sound("two responses", two);
+  is("each of several responses has its error, by its name", [two.info.metrics.responses, two.card.map((one) => one.split(":")[0])], [["Fat", "Water"], ["Fat", "Water"]]);
+  await refusedAs("what is not fitted, or does not fit", [[() => draw(template, half), "patworks:plot:NotFitted"], [() => draw(half), "patworks:plot:Model"], [() => draw(model, half.window(1000, 1200)), "patworks:plot:Data"], [() => draw(model, half, { predictions: [1, 2] }), "patworks:plot:Predictions"], [() => draw(model, { predictions: cv }), "patworks:plot:Predictions"]]);
+}
+
 // --------------------------------------------------------- several responses
 
 {
@@ -2152,6 +2198,7 @@ await called("plots.tuning(): the arguments of a call", (d) => pw.plots.tuning(s
 const screened = await pw.screenPLS({ scatter: [null, pw.snv()] }, [1, 2], cal);
 await called("plots.screening(): the arguments of a call", (d) => pw.plots.screening(screened, d, { panels: "all" }), { data: cal });
 await called("plots.preprocessing(): the arguments of a call", (d) => pw.plots.preprocessing(ofBeer, d, { colorBy: Array.from(cal.y) }), { data: cal });
+await called("plots.pipeline(): the arguments of a call", (d) => pw.plots.pipeline(ofBeer, d, { predictions: Array.from(cal.y) }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2223,6 +2270,7 @@ await called("plots.preprocessing(): the arguments of a call", (d) => pw.plots.p
     "tuning(search)": () => pw.plots.tuning(searched),
     "screening(screen, data, { panels })": () => pw.plots.screening(screened, cal, { panels: "all" }),
     "preprocessing(model, data)": () => pw.plots.preprocessing(ofBeer, beer),
+    "pipeline(model, data)": () => pw.plots.pipeline(ofBeer, cal, { predictions: cv }),
   };
   const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool]);
   const before = held();

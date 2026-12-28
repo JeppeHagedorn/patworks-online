@@ -726,7 +726,7 @@ print(`${info.numModels} models, ${info.numSweetSpot} within both limits; chosen
 - Not when: You judge a preprocessing by its looks: smooth spectra can have lost the signal, so compare the cross-validated errors. After centring each line is a difference from the mean spectrum, not a spectrum. Of new samples show the calibration samples with them, or give these as calibration, since some steps learn from them.
 - Also called: before and after, effect of preprocessing, step by step, treated spectra, transformed spectra, check derivative, figure, chart
 - Needs: nothing
-- Compare with: spectra+SpectraPlot, plsPathSearch
+- Compare with: spectra+SpectraPlot, pipeline, plsPathSearch
 - Evidence: plots_patworks.json#plans.preprocessing
 
 | Option | What it does | Unit | Default | Start with |
@@ -752,6 +752,40 @@ const parts = figure.tables.map(({ matrix: { columns, values } }) => {
   return size(Array.from(values, (v, k) => v - means[k % columns.length])) / size(means.map((v) => v - centre));
 });
 print(`spread between the samples, in parts of the whole signal: ${parts[0].toPrecision(2)} at first, ${parts[1].toPrecision(2)} after SNV, ${parts[2].toPrecision(2)} after SG${width}`);
+```
+
+## pipeline
+
+- Title: figure of how a model was built
+- Stage: model
+- Purpose: Draws a fitted pipeline as boxes, from the data through every step to the model, with the settings, what each step learned and how many variables go on.
+- Use it when: You document a model, or check one that somebody else made: is the order of the steps what you meant, how many wavelengths are left, does a step learn from the calibration samples? Put it at the head of a report, with the cross-validation as predictions, and the reader has the recipe and its error in one picture. Boxes in another colour choose or compute variables; everything after them sees only what they pass on.
+- Not when: You want to see the spectra after each step: preprocessing draws them. The boxes say what was done, not whether it was right. A selection in a box was made with all calibration samples; the cross-validation is fair only if it chose again in every fold, as crossValidate of the whole pipeline does.
+- Also called: flow chart, workflow diagram, recipe, model documentation, block diagram, steps of the model, figure, chart
+- Script name: plots.pipeline
+- Needs: response
+- Model: crossValidate
+- Compare with: preprocessing+PreprocessingInspector, searchPath, crossValidate
+- Evidence: plots_patworks.json#plans.pipeline
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| orientation | "vertical": one box below the other. "horizontal": side by side, for two or three steps. "auto" stands them up from four boxes on | | "auto" | "auto" |
+| predictions | The result of a cross-validation of this model, or a list with one prediction per sample, for the RMSECV beside the RMSEC | | none | the cross-validation |
+
+<!-- expect: \d+ steps before the model, \d+ of \d+ variables reach it; RMSEC \S+, RMSECV \S+ -->
+```js
+// The model in boxes, with a selection of the middle of the spectrum before it, and its two errors.
+const middle = pw.selectFeatures({ features: Array.from(cal.axis, (_, j) => j).filter((j) => j >= Math.floor(cal.cols / 6) && j < Math.ceil((5 * cal.cols) / 6)) });
+const steps = [middle, ...template.steps.slice(0, -1)];
+const model = pw.pipeline(...(cal.cols > 30 ? steps : template.steps.slice(0, -1)), template.steps.at(-1)); // a few channels stay as they are
+const fitted = await model.fit(cal);
+const cv = await pw.crossValidate(model, cal, folds);
+const figure = await pw.plots.pipeline(fitted, cal, { predictions: cv });
+plot(figure);
+const out = figure.tables[0].columns.find(({ name }) => name === "Variables in").values;
+const [rmsec, rmsecv] = [figure.info.metrics.rmse[0], figure.info.metrics.rmsecv[0]];
+print(`${model.steps.length - 1} steps before the model, ${out.at(-1)} of ${out[0]} variables reach it; RMSEC ${rmsec.toPrecision(3)}, RMSECV ${rmsecv.toPrecision(3)}`);
 ```
 
 ## predicted+PredictedVsActualPlot

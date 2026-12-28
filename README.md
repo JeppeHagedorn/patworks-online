@@ -6156,6 +6156,7 @@ plot(await pw.plots.searchPath(search));                                     // 
 plot(await pw.plots.tuning(search, cal, { parameters: "components" }));      // the score over one setting, or two as a map
 plot(await pw.plots.screening(await pw.screenPLS(stages, [1, 2, 3, 4], cal), cal, { panels: "all" }));   // error against RMSECV / RMSEC
 plot(await pw.plots.preprocessing(model, beer, { colorBy: "role" }));        // the spectra after every step
+plot(await pw.plots.pipeline(model, cal, { predictions: cv }));              // the steps as boxes, with the errors
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the
@@ -6249,6 +6250,24 @@ stays clear for each variable by itself and for all together, with simultaneous
 bands in grey; `regions()` tells of a search how many of its intervals were
 chosen, not their numbers; and columns in `info` (`stableIndices`, `regions`)
 count from 0, as everywhere in `pw`.
+
+Plans and searches (`splits`, `cvSchemes`, `cvCurve`, `candidates`, `searchPath`,
+`tuning`, `screening`, `pipeline`, `preprocessing`) read results and compute
+little of their own. What PATworks' tests state of them holds, on their made-up
+results and on made-up spectra with NumPy's noise; RMSEC and RMSECV of beer after
+SNV with 1 to 6 components are those of a NIPALS in NumPy to 10⁻¹³ of their size;
+the last panel of `preprocessing` is what reached the model, bit for bit, also
+behind a selection or a filter that learns from the response. Not compared with
+MATLAB. What differs: rows, folds and candidates of `info` count from 0, as in
+the results. A search has the names of the steps it tried as `candidates` beside
+its results, which the figures take for their lines. `preprocessing` fits the
+steps again on the calibration samples, since a fitted pipeline keeps only their
+end, and refuses samples that do not give what the model saw. `pipeline` stands
+upright from four boxes on (PATworks: more than six steps), has no small spectra
+in it, and lists the error of every response. `tuning` puts the values of a map
+side by side where they are so uneven that a cell could not be seen. An unfitted
+pipeline is refused, as there. Checked by `tools/check_plots.mjs`, and what is
+drawn by `tools/check_figures_page.mjs`.
 
 `plot.predicted` and `plotting.PredictedVsActualPlot`: predicted against
 reference values, on axes that are equal, with the line where both are the same,

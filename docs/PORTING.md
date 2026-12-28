@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 238 ported, 48 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 26 page view in part, 26 no page view yet (of 385).
+Summary: 238 ported, 49 partly ported, 0 in progress, 5 planned, 4 waiting for a real need, 21 excluded, 17 page view, 26 page view in part, 25 no page view yet (of 385).
 
 The 385 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -450,7 +450,7 @@ The 385 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `multiwayLoadings` | no page view yet | – | – | the numbers: `factors` of `pw.parafac`, `pw.tucker` and `pw.npls`, one matrix per mode with its labels |
 | `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
-| `pipeline` | no page view yet | – | – | the page describes the chain in words only |
+| `pipeline` | partly ported | – | – | `pw.plots.pipeline`: a box for each step with its settings, what it learned and the variables in and out, the explained variance and the errors of every response; missing: the small spectra under each box (`Thumbnails`, `ColorBy`, `Summary`, `MaxSpectra`), which `pw.plots.preprocessing` draws large |
 | `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart`. A function of `pw.plots` gives plain data in its place: `tables` (its `Data`), `info` and what to draw, which `plot(figure)` draws in the script cell. Names and units come from the data: options that only write another label or place the window (`YLabel`, `Axis`, `Labels`, `Parent`, `Visible`, …) are refused by name, `title` and `subtitle` are taken |
 | `predicted` | ported | – | – | `pw.plots.predicted`: predicted against reference values of any fitted regression, of a cross-validation, or of predictions of your own, several sets in one figure, with the line of equal values and RMSE, SEP, bias, R², slope, Syx and SD/RMSE of each. A dataset with calibration and test samples is split into its two sets; the names of sets are the keys of an object, in place of `Names` and `Predictions`; one response. In the page: `index.html#chart-predicted`, with RMSE, RPD, R² and bias in the tiles above, and SEP of the test set (`index.html#tile-sep`) |
 | `preprocessing` | ported | – | – | `pw.plots.preprocessing`: a panel for each stage in one figure. Where a step learned from the calibration samples these must be among the samples that are drawn, or given as `calibration`. In the page: `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the first and the last |

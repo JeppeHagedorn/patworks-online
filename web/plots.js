@@ -18,7 +18,7 @@
 //   - `figure.tables` holds the numbers that were drawn (PATworks' Data) and
 //     `figure.info` what was computed beside them (its Info).
 
-import { declared, stepName, STEPS } from "./contract.js";
+import { canonicalStep, declared, stepName, STEPS } from "./contract.js";
 
 const FORM = 1;
 /** Of a figure, as figure.js has them (check_plots.mjs holds the two alike). */
@@ -3414,11 +3414,204 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
+  /**
+   * What each step before the model of a fitted pipeline does to the variables,
+   * as far as the fit tells it: [{ step, before, after }], each { count (NaN
+   * when it is not known), places (on the axis, null once they are computed) },
+   * after it also `kept`, true for each of the variables before it that it kept.
+   */
+  function layoutsOf(steps, { axis, keptColumns, kept: final = keptColumns, outputAxis, features, preprocessor }) {
+    const count = final?.length ?? features?.length ?? outputAxis?.length ?? NaN;
+    // (What the selectors chose, in their order.)
+    const chosen = typeof preprocessor?.selectors === "string" ? JSON.parse(preprocessor.selectors).filter((one) => !one.branch) : [];
+    const outputs = steps.map((step) => STEPS[stepName(step.op)]?.output);
+    const kinds = outputs.map((output, k) => (typeof output === "function" ? output(canonicalStep(steps[k])) : output) ?? "same");
+    const isSame = (k) => kinds.slice(k).every((kind) => kind === "same");
+    let now = { count: axis.length, places: Array.from(axis) };
+    return steps.map((step, k) => {
+      const before = now;
+      const kind = kinds[k];
+      let support = null;
+      if (kind === "chosen") support = chosen.find((one) => one.kind === stepName(step.op) && one.support?.length === before.count && chosen.splice(chosen.indexOf(one), 1))?.support ?? null;
+      else if (kind === "subset" && before.places) {
+        // One that is told what to keep: it keeps the same of any row.
+        try {
+          const row = new Dataset({ axis: Float64Array.from(before.places), X: Float64Array.from(before.places, (_, j) => j + 1), y: Float64Array.of(NaN), ids: ["row"], roles: ["calibration"], sourceRows: [0] });
+          const { handle, kept } = fitPreprocessing([step], row, "none");
+          handle?.free();
+          support = before.places.map((_, j) => kept.includes(j));
+        } catch {
+          support = null;
+        }
+      }
+      if (support) now = { count: support.filter(Boolean).length, places: before.places && before.places.filter((_, j) => support[j]) };
+      else if (kind !== "same") {
+        // What is left is what reaches the model, where no later step changes it.
+        const last = isSame(k + 1);
+        now = { count: last ? count : NaN, places: last && kind !== "features" && outputAxis ? Array.from(outputAxis) : null };
+        if (kind !== "features" && now.places && before.places) support = before.places.map((v) => now.places.includes(v));
+      }
+      return { step, kind, before, after: { ...now, kept: support } };
+    });
+  }
+
+  /** What a step takes from the samples it was fitted on, in plain words (PATworks' stepInfo). */
+  function learnedText(step, { kind, before, after }) {
+    if (["subset", "chosen"].includes(kind)) return Number.isFinite(after.count) ? `kept ${after.count} of ${before.count} (${numberText((100 * after.count) / before.count)} %)` : "keeps some variables";
+    const { op, learns } = declared(step);
+    if (kind === "features" && Number.isFinite(after.count)) return `computes ${counted(after.count, "variable")}`;
+    if (op === "MeanCenter") return "mean spectrum";
+    if (op === "StandardScaler") return (([mean, spread]) => (mean ? (spread ? "mean and SD spectra" : "mean spectrum") : spread ? "SD spectrum" : ""))([step.withMean ?? step.WithMean ?? true, step.withStd ?? step.WithStd ?? true]);
+    if ((op === "MSC" || op === "EMSC") && !(step.reference ?? step.Reference)) return "reference spectrum";
+    return { none: "each spectrum by itself", x: "learned from the spectra", y: "learned from spectra and response" }[learns] ?? "";
+  }
+
+  /** Options of a model that are said of it, beside its number of components. */
+  function modelSettings({ op: _, version: __, components, numComponents, algorithm, ...options }) {
+    const shows = ([key, value]) => (typeof value === "string" && value !== "auto") || typeof value === "number" || (typeof value === "boolean" && value !== ["fitIntercept", "center"].includes(key));
+    return Object.entries({ ...options, ...(algorithm && algorithm !== 1 && { algorithm }) }).filter(shows).slice(0, 3).map(([key, value]) => (value === true ? key : `${key} ${settingText(value)}`));
+  }
+  const listed = (values, most) => (values.length > most ? `${values.slice(0, most).join(", ")}, …` : values.join(", "));
+
+  /**
+   * pipeline(model, dataset, { orientation, predictions, title, subtitle }):
+   * how a fitted pipeline was built, a box for the data, for each step with its
+   * settings and what it learned, and for the model, and between them how many
+   * variables go on (patworks.plot.pipeline). The dataset gives the first box
+   * its name, and the errors of the model where it has reference values;
+   * `predictions`, those of a cross-validation of it, add the RMSECV.
+   * `orientation`: "vertical", "horizontal", or "auto", which stands up from
+   * four steps on.
+   */
+  async function pipelineFigure(model, data, given) {
+    const name = "plots.pipeline()";
+    const [rows, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["orientation", "predictions", "title", "subtitle"]);
+    const { orientation: asked = "auto", predictions = null } = options;
+    if (!["auto", "horizontal", "vertical"].includes(asked)) throw refuse("INVALID_OPTION", `orientation of ${name} must be "auto", "horizontal" or "vertical"; got ${shown(asked)}.`);
+    awaited(name, model, "model", "patworks:plot:Model");
+    if (typeof model?.fit === "function" && !model.rotation) throw refuse("NOT_FITTED", `${name} draws a fitted model: const fitted = await template.fit(cal).`, "patworks:plot:NotFitted");
+    const isPca = typeof model?.transformLatent === "function" && !Array.isArray(model.steps);
+    if (model?.rotation) throw refuse("UNSUPPORTED_MODEL", `${name} draws a pipeline as it was fitted; of a rotated one give model.base.`, "patworks:plot:Model");
+    if (!isPca && !(isObject(model) && !(model instanceof Dataset) && isList(model.steps) && model.steps.length && model.axis)) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pipeline, or what pw.fitSteps() gives; got ${gotten(model)}.`, "patworks:plot:Model");
+    if (model.disposed || ("model" in model && !model.model)) throw refuse("STALE_HANDLE", "This fitted pipeline was disposed.");
+    let dataset = optionalData(name, rows);
+    if (dataset && typeof model.predict === "function" && !isList(model.classes)) dataset = ofItsResponse(name, dataset, model);
+    const heading = headings(name, options, { title: "How the model was built" });
+    if (dataset && !sameAxis(dataset.axis, model.axis)) throw refuse("AXIS_MISMATCH", `The model was fitted on ${counted(model.axis.length, "variable")}, and the dataset given to ${name} has ${dataset.cols}${dataset.cols === model.axis.length ? " at other places of the axis" : ""}.`, "patworks:plot:Data");
+    const hasModel = isPca || model.modelType !== undefined;
+    const steps = isPca ? [] : Array.from(hasModel ? model.steps.slice(0, -1) : model.steps);
+    const unit = dataset?.axisUnit ?? model.axisUnit ?? "";
+    const layouts = layoutsOf(steps, model);
+    const rangeIn = (places) => (places?.length ? `${axisText(rangeOf(places)[0])}–${axisText(rangeOf(places)[1])}${unit && ` ${unit}`}` : "");
+
+    const boxes = [{
+      name: dataset ? dataset.name || "The data" : "Spectra", kind: "data", settings: "",
+      lines: [`${dataset ? `${counted(dataset.rows, "spectrum").replace("spectrums", "spectra")}, ` : ""}${counted(model.axis.length, "variable")}`, rangeIn(model.axis)],
+      into: model.axis.length, out: model.axis.length, places: Array.from(model.axis),
+    }, ...layouts.map((layout) => {
+      const { name: called, extra } = stepSettings(layout.step, { kept: layout.after.kept, places: layout.before.places, unit });
+      return { name: called, kind: { subset: "selection", chosen: "selection", features: "computed" }[layout.kind] ?? "preprocessing", settings: extra.join(", "), lines: [extra.join(" · "), learnedText(layout.step, layout)], into: layout.before.count, out: layout.after.count, places: layout.after.places };
+    })];
+    const last = layouts.at(-1)?.after.count ?? model.axis.length;
+    if (hasModel) {
+      let latent = null;
+      if (isPca || ["pls1", "pcr", "plsda"].includes(model.modelType)) latent = await latentOf(name, model).catch(() => null); // (one of several responses says less)
+      const step = isPca ? {} : model.steps.at(-1);
+      const count = latent?.cols ?? [model.components, step.components, step.numComponents, model.details?.numComponentsFitted].find((v) => Number.isInteger(v)) ?? null;
+      const of = latent?.unit ?? (/PCA|SIMCA|PCR/i.test(model.modelType ?? "PCA") ? "PC" : "LV");
+      const text = isPca ? "PCA" : MODEL_NAMES[model.modelType] ?? capital(model.modelType);
+      const percentOf = (shares) => `${(100 * sum(shares)).toFixed(1)} %`;
+      const explained = latent?.explainedX ? [`explains X ${percentOf(latent.explainedX)}${latent.explainedY ? `, Y ${percentOf(latent.explainedY)}` : ""}`] : [];
+      const classes = isList(model.classes) ? [`${counted(model.classes.length, "class").replace("classs", "classes")}: ${listed(Array.from(model.classes, String), 4)}`] : [];
+      const names = model.responseNames ?? [model.responseName];
+      const learned = classes.length || !names.some(Boolean) || isPca ? classes : [`predicts ${listed(names.filter(Boolean), 3)}`];
+      const settings = modelSettings(step);
+      boxes.push({ name: [text, ...(count === null ? [] : [`${count} ${of}`])].join(" · "), kind: "model", settings: settings.join(", "), lines: [settings.join(" · "), ...explained, ...learned], into: last, out: count ?? NaN, places: null });
+    }
+
+    // The errors: those of the dataset, and of what a cross-validation predicted of it.
+    const card = [];
+    let metrics = null;
+    if (predictions !== null && !dataset) throw refuse("INVALID_OPTION", `predictions of ${name} are compared with the reference values of a dataset: pipeline(fitted, cal, { predictions: cv }).`, "patworks:plot:Predictions");
+    if (dataset && hasModel && typeof model.predict === "function" && !isList(model.classes)) {
+      const q = dataset.responseNames.length;
+      const responses = model.responseNames ?? [model.responseName ?? ""];
+      const agree = responses.length === q && (q === 1 || responses.every((one, j) => one === dataset.responseNames[j]));
+      const known = agree && dataset.Y.some(Number.isFinite);
+      const errorsOf = async (values, j) => {
+        const pairs = dataset.ids.map((_, i) => [dataset.Y[i * q + j], values[i * q + j]]).filter((pair) => pair.every(Number.isFinite));
+        const { rmse, r2 } = pairs.length > 1 ? await predictionMetrics(...[0, 1].map((k) => Float64Array.from(pairs, (pair) => pair[k]))) : { rmse: NaN, r2: NaN };
+        return { n: pairs.length, rmse, r2 };
+      };
+      let left = null;
+      if (predictions !== null) {
+        const found = isPredictions(predictions) ? predictions : isPredictions(predictions?.predictions) ? predictions.predictions : isList(predictions) ? { ids: dataset.ids, values: predictions } : null;
+        const place = found && new Map(found.ids.map((one, i) => [one, i]));
+        if (!found || found.values.length !== found.ids.length * q || !dataset.ids.every((one) => place.has(one))) throw refuse("SHAPE_MISMATCH", `predictions of ${name} are the result of a cross-validation of this model on this dataset, or a list with ${q > 1 ? `${q} numbers` : "one number"} per sample (${dataset.rows * q}); got ${isList(predictions) ? `a list of ${predictions.length}` : isObject(predictions) ? "others" : shown(predictions)}.`, "patworks:plot:Predictions");
+        left = Float64Array.from({ length: dataset.rows * q }, (_, i) => found.values[place.get(dataset.ids[Math.floor(i / q)]) * q + (i % q)] ?? NaN);
+      }
+      if (known) {
+        const { values } = await model.predict(dataset);
+        const roles = [...new Set(dataset.roles)];
+        const error = roles.length === 1 ? errorName(roles[0]) : "RMSE";
+        const own = await Promise.all(responses.map((_, j) => errorsOf(values, j)));
+        const cv = left && (await Promise.all(responses.map((_, j) => errorsOf(left, j))));
+        const unitOf = (j) => (q > 1 ? dataset.responseUnits[j] : dataset.responseUnit) ?? "";
+        const told = responses.map((one, j) => `${q > 1 ? `${one}: ` : ""}${error} ${numberText(own[j].rmse, unitOf(j))}, R² ${numberText(own[j].r2)}${cv ? `  ·  RMSECV ${numberText(cv[j].rmse, unitOf(j))}, R² ${numberText(cv[j].r2)}` : ""}${q > 1 ? "" : `  ·  n = ${own[j].n}`}`);
+        card.push(...(told.length > LIMITS.card ? [...told.slice(0, LIMITS.card - 1), `and ${told.length - LIMITS.card + 1} more responses, in the table of the errors`] : told));
+        metrics = { name: error, responses: responses.slice(), rmse: own.map((one) => one.rmse), r2: own.map((one) => one.r2), n: own.map((one) => one.n), rmsecv: cv && cv.map((one) => one.rmse), r2cv: cv && cv.map((one) => one.r2) };
+      }
+    }
+
+    const B = boxes.length;
+    const orientation = asked === "auto" ? (B > 4 ? "vertical" : "horizontal") : asked;
+    const standing = orientation === "vertical";
+    const passes = boxes.slice(0, -1).map((box) => (Number.isFinite(box.out) ? (Number.isFinite(box.into) && box.into !== box.out ? `${box.into} → ${counted(box.out, "variable")}` : counted(box.out, "variable")) : ""));
+    const text = boxes.map((box) => [box.name, ...box.lines.filter(Boolean)]);
+    // Upright: one below the other, 100 units each of which 68 are the box; lying: side by side, 1.42 apart.
+    const box = standing ? (k) => ({ x0: 0, x1: 10, y0: 100 * k, y1: 100 * k + 68 }) : (k) => ({ x0: 1.42 * k, x1: 1.42 * k + 1, y0: 0, y1: 10 });
+    const all = boxes.map((_, k) => box(k));
+    const side = (field) => all.map((one) => one[field]);
+    const colours = { data: "muted", model: 1, selection: 3, computed: 7, preprocessing: "muted" };
+    const between = passes.map((_, k) => k);
+    const gaps = standing
+      ? { mark: "arrows", x: between.map(() => 5), y: between.map((k) => 100 * k + 98), x0: between.map(() => 5), y0: between.map((k) => 100 * k + 70), colour: "ink", quiet: true }
+      : { mark: "arrows", x: between.map((k) => 1.42 * k + 1.4), y: between.map(() => 5), x0: between.map((k) => 1.42 * k + 1.02), y0: between.map(() => 5), colour: "ink", quiet: true };
+    const said = standing
+      ? { x0: between.map(() => 5.1), x1: between.map(() => 7.4), y0: between.map((k) => 100 * k + 69), y1: between.map((k) => 100 * k + 99) }
+      : { x0: between.map((k) => 1.42 * k + 0.55), x1: between.map((k) => 1.42 * k + 1.87), y0: between.map(() => 10.4), y1: between.map(() => 13) };
+    return {
+      figure: FORM,
+      kind: "pipeline",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [isPca ? describeModel({ modelType: "PCA" }, model.numComponentsFitted, "PC") : hasModel ? modelText(model) : steps.map(stepText).join(" + "), ...(dataset ? [describeData(dataset)] : [])].join("  ·  "),
+      panels: [{
+        bare: true,
+        height: standing ? Math.min(1200, Math.max(150, 92 * B)) : 190,
+        x: { label: "", domain: standing ? [-0.05, 10.05] : [-0.02, 1.42 * (B - 1) + 1.02] },
+        y: { label: "", domain: standing ? [100 * (B - 1) + 70, -2] : [13, -0.2] },
+        marks: [
+          ...(between.length ? [gaps, { mark: "boxes", ...said, text: passes.map((one) => [one]), open: true, light: true, quiet: true }] : []),
+          { mark: "boxes", x0: side("x0"), x1: side("x1"), y0: side("y0"), y1: side("y1"), text, colour: boxes.map(({ kind }) => colours[kind]), names: boxes.map((one) => one.name), rows: boxes.map((_, k) => k) },
+        ],
+      }],
+      legend: [["model", "The model"], ["selection", "Chooses variables"], ["computed", "Computes variables"]].filter(([kind]) => boxes.some((one) => one.kind === kind)).map(([kind, label]) => ({ label, colour: colours[kind], shape: "square" })),
+      card,
+      says: `${boxes.map((one, k) => (k ? `${one.name}${passes[k] ? `, ${passes[k]} go on` : ""}` : `${one.name} with ${counted(one.out, "variable")}`)).join("; then ")}${card.length ? `. ${card.join("; ")}` : ""}.`,
+      tables: [
+        { name: "Steps", columns: [{ name: "Step", values: boxes.map((_, k) => k), quiet: true }, { name: "Name", values: boxes.map((one) => one.name) }, { name: "Kind", values: boxes.map((one) => one.kind) }, { name: "Variables in", values: boxes.map((one) => one.into) }, { name: "Out", values: boxes.map((one) => one.out) }, { name: "Range", values: boxes.map((one) => rangeIn(one.places) || "–") }, { name: "Settings", values: boxes.map((one) => one.settings || "–") }, { name: "Said in the box", values: boxes.map((one) => one.lines.filter(Boolean).join("; ")), quiet: true }] },
+        ...(metrics ? [{ name: "Errors", columns: [{ name: "Response", values: metrics.responses.map((one) => one || "response") }, { name: metrics.name, values: metrics.rmse.slice() }, { name: "R²", values: metrics.r2.slice() }, { name: "N", values: metrics.n.slice() }, ...(metrics.rmsecv ? [{ name: "RMSECV", values: metrics.rmsecv.slice() }, { name: "R² (CV)", values: metrics.r2cv.slice() }] : [])] }] : []),
+      ],
+      info: { numSteps: B - 1, numBoxes: B, orientation, hasModel, metrics },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
-    splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, preprocessing,
+    splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, preprocessing, pipeline: pipelineFigure,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

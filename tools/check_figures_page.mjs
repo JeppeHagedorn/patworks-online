@@ -707,6 +707,73 @@ print("at", figure.info.total, ...figure.tables[0].columns[1].values);`);
   }
 });
 
+// --------------------------------------------------- plans and searches
+section("plans and searches", async () => {
+  for (const size of [SIZES[0], SIZES[1], NARROW]) {
+    const at = `${size.viewport.width} px, ${size.colorScheme}`;
+    const colour = COLOURS[size.colorScheme];
+    const page = await go(size);
+    await listen(page);
+    // Four samples in two folds; a grid over decades with one failure; a search of six; a fitted pipeline.
+    await run(page, `const d = flat([1, 2, 4, 3], { cols: 4, value: (i, j) => [[1, 2, 0, 3], [2, 1, 5, 3], [4, 4, 1, 0], [3, 0, 2, 2]][i][j] });
+plot(await pw.plots.splits([{ trainIndices: [0, 1], testIndices: [2], gapIndices: [3] }, { trainIndices: [2, 3], testIndices: [0] }], d));
+const search = (settings, score) => ({ results: settings.map((parameters, k) => ({ parameters, score: score[k], status: Number.isFinite(score[k]) ? "passed" : "failed" })), bestIndex: score.indexOf(Math.min(...score.filter(Number.isFinite))), scoring: "rmse", direction: "minimize" });
+const decades = [0.1, 1, 10, 100];
+plot(await pw.plots.tuning(search(["a", "b"].flatMap((kind) => decades.map((lambda) => ({ lambda, kind }))), [0.9, 0.7, 0.5, 0.8, 0.6, 0.3, 0.4, NaN]), { logScale: "lambda" }));
+plot(await pw.plots.searchPath(search([1, 2, 3].flatMap((components) => ["snv", "msc"].map((scatter) => ({ scatter, components }))), [3, 4, 1, 2, 5, 6])));
+plot(await pw.plots.candidates(search([1, 2, 3].flatMap((components) => ["snv", "msc"].map((scatter) => ({ scatter, components }))), [3, 4, 1, 2, 5, 6])));
+plot(await pw.plots.pipeline(await pw.pipeline(pw.meanCenter(), pw.selectFeatures({ features: [0, 2, 3] }), pw.pls({ components: 1 })).fit(d), d));`);
+    const wide = async (canvas) => canvas.evaluate((element) => element.clientWidth);
+    const map = await canvasOf(page);
+    const blocks = async (canvas, name) => (await patches(canvas, colour[name], 400)).filter(({ shape }) => shape === "square");
+    const [trained, tested, gap] = [await blocks(map, 1), await blocks(map, 3), await blocks(map, 7)];
+    const cell = tested[0].w;
+    check(`${at}: a map of two splits: training, test and gap in their places`, [trained.map(({ w }) => Math.round(w / cell)), tested.map(({ w }) => Math.round(w / cell)), gap.length, tested[0].x < tested[1].x && tested[0].y > tested[1].y, Math.abs(gap[0].x - tested[1].x - cell) < 2], [[2, 2], [1, 1], 1, true, true]);
+    await tapAt(page, map, tested[1].x / (await wide(map)), tested[1].y);
+    check(`${at}: ... a tap says which sample it is, in which split, and what it is there`, (await tipOf(page)).at(-1), ["Sample, in the order of the data", "F3", "Split", "Split 1", "The sample is", "Test"]);
+    // (A canvas is drawn again when it comes near: what was written on it is among the texts by now.)
+    const grid = await canvasOf(page, 2);
+    const { texts } = await noted(page);
+    const written = new Set(texts.map(({ text }) => text));
+    check(`${at}: a log axis has the values that were tried, the cells their scores, and one that failed says so`, ["0.1", "1", "10", "100", "a", "b", "0.9", "0.3", "failed"].filter((text) => !written.has(text)), []);
+    const box = await grid.evaluate((element, [ink, open]) => {
+      const { data } = element.getContext("2d").getImageData(0, 0, element.width, element.height);
+      const of = (x, y) => (data[4 * (y * element.width + x)] << 16) | (data[4 * (y * element.width + x) + 1] << 8) | data[4 * (y * element.width + x) + 2];
+      // Rows of the dark frame: long runs of the colour of writing.
+      const wanted = parseInt(ink.slice(1), 16);
+      const lines = [];
+      for (let y = 0; y < element.height; y++) {
+        let [run, best, end] = [0, 0, 0];
+        for (let x = 0; x < element.width; x++) (run = of(x, y) === wanted ? run + 1 : 0), run > best && ([best, end] = [run, x]);
+        if (best > element.width / 8) lines.push([end - best + 1, end].map((x) => x / element.width));
+      }
+      return { lines: lines.length, from: lines[0]?.[0], to: lines[0]?.[1], open };
+    }, [colour.ink, colour.surface]);
+    check(`${at}: ... the chosen cell, the second of four decades, has a frame`, [box.lines >= 4, box.from > 0.2 && box.from < 0.42, box.to > 0.4 && box.to < 0.62], [true, true, true]);
+    await tapAt(page, grid, 0.4, 60);
+    check(`${at}: ... and a tap says its settings and its score`, (await tipOf(page)).at(-1)?.slice(0, 7), ["lambda 1, kind b", "lambda", "1", "kind", "b", "RMSECV", "0.3"]);
+    const trail = await canvasOf(page, 3);
+    const width = await wide(trail);
+    const height = await trail.evaluate((element) => element.clientHeight);
+    // Two columns of boxes: the third row of the second one is 3 LV.
+    await tapAt(page, trail, 0.75, ((3.5 - 0.1 + 0.5) / 4) * height);
+    check(`${at}: a box of a search says its option and the best score with it`, (await tipOf(page)).at(-1)?.slice(0, 7), ["Latent variables: 3 LV", "Stage", "Latent variables", "Option", "3 LV", "Best RMSECV", "5"]);
+    check(`${at}: ... no axis is drawn around boxes`, (await pixels(trail, { grid: size.colorScheme === "light" ? "#e7e7e7" : "#303030" })).grid < 40, true);
+    const lines = await canvasOf(page, 4);
+    const ring = (await patches(lines, colour.ink, 30)).filter(({ w, h }) => Math.abs(w - h) < 3 && w > 15 && w < 24);
+    check(`${at}: the chosen number of components has a ring`, ring.length, 1);
+    const flow = await canvasOf(page, 5);
+    const said = new Set((await noted(page)).texts.map(({ text }) => text).concat([...written]));
+    const all = [...said].join(" ");
+    check(`${at}: the boxes of a pipeline say the step and what it kept`, ["MC", "PLS", "kept", "mean"].filter((text) => !all.includes(text)), []);
+    const model = (await patches(flow, colour[1], 60, 6)).at(-1);
+    await tapAt(page, flow, 0.92, 80);
+    check(`${at}: ... and a tap on the last one its row of the table`, [(await tipOf(page)).at(-1)?.[0], Boolean(model)], ["PLS · 1 LV", true]);
+    check(`${at}: nothing is wider than the screen, nor any text than its canvas`, [await sideways(page), texts.filter(({ right, room }) => right > room + 1).map(({ text }) => text)], [0, []]);
+    await page.context().close();
+  }
+});
+
 // ------------------------------------------------------------- predicted
 section("predicted against reference", async () => {
   for (const size of SIZES) {

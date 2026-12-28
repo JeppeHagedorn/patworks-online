@@ -20791,5 +20791,6 @@ export const plots = Object.freeze({
   tuning: (...args) => viaPart(plotPart, "tuning", args, false),
   screening: (...args) => viaPart(plotPart, "screening", args, false),
   preprocessing: (...args) => viaPart(plotPart, "preprocessing", args, false),
+  pipeline: (...args) => viaPart(plotPart, "pipeline", args, false),
 });
 // ============================================================ end of plots

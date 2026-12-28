@@ -112,6 +112,13 @@ await runs("plots.scores: 150,000 samples, a group for each", () => pw.plots.sco
 await runs("... with ellipses around two halves", () => pw.plots.scores(latent, { colorBy: all.map((i) => `half ${i % 2}`), ellipse: "group" }), ({ info }) => info.ellipses.length === 2 && info.ellipses[0].n === n / 2);
 await runs("plots.predicted: 150,000 samples of two sets", () => pw.plots.predicted(early, rows(X, y, p, { roles: all.map((i) => (i % 2 ? "test" : "calibration")) })), ({ info, tables }) => info.metrics.length === 2 && info.metrics[1].n === n / 2 && tables[0].columns[3].values.length === n);
 
+const quarters = [0, 1, 2, 3].map((k) => ({ trainIndices: all.filter((i) => i % 4 !== k), testIndices: all.filter((i) => i % 4 === k) }));
+await runs("plots.splits and cvSchemes: 150,000 samples, a group for each two", async () => [await pw.plots.splits(quarters, n, { groupBy: all.map((i) => i >> 1) }), await pw.plots.cvSchemes(n, { quarters }, { groupBy: all.map((i) => i >> 1) })], ([a, b]) => a.info.sharedGroups.join() === [1, 1, 1, 1].map(() => n / 4).join() && b.info.sharedGroups[0] === n / 2 && b.tables[0].matrix.values.length === n);
+await runs("... a fold for each of them is refused, before the memory is full", () => pw.plots.splits(all).then(() => "drawn", (error) => error.code), (code) => code === "BUDGET_EXCEEDED");
+const many = all.map((k) => ({ modelId: k, recipe: "r", stage: `s${k % 5}`, numComponents: (k % 9) + 1, numVariables: 3, rmsec: 1, rmsecv: 1 + random(), ratio: 1 + random(), isPareto: k % 1000 === 0, inSweetSpot: false, status: "passed" }));
+const large = { models: many, stageNames: ["stage"], stageLabels: { stage: ["s0", "s1", "s2", "s3", "s4"] }, bestModelId: 7, thresholds: { maxRatio: 1.25, rmsecvLimit: 1.05 } };
+await runs("plots.screening and searchPath: 150,000 models", async () => [await pw.plots.screening(large), await pw.plots.searchPath(large)], ([a, b]) => a.info.numModels === n && a.panels[0].marks.at(-2).x.length === 20000 && b.info.numModels === n);
+
 console.log("\nCalls with 150,000 variables");
 const wide = rows(Float64Array.from({ length: 4 * n }, random), Float64Array.of(1, 2, 3, 4), n);
 await runs("summarizeWorkflow: the span of the axis", async () => pw.summarizeWorkflow(await pls().fit(wide), wide), (r) => JSON.stringify(r).includes(`[1,${n}]`));
@@ -128,6 +135,7 @@ await runs("plots.coefficients and importance", async () => [await pw.plots.coef
 await runs("plots.contributions", async () => pw.plots.contributions(await pw.pca({ numComponents: 1 }).fit(wide), wide, { row: 2 }), ({ info, tables }) => info.top5.length === 5 && tables[0].columns[1].values.length === n);
 await runs("plots.stability and regions, every other variable chosen", async () => [await pw.plots.stability(Float64Array.from(all, (j) => j % 2), wide, { threshold: 0.5 }), await pw.plots.regions(all.map((j) => j % 2 === 0), wide)], ([a, b]) => a.info.numStable === n / 2 && b.info.regions.length === n / 2);
 const estimate = (shift) => ({ rows: n, cols: 1, values: shape.slice(0, n).map((v) => v + shift) });
+await runs("plots.preprocessing and pipeline: a step that learns", async () => { const model = await pw.pipeline(pw.meanCenter(), pw.pls({ components: 1 })).fit(wide); return [await pw.plots.preprocessing(model, wide), await pw.plots.pipeline(model, wide)]; }, ([a, b]) => a.tables[1].matrix.values.length === 4 * n && b.tables[0].columns[3].values.at(-1) === n);
 await runs("plots.bootstrap: every other variable of 150,000 clear of zero or not", () => pw.plots.bootstrap({ type: "PLS", numComponents: 1, confidence: 0.95, method: "percentile", keptColumns: all, featureAxis: wide.axis, vip: { original: estimate(1), lower: estimate(0.5), upper: estimate(1.5) } }, wide, { bands: "pointwise" }), ({ info, tables }) => info.numSignificant[0] > 0 && tables[0].columns[1].values.length === n);
 
 console.log("\nThe page");
@@ -284,10 +292,13 @@ const SHORT = {
     "curves.map((curve) => curve.x)": "an ellipse for each of nine groups", "curves.map((curve) => curve.y)": "an ellipse for each of nine groups",
     'marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : []))': "the lists of a few marks, not their values",
     "given.map((value) => stable(value))": "the arguments of a call",
+    said: "the names of options of a step", "two.map(([key]) => key)": "two names", "rangeOf(one.values)": "a range: two ends", "sets.map(([, values]) => values)": "two lists, not their values",
+    "sets.map(([label, , colour, shape, told]) => ({ label: `Predictions, ${label.toLowerCase()} (${told})`, colour, shape }))": "two entries", "[0, 1].map((k) => Float64Array.from(pairs, (pair) => pair[k]))": "two lists, not their values",
+    "(told.length > LIMITS.card ? [...told.slice(0, LIMITS.card - 1), `and ${told.length - LIMITS.card + 1} more responses, in the table of the errors`] : told)": "the lines of a card",
     "excluded.marks": "one mark", "excluded.legend": "one entry", colours: "nine groups, the others and the missing", "blocks.flatMap(({ explained, cumulative }) => [explained, cumulative])": "four lists, not their values",
   },
   "figure.js": {
-    ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
+    ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", '(m.text ? ["text"] : [])': "one word", '(m.strong ? ["strong"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
     "ticks.map(Math.abs)": "the ticks of an axis", 'this.ticks("y").map(({ text }) => c.measureText(text).width)': "the ticks of an axis", over: "the ticks of an axis",
     '(name ? [element("div", "tip-title", name)] : [])': "one part", panels: "at most 12 panels", "tables.map((table) => tableOf(table, tables.length > 1))": "the tables of a figure",
     'told.map(([label, value, whole = true]) => { const line = element("div", "tip-row"); line.append(element("span", "", label), element("strong", whole ? "number" : "", value)); return line; })': "the columns of a table beside its wide part",
