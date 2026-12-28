@@ -3454,9 +3454,17 @@ function withExtrasModel(fitted, use) {
   return extraPart.now ? run(extraPart.now) : extras().then(run);
 }
 
-/** Refuse a disposed model, and data on another axis than its calibration rows. */
-function checkAxis({ model, axis, axisUnit }, dataset) {
+/** What every method of a fitted model that takes rows asks first: that the model is still there, and that it is given a dataset. */
+function checkGiven({ model }, dataset) {
   if (!model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+  // (Not instanceof: a dataset of another copy of this file is one too.)
+  if (!(ArrayBuffer.isView(dataset?.X) && dataset.rows >= 0)) throw new PatworksError("INVALID_OPTION", `A fitted model needs the rows to work on as a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)); got ${dataset === undefined ? "nothing" : describeWorkflow(dataset)}.`);
+}
+
+/** Refuse a disposed model, and data on another axis than its calibration rows. */
+function checkAxis(fitted, dataset) {
+  checkGiven(fitted, dataset);
+  const { axis, axisUnit } = fitted;
   if (sameAxis(dataset.axis, axis)) return;
   throw new PatworksError(
     "AXIS_MISMATCH",
@@ -3645,7 +3653,7 @@ class FittedPipeline {
     let state = null;
     if (missingX !== undefined && own) throw new PatworksError("INVALID_OPTION", "missingX of diagnostics() is for new rows; the calibration rows are scored with their gaps imputed.");
     if (dataset !== undefined && dataset !== null) {
-      if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+      checkAxis(this, dataset);
       const given = estimatorRows(this, dataset, "diagnostics()", { missingX });
       X = given.X;
       rows = dataset.rows;
@@ -10784,7 +10792,7 @@ class FittedClassifier {
   async predict(dataset, options = {}) {
     const [apart, others] = errorOption("predict()", options);
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data, others));
-    this.#checkAxis(dataset);
+    checkAxis(this, dataset);
     const given = estimatorRows(this, dataset, "predict()", others);
     const rows = given.ids.length;
     // Rows with gaps go through the missing-values handle, which predicts the others as the model does.
@@ -10817,19 +10825,12 @@ class FittedClassifier {
     const [apart, others] = errorOption("predictPath()", options);
     onlyOptions("predictPath() of a plsda() pipeline", others, []);
     if (apart) return rowsApart(this, dataset, "predictPath()", (data) => this.predictPath(data));
-    this.#checkAxis(dataset);
+    checkAxis(this, dataset);
     const { X, ids, gaps, warnings } = estimatorRows(this, dataset, "predictPath()", { missingX: this.steps.length > 1 ? undefined : "error" });
     if (gaps !== null) throw new PatworksError("NON_FINITE", "predictPath() of plsda() takes complete spectra.");
     const { components, classes, className } = this;
     const labels = engineCall("PREDICT_FAILED", () => core.labelCounts(this.model, classes, X, ids.length, components));
     return Object.freeze({ ids, components, labels, classes: classes.slice(), className, ...(warnings.length ? { warnings } : {}) });
-  }
-
-  #checkAxis(dataset) {
-    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (!sameAxis(dataset.axis, this.axis)) {
-      throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${this.axis.length} variables; these data have ${dataset.cols}.`);
-    }
   }
 
   async diagnostics() {
@@ -11420,11 +11421,7 @@ function unassignedAsText(truth, labels, classOrder) {
 
 /** The spectra of `dataset` through the fitted preprocessing of a model. */
 function preparedRows(fitted, dataset) {
-  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "Pass a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)).");
-  if (!sameAxis(dataset.axis, fitted.axis)) {
-    throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${fitted.axis.length} variables; these data have ${dataset.cols}.`);
-  }
+  checkAxis(fitted, dataset);
   checkRows(fitted, dataset);
   return applySteps(fitted.preprocessor, fitted.steps, dataset);
 }
@@ -14320,14 +14317,7 @@ class FittedMixturePipeline {
   }
 
   #prepare(dataset) {
-    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (!sameAxis(dataset.axis, this.axis)) {
-      throw new PatworksError(
-        "AXIS_MISMATCH",
-        `The model was fitted on ${this.axis.length} variables, ${this.axis[0]}–${this.axis[this.axis.length - 1]} ${this.axisUnit}; ` +
-          `these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
-      );
-    }
+    checkAxis(this, dataset);
     checkRows(this, dataset);
     return applySteps(this.preprocessor, this.steps, dataset);
   }
@@ -15241,7 +15231,7 @@ function checkModelAxis(fitted, dataset) {
 
 /** Transform `dataset` through a fitted preprocessing handle, on the model's axis. */
 function regressorRows(fitted, dataset) {
-  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
+  checkGiven(fitted, dataset);
   checkModelAxis(fitted, dataset);
   checkRows(fitted, dataset);
   return applySteps(fitted.preprocessor, fitted.steps, dataset);
@@ -16613,6 +16603,7 @@ Object.assign(FittedRegressor.prototype, {
     const { confidence = 0.95, trainingRows } = options;
     checkConfidence(confidence);
     if (this.modelType !== "KernelPLS") throw new PatworksError("UNSUPPORTED_MODEL", `sampleDiagnostics() of ${this.modelType} is not defined (PATworks: PLS, PCR, PLS-DA, RobustPLS and KernelPLS).`, { id: "patworks:diagnostics:UnsupportedModel" });
+    checkGiven(this, dataset);
     requireFinite(dataset); // PATworks' sampleDiagnostics takes no gaps, whatever fills them
     const X = regressorRows(this, dataset);
     checkReferences(this, dataset);

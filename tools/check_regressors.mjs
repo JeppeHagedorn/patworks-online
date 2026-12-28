@@ -841,6 +841,36 @@ console.log("\nPipelines: the model list, objects that are not steps, selectors 
   reference.dispose();
 }
 
+// ------------------------------------------------------------------ a method that takes rows, without rows
+{
+  const near = cal.window(1100, 1200);
+  const classes = pw.datasets.withClasses(near, near.ids.map((_, i) => (i % 2 ? "a" : "b")));
+  const { y, responseName: _, responseUnit: __, ...rest } = near;
+  const two = new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 2 * y.length }, (_, k) => (1 + (k % 2)) * y[k >> 1]), responseNames: ["first", "second"] });
+  const { pls, pcr, mlr, knnRegression, huberPls, kernelPls, locallyWeightedPls, lssvm, sport, cls, plsda, simca } = pw;
+  const raw = [];
+  let calls = 0;
+  for (const [model, data] of [
+    ...[pls({ components: 2 }), pcr({ components: 2 }), mlr(), knnRegression({ neighbors: 3 }), huberPls({ components: 2 }), kernelPls({ components: 2 }), locallyWeightedPls({ components: 2 }), lssvm(), sport({ views: [[], [pw.snv()]] }), cls()].map((m) => [m, near]),
+    ...[plsda({ components: 2 }), simca({ components: 1 })].map((m) => [m, classes]),
+    [pls({ components: 2 }), two],
+  ]) {
+    const fitted = await pw.pipeline(model).fit(data);
+    const methods = ["predict", "predictPath", "transform", "concentrations", "localDetails", "contributions", "neighbors", "sampleDiagnostics"].filter((name) => typeof fitted[name] === "function");
+    for (const run of [...methods.map((name) => () => fitted[name]()), ...[null, {}, [[1, 2, 3]]].map((given) => () => fitted.predict(given)), () => fitted.predict(undefined, { onError: "row" })]) {
+      calls++;
+      const error = await run().then(() => null, (e) => e);
+      if (!(error instanceof pw.PatworksError)) raw.push(`${model.op} ${run}: ${error?.name} ${error?.message}`);
+    }
+    fitted.dispose();
+  }
+  const fitted = await pw.pipeline(pls({ components: 2 })).fit(near);
+  const message = await fitted.predict().catch((e) => e.message);
+  truth(`${calls} calls of fitted models without a dataset are refused by name`, !raw.length, raw.slice(0, 4).join("; "));
+  truth("... with what was given", message.endsWith("; got nothing.") && (await fitted.diagnostics([1]).catch((e) => e.message)).endsWith("; got Array."), message);
+  fitted.dispose();
+}
+
 // ------------------------------------------------------------------ glucose cost
 if (existsSync(root + "local-data/glucose.json")) {
   const meta = JSON.parse(readFileSync(root + "local-data/glucose.json", "utf8"));
