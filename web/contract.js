@@ -470,7 +470,6 @@ const selectorOnClasses = (s, m, where) =>
   `${s.as} is not available in ${where}: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`;
 /** A selector that learns which variables to keep from the numeric references. */
 const learnsSelection = (s) => isSelector(s) && s.response === "numeric";
-const factoryOf = (s) => (s.op === "FittedImputer" ? "pw.fittedImputer()" : "pw.groupCenter()");
 const learnsReferences = (rest) => (s) =>
   `selectSamples measures the spectra alone, but ${onlyPlain(s)} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps${rest(s)}.`;
 
@@ -621,8 +620,8 @@ export const REFUSALS = {
   rowsInBootstrap: {
     ...unsupported,
     reason: "rows",
-    applies: isPrep,
-    message: (s, _, where) => `${s.as.replace(/^patworks\.preprocessing\./, "")} is not available in ${where} here (a port limitation; PATworks refits the whole pipeline in every replicate). Fit ${factoryOf(s)} on its own and transform the data first.`,
+    applies: (s) => s.op === "FittedImputer",
+    message: (s, _, where) => `${bare(s)} is not available in ${where}, which takes complete spectra only, as in PATworks: there is nothing to fill. Fill the gaps first with pw.fittedImputer() (the intervals then do not hold the uncertainty of what was filled in), or leave the step out.`,
     upstream: false,
     opens: "A3",
   },
@@ -784,7 +783,7 @@ const chainLoop = (steps, m) => (!inEngine(m) || steps.some(isLater) ? "refit" :
 const crossValidateLoop = (steps, m) => (m.op === "plsda" ? (m.missing === "accepts" || steps.some(isChained) ? "refit" : "engine-plain") : chainLoop(steps, m));
 // The searches' engine loops fit the scaler steps too, but take no nuisance matrices.
 const searchLoop = (steps, m) => (!inEngine(m) || steps.some((s) => isFilter(s) || isLater(s)) ? "refit" : steps.some(isChained) ? "engine-chain" : "engine-plain");
-const bootstrapLoop = (steps) => (steps.some((s) => isFilter(s) || isSmoother(s) || isCompound(s)) ? "engine-chain" : "engine-plain");
+const bootstrapLoop = (steps) => (steps.some((s) => isFilter(s) || isSmoother(s) || isCompound(s) || isPrep(s)) ? "engine-chain" : "engine-plain");
 
 const BUILD = ["filterOnLabels", "selectorOnLabels", "smootherOnLabels"];
 const FIT = ["libraryAfterFeatures", "libraryWidth"];

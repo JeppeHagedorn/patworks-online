@@ -1273,7 +1273,8 @@ export function latentBootstrap(kind, steps_json, x, rows, cols, y, axis, compon
  * `SupervisedPreprocessor.fitGrouped` takes it: orthogonal filters and
  * smoothers with plain steps, their nuisance matrices in `nuisance` /
  * `shapes`) refitted in every replicate with the replicate's responses
- * and the group codes of its rows (`groups`, empty for none).
+ * and the group codes of its rows (`groups`, empty for none);
+ * `query_groups` those of the query's rows, in the same coding.
  * @param {string} kind
  * @param {string} chain_json
  * @param {Float64Array} x
@@ -1289,9 +1290,10 @@ export function latentBootstrap(kind, steps_json, x, rows, cols, y, axis, compon
  * @param {Uint32Array} groups
  * @param {Float64Array} nuisance
  * @param {Uint32Array} shapes
+ * @param {Uint32Array} query_groups
  * @returns {Packed}
  */
-export function latentBootstrapChain(kind, chain_json, x, rows, cols, y, axis, components, scale, options_json, query, query_rows, groups, nuisance, shapes) {
+export function latentBootstrapChain(kind, chain_json, x, rows, cols, y, axis, components, scale, options_json, query, query_rows, groups, nuisance, shapes, query_groups) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(kind, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -1314,7 +1316,9 @@ export function latentBootstrapChain(kind, chain_json, x, rows, cols, y, axis, c
         const len8 = WASM_VECTOR_LEN;
         const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
         const len9 = WASM_VECTOR_LEN;
-        wasm.latentBootstrapChain(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, components, scale, ptr5, len5, ptr6, len6, query_rows, ptr7, len7, ptr8, len8, ptr9, len9);
+        const ptr10 = passArray32ToWasm0(query_groups, wasm.__wbindgen_export_0);
+        const len10 = WASM_VECTOR_LEN;
+        wasm.latentBootstrapChain(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, components, scale, ptr5, len5, ptr6, len6, query_rows, ptr7, len7, ptr8, len8, ptr9, len9, ptr10, len10);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

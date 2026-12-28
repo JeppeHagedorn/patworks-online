@@ -23,6 +23,10 @@ holdout split), composed here as PATworks composes them:
                         on X(rows,:)): the filter, then PLS1; the jackknife
                         (BCa) refits it on each delete-one set; out-of-bag
                         rows go through the replicate's own filter.
+  bootstrapGroups       GroupCenter (GroupCenter.m) before PLS1, refitted on
+                        each draw with the groups of its rows; a draw that
+                        lacks the group of a row it left out fails whole
+                        unless UnseenGroup is "centroid".
   conformal             makeSplits holdout, the model fitted on the proper
                         training rows (CLS: S = lstsq(y, X), c = X pinv(S);
                         k-NN regression), absolute calibration residuals,
@@ -197,6 +201,73 @@ def bootstrap_case(name, filt, A, B, seed, method, confidence=0.95):
     return result
 
 
+class GroupCenter:
+    """Offsets by the mean of a row's group, or by the mean of the group means; pooled within-group SD."""
+
+    def __init__(self, X, g, mode, unseen, pooled):
+        self.mode, self.unseen = mode, unseen
+        self.means = {k: X[g == k].mean(0) for k in np.unique(g)}
+        self.centroid = np.mean(list(self.means.values()), 0)
+        self.scale = np.ones(X.shape[1])
+        if pooled:
+            rest = X - np.array([self.means[k] for k in g])
+            self.scale = np.sqrt((rest ** 2).sum(0) / (len(X) - len(self.means)))
+            self.scale[self.scale == 0] = 1
+
+    def transform(self, X, g):
+        if self.mode == "centroid":
+            return (X - self.centroid) / self.scale
+        if self.unseen == "error" and any(k not in self.means for k in g):
+            raise LookupError("a group without a mean")
+        return (X - np.array([self.means.get(k, self.centroid) for k in g])) / self.scale
+
+
+def group_bootstrap_case(name, groups, step, A, B, seed, method, query_groups, confidence=0.95):
+    g, gq = np.array(groups), np.array(query_groups)
+    mode, unseen, pooled = (step.get(k, d) for k, d in (("mode", "within"), ("unseenGroup", "error"), ("pooledScale", False)))
+
+    def refit(rows):
+        f = GroupCenter(XC[rows], g[rows], mode, unseen, pooled)
+        return f, U.Pls1(f.transform(XC[rows], g[rows]), YC[rows], A)
+
+    all_rows = np.arange(N)
+    f0, full = refit(all_rows)
+    original = U.pls_values(full)
+    rows, _ = U.draws_for(N, B, seed, "samples")
+    boot = {k: [] for k in original}
+    oob = np.full((N, B), np.nan)
+    failed = []
+    for b, r in enumerate(rows):
+        f, m = refit(r)
+        out = np.setdiff1d(all_rows, r)
+        try:
+            left = m.predict(f.transform(XC[out], g[out]))
+            m.predict(f.transform(XT, gq))
+        except LookupError:
+            failed.append(b)
+            continue
+        oob[out, b] = left
+        for k, v in U.pls_values(m, full, r).items():
+            boot[k].append(v)
+    jack = None
+    if method == "bca":
+        jack = {k: [] for k in original}
+        for j in range(N):
+            d = np.delete(all_rows, j)
+            for k, v in U.pls_values(refit(d)[1], full, d).items():
+                jack[k].append(v)
+    result = {"name": name, "groups": groups, "queryGroups": query_groups, "step": step, "components": A,
+              "options": {"numBootstraps": B, "seed": seed, "method": method, "confidence": confidence}, "failed": failed}
+    for k in original:
+        block = U.summarize(original[k], np.array(boot[k]), np.array(jack[k]) if jack else None, confidence, method)
+        result[k] = {key: (v if key == "simultaneousCriticalValue" else v[KEPT]) for key, v in block.items()}
+    counts = np.sum(np.isfinite(oob), 1)
+    mean = np.array([np.mean(row[np.isfinite(row)]) for row in oob])
+    result["oob"] = {"counts": counts, "mean": mean, "rmse": math.sqrt(np.mean((YC - mean) ** 2))}
+    result["queryNominal"] = full.predict(f0.transform(XT, gq))
+    return result
+
+
 def pca_case(name, filt, A):
     """bootstrapPCA's original loadings: PCA (centred SVD) of the filtered calibration rows, signs by largest |loading|."""
     _, fit = FILTERS[filt]
@@ -246,6 +317,14 @@ def main():
             bootstrap_case("GLSW + PLS(3), BCa", "glsw", 3, 60, 5, "bca"),
             bootstrap_case("OSC(1) + PLS(2), percentile", "osc1", 2, 50, 3, "percentile"),
             bootstrap_case("GLSW from X + PLS(3), percentile", "glswX", 3, 50, 9, "percentile"),
+        ],
+        "bootstrapGroups": [
+            group_bootstrap_case("GroupCenter within 8 batches of 5 + PLS(3), percentile", [f"b{i // 5}" for i in range(N)], {}, 3, 50, 2,
+                                 "percentile", [f"b{i % 8}" for i in range(len(YT))]),
+            group_bootstrap_case("GroupCenter within 10 batches of 4, pooled scale, unseen by the centroid + PLS(2), BCa", [f"b{i // 4}" for i in range(N)],
+                                 {"unseenGroup": "centroid", "pooledScale": True}, 2, 50, 6, "bca", [f"b{i % 12}" for i in range(len(YT))]),
+            group_bootstrap_case("GroupCenter by the centroid of 3 uneven batches + PLS(3), percentile", ["a" if i < 4 else "b" if i < 15 else "c" for i in range(N)],
+                                 {"mode": "centroid"}, 3, 50, 4, "percentile", ["new"] * len(YT)),
         ],
         "pca": [pca_case("EPO(1) + PCA(2)", "epo1", 2)],
         "conformal": [

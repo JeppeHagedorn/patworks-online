@@ -695,6 +695,7 @@ pub fn latent_bootstrap(
         options_json,
         query,
         query_rows,
+        None,
     )
 }
 
@@ -702,7 +703,8 @@ pub fn latent_bootstrap(
 /// `SupervisedPreprocessor.fitGrouped` takes it: orthogonal filters and
 /// smoothers with plain steps, their nuisance matrices in `nuisance` /
 /// `shapes`) refitted in every replicate with the replicate's responses
-/// and the group codes of its rows (`groups`, empty for none).
+/// and the group codes of its rows (`groups`, empty for none);
+/// `query_groups` those of the query's rows, in the same coding.
 #[wasm_bindgen(js_name = latentBootstrapChain)]
 #[allow(clippy::too_many_arguments)]
 pub fn latent_bootstrap_chain(
@@ -721,6 +723,7 @@ pub fn latent_bootstrap_chain(
     groups: &[u32],
     nuisance: Vec<f64>,
     shapes: &[u32],
+    query_groups: &[u32],
 ) -> Result<Packed, JsError> {
     let chain = crate::orthogonal::chain_of(chain_json, nuisance, shapes)?;
     let groups = crate::orthogonal::groups_of(groups);
@@ -738,6 +741,7 @@ pub fn latent_bootstrap_chain(
         options_json,
         query,
         query_rows,
+        crate::orthogonal::groups_of(query_groups),
     )
 }
 
@@ -756,6 +760,7 @@ fn latent_bootstrap_with(
     options_json: &str,
     query: &[f64],
     query_rows: f64,
+    query_groups: Option<Vec<usize>>,
 ) -> Result<Packed, JsError> {
     let kind = match kind {
         "pls" => Kind::Pls,
@@ -776,6 +781,7 @@ fn latent_bootstrap_with(
     let x = matrix_of(x, rows, cols)?;
     let mut options = bootstrap_options(options_json)?;
     options.address_limit_mb = Some(MAX_MEMORY_MB);
+    options.query_groups = query_groups;
     let query_rows = whole("QueryX rows", query_rows, 0)?;
     if query_rows > 0 {
         options.query_x =

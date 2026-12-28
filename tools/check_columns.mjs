@@ -846,7 +846,7 @@ console.log("\nWhat is advised, and only where it helps\n");
       if (!(await byColumn).includes("GroupCenter") || (await byColumn).includes("withGroups()") !== runs) wrong.push(`${name}, ${mode}: ${await byColumn} / ${await byGroups}`);
     }
   }
-  check(`a route that refuses a groupField names withGroups() exactly where the step without it runs there (in ${ran} of 20 cases)`, !wrong.length && ran === 13, wrong.join("\n      "));
+  check(`a route that refuses a groupField names withGroups() exactly where the step without it runs there (in ${ran} of 20 cases)`, !wrong.length && ran === 17, wrong.join("\n      "));
 
   const id = (name) => `INVALID_OPTION patworks:adaptation:${name}`;
   const advice = "{ factor:";

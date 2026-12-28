@@ -39,7 +39,8 @@ use crate::pca::{Pca, Solver};
 use crate::pipeline::{FittedPreprocessing, Preprocessing};
 use crate::pls::Pls;
 use crate::specfun::{beta_inc_inv, gamma_inc, norm_ppf};
-use crate::supervised_pipeline::{Chain, ChainItem, FittedChain, Leading};
+use crate::supervised_pipeline::{pick_groups, Chain, ChainItem, FittedChain, Leading};
+use crate::prep_completions::PrepStep;
 use crate::svd::svd_econ;
 
 // ------------------------------------------------------------------ options
@@ -261,6 +262,9 @@ pub struct BootstrapOptions {
     pub block_length: Option<usize>,
     /// New spectra (raw, as X) for jackknife+-after-bootstrap intervals.
     pub query_x: Option<Mat>,
+    /// The group code of each row of `query_x`, in the coding of the chain's
+    /// groups (GroupCenter within groups); a code absent there is unseen.
+    pub query_groups: Option<Vec<usize>>,
     /// `None`: the default ("loadings", "weights", "reg", "vip" for PLS;
     /// "loadings", "scores" for PCA).
     pub quantities: Option<Vec<Quantity>>,
@@ -289,6 +293,7 @@ impl Default for BootstrapOptions {
             groups: None,
             block_length: None,
             query_x: None,
+            query_groups: None,
             quantities: None,
             alignment: Alignment::Correlation,
             procrustes_mode: ProcrustesMode::Both,
@@ -461,7 +466,8 @@ struct FittedModel {
 
 /// The steps refitted per replicate: plain preprocessing, or (wave 8) a
 /// chain with orthogonal filters or smoothers, fitted with the replicate's
-/// responses and the group codes of its rows (GLSW `Mode="grouped"`).
+/// responses and the group codes of its rows (GLSW `Mode="grouped"`,
+/// GroupCenter).
 enum Rest {
     Plain(Preprocessing),
     Chain {
@@ -476,10 +482,10 @@ enum FittedRest {
 }
 
 impl FittedRest {
-    fn transform(&self, x: &Mat) -> Result<Mat> {
+    fn transform(&self, x: &Mat, groups: Option<&[usize]>) -> Result<Mat> {
         match self {
             FittedRest::Plain(f) => f.transform(x),
-            FittedRest::Chain(f) => f.transform(x),
+            FittedRest::Chain(f) => f.transform_grouped(x, groups),
         }
     }
 
@@ -500,8 +506,9 @@ impl FittedRest {
 }
 
 impl FittedModel {
-    fn predict(&self, x_prefixed: &Mat) -> Result<Vec<f64>> {
-        let z = self.preprocessing.transform(x_prefixed)?;
+    /// `groups`: one code per row, for a step that reads them of new rows too.
+    fn predict(&self, x_prefixed: &Mat, groups: Option<&[usize]>) -> Result<Vec<f64>> {
+        let z = self.preprocessing.transform(x_prefixed, groups)?;
         match &self.model {
             LatentModel::Pls(pls) => pls.predict(&z),
             LatentModel::Pca => Err(Error::new(
@@ -532,6 +539,14 @@ fn rank_deficient(message: &str) -> Error {
 }
 
 impl Context<'_> {
+    /// The group codes of `rows` (with repeats), when the chain has groups.
+    fn groups_of(&self, rows: &[usize]) -> Option<Vec<usize>> {
+        match &self.rest {
+            Rest::Plain(_) => None,
+            Rest::Chain { groups, .. } => pick_groups(groups.as_deref(), rows),
+        }
+    }
+
     /// Fit on `rows` of the data (with repeats), responses `y_rows` for PLS;
     /// `count` components (PCA: k plus extra components).
     fn fit(
@@ -547,15 +562,13 @@ impl Context<'_> {
                 let (f, z) = p.fit_transform(&x, self.axis.as_deref())?;
                 (FittedRest::Plain(f), z)
             }
-            Rest::Chain { chain, groups } => {
+            Rest::Chain { chain, .. } => {
                 // PCA has no responses: the chain's steps learn none (checked up front).
                 let y: Vec<f64> = match y_rows {
                     Some(y) => y.to_vec(),
                     None => vec![f64::NAN; rows.len()],
                 };
-                let g: Option<Vec<usize>> = groups
-                    .as_ref()
-                    .map(|g| rows.iter().map(|&r| g[r]).collect());
+                let g = self.groups_of(rows);
                 let (f, z) = chain.fit_from(&x, Some(&y), g.as_deref(), self.state.clone())?;
                 (FittedRest::Chain(f), z)
             }
@@ -1588,7 +1601,8 @@ pub fn run_latent_bootstrap(
 /// steps that treat every row by itself are applied once: the same numbers)
 /// (`fitBootstrapModel`): each filter with the replicate's responses (PLS)
 /// and `groups`, one code per row of `x`, drawn with the rows (GLSW
-/// `Mode="grouped"` without `XExternal`). `template.preprocessing` must be
+/// `Mode="grouped"` without `XExternal`; GroupCenter, which reads those of
+/// the rows left out and of `query_groups` too). `template.preprocessing` must be
 /// empty. A template without chain items gives the numbers of
 /// [`run_latent_bootstrap`] with the same steps (the plain route is taken).
 pub fn run_latent_bootstrap_chain(
@@ -1655,9 +1669,12 @@ fn plain_steps(chain: &Chain, kind: Kind) -> Result<Option<Vec<crate::preprocess
                     return Err(missing_response());
                 }
             }
+            // Refitted on each draw with the groups of its rows
+            // (bootstrapReplicateTask's sliceMetadata).
+            ChainItem::Prep(PrepStep::GroupCenter(_)) => plain = false,
             // VIPSelector and SRSelector select variables (from a model fitted
-            // on all the rows); GroupCenter and FittedImputer are not threaded
-            // through the bootstrap's replicate and out-of-bag transforms here.
+            // on all the rows). FittedImputer has nothing to fill: the spectra
+            // must be complete (runLatentBootstrap.m), and gaps are not let in.
             ChainItem::Prep(p) if p.holds_fitted_model() => {
                 return Err(Error::new(
                     "patworks:modelSelection:FeatureIdentity",
@@ -1956,7 +1973,7 @@ fn run_bootstrap(
 
     // buildWorkerContext
     let (y_hat, residuals) = if template.kind == Kind::Pls && wild {
-        let yh = full_model.predict(&context.x)?;
+        let yh = full_model.predict(&context.x, context.groups_of(&all).as_deref())?;
         let r: Vec<f64> = y.unwrap().iter().zip(&yh).map(|(a, b)| a - b).collect();
         (yh, r)
     } else {
@@ -2002,12 +2019,17 @@ fn run_bootstrap(
                 let oob_rows: Vec<usize> = (0..n).filter(|&r| !in_bag[r]).collect();
                 if !oob_rows.is_empty() {
                     out.oob_pred = model
-                        .predict(&context.x.select_rows(&oob_rows))
+                        .predict(
+                            &context.x.select_rows(&oob_rows),
+                            context.groups_of(&oob_rows).as_deref(),
+                        )
                         .map_err(|e| e.remap_rows(&oob_rows))?;
                     out.oob_rows = oob_rows;
                 }
                 if let Some(q) = &query_prefixed {
-                    out.query_pred = model.predict(q).map_err(Error::in_query)?;
+                    out.query_pred = model
+                        .predict(q, options.query_groups.as_deref())
+                        .map_err(Error::in_query)?;
                 }
             }
             // First appearance of each row: the scores Procrustes target.
@@ -2171,6 +2193,7 @@ fn run_bootstrap(
             y.unwrap(),
             &full_model,
             query_prefixed.as_ref(),
+            options.query_groups.as_deref(),
             options.confidence,
         )?;
         (Some(o), q)
@@ -2329,6 +2352,7 @@ fn oob_and_jackknife_plus(
     y: &[f64],
     full: &FittedModel,
     query: Option<&Mat>,
+    query_groups: Option<&[usize]>,
     confidence: f64,
 ) -> Result<(OobPrediction, Option<QueryPrediction>)> {
     let n = y.len();
@@ -2395,7 +2419,7 @@ fn oob_and_jackknife_plus(
     let query_out = match query {
         None => None,
         Some(qx) => {
-            let nominal = full.predict(qx).map_err(Error::in_query)?;
+            let nominal = full.predict(qx, query_groups).map_err(Error::in_query)?;
             let bootstrap_mean: Vec<f64> = qt
                 .iter()
                 .map(|row| {
@@ -2509,7 +2533,7 @@ mod tests {
         let context = Context { template: &template, x, raw_cols: p, axis: None, state: State::input(p, None), rest: Rest::Plain(steps) };
         let all: Vec<usize> = (0..n).collect();
         let (full, _) = context.fit(&all, Some(&y), 1, 1).unwrap();
-        let summary = |query: &Mat| oob_and_jackknife_plus(&[], &y, &full, Some(query), 0.95);
+        let summary = |query: &Mat| oob_and_jackknife_plus(&[], &y, &full, Some(query), None, 0.95);
         assert!(summary(&query).unwrap().1.unwrap().nominal.iter().all(|v| v.is_finite()));
         query.row_mut(2).fill(2.0);
         let e = summary(&query).unwrap_err();

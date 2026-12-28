@@ -839,7 +839,7 @@ for (const alpha of [0.1, 0.02, 0.005]) await measure(`alpha ${alpha}`, await pw
 - Needs: batches, response
 - Script name: groupCenterStep
 - Compare with: GLSW, EPO, MeanCenter
-- Evidence: scalers_reference.json#groupCenter[GroupCenter within pooled=False unseen=centroid]; prep_patworks.json#pipelines[GroupCenter in a Pipeline: fold-local group means]; columns_patworks.json#groups.within; columns_reference.json#groups.cases
+- Evidence: scalers_reference.json#groupCenter[GroupCenter within pooled=False unseen=centroid]; prep_patworks.json#pipelines[GroupCenter in a Pipeline: fold-local group means]; columns_patworks.json#groups.within; columns_reference.json#groups.cases; uncert2_reference.json#bootstrapGroups
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

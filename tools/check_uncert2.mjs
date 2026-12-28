@@ -205,6 +205,59 @@ for (const c of reference.bootstrap) {
   within("  out-of-bag counts, means and RMSE (each through its replicate's own filter)", [...r.oobPrediction.counts, ...r.oobPrediction.mean, r.oobPrediction.rmse], [...c.oob.counts, ...c.oob.mean, c.oob.rmse], 1e-8);
   within("  nominal predictions of the test spectra", r.queryPrediction.nominal, c.queryNominal, 1e-8);
 }
+console.log("\nbootstrapPLS and bootstrapPCA with groupCenterStep(): independent NumPy reference, and what must hold");
+{
+  const byGroups = (d, groups) => new pw.Dataset({ ...d, groups, groupName: "Batch" });
+  const pipelineOf = (step, components) => pw.pipeline(pw.groupCenterStep(step), pw.pls({ components }));
+  const unseen = "patworks:preprocessing:UnseenGroup";
+  /** Which draws hold no row of the group of a row that they left out. */
+  const lacking = (resamples, groups) => resamples.flatMap((rows, b) => (new Set(rows.map((i) => groups[i])).size < new Set(groups).size ? [b] : []));
+  const failedOf = (r) => Array.from(r.diagnostics.success.values).flatMap((ok, b) => (ok ? [] : [b]));
+  for (const c of reference.bootstrapGroups) {
+    const [data, queryX] = [byGroups(cal, c.groups), byGroups(test, c.queryGroups)];
+    const r = await pw.bootstrapPLS(pipelineOf(c.step, c.components), data, { ...c.options, queryX });
+    same(`${c.name}: the draws that fail (${c.failed.length} of ${r.numBootstraps})`, [failedOf(r), r.numFailed], [c.failed, c.failed.length]);
+    for (const [name, key, block] of [["regression coefficients", "reg", r.regressionCoefficients], ["VIP", "vip", r.vip], ["loadings", "loadings", r.loadings], ["weights", "weights", r.weights]]) {
+      within(`  ${name}: original, ${c.options.method} limits and sup-t bands (every 9th variable)`, blockKeys.flatMap((k) => keptRows(block[k], reference.kept)), blockKeys.flatMap((k) => c[key][k].flat()), 1e-8);
+    }
+    within("  out-of-bag counts, means and RMSE, each row centred by the draw's mean of its batch", [...r.oobPrediction.counts, ...r.oobPrediction.mean, r.oobPrediction.rmse], [...c.oob.counts, ...c.oob.mean, c.oob.rmse], 1e-8);
+    within("  nominal predictions of the test spectra, by their batches", r.queryPrediction.nominal, c.queryNominal, 1e-8);
+  }
+
+  const quick = { numBootstraps: 60, method: "percentile", seed: 8, quantities: ["reg"], keepBootstraps: true };
+  const coefficients = (r) => r.regressionCoefficients.bootstraps.values;
+  const one = await pw.bootstrapPLS(pipelineOf({}, 2), byGroups(cal, cal.ids.map(() => "all")), quick);
+  within("one group = mean centring, in every replicate", coefficients(one), coefficients(await pw.bootstrapPLS(pw.pipeline(pw.meanCenter(), pw.pls({ components: 2 })), cal, quick)), 1e-10);
+  const small = cal.ids.map((_, i) => `b${String(Math.floor(i / 3)).padStart(2, "0")}`);
+  const some = await pw.bootstrapPLS(pipelineOf({}, 2), byGroups(cal, small), quick);
+  same("numFailed = the draws that lack the batch of a row left out", failedOf(some), lacking(some.resampleIndices, small));
+  const warning = some.warnings.find((text) => text.includes("bootstrap replicates failed"));
+  check("... and the warning says why and what to do", some.numFailed > 3 && /^\d+ of 60 bootstrap replicates failed; .*holds no row of a group.*unseenGroup: "centroid".*\(patworks:modelSelection:FailedReplicates\)$/.test(warning), warning);
+  const wild = await pw.bootstrapPLS(pipelineOf({}, 2), byGroups(cal, small), { ...quick, resample: "wild-rademacher" });
+  const jackknife = await pw.bootstrapPLS(pipelineOf({ unseenGroup: "centroid" }, 2), byGroups(cal, small), { ...quick, method: "bca" });
+  same("the wild methods and the jackknife predict no row left out: none fails", [wild.numFailed, jackknife.numFailed, jackknife.jackknife.numFailed], [0, 0, 0]);
+  const pca = await pw.bootstrapPCA({ components: 2, steps: [pw.groupCenterStep()] }, byGroups(cal, small), { numBootstraps: 60, method: "percentile", seed: 8 });
+  check("bootstrapPCA predicts none either, with the same draws", pca.numFailed === 0 && lacking(pca.resampleIndices, small).length === some.numFailed);
+  const nested = await pw.bootstrapPLS(pw.pipeline(pw.featureUnion([["centred", pw.groupCenterStep()]]), pw.pls({ components: 2 })), byGroups(cal, small), quick);
+  within("in a branch: the same coefficients, and the same draws fail", [...coefficients(nested), ...failedOf(nested)], [...coefficients(some), ...failedOf(some)], 1e-10);
+
+  const batches = cal.ids.map((_, i) => `b${Math.floor(i / 20)}`);
+  const lost = await outcome(() => pw.bootstrapPLS(pipelineOf({}, 2), byGroups(cal, batches), { ...quick, queryX: byGroups(test, test.ids.map(() => "new")) }));
+  check("a new batch in queryX: every replicate fails, and the error names the row and what to do", lost.error?.code === "ALL_REPLICATES_FAILED" && lost.error.message.includes(`[${unseen}]`) && lost.error.message.includes(`query row ${test.ids[0]}`) && lost.error.message.includes('unseenGroup: "centroid"') && lost.error.message.endsWith("(patworks:modelSelection:AllReplicatesFailed)"), lost.error?.message);
+  const bare = await outcome(() => pw.bootstrapPLS(pipelineOf({}, 2), byGroups(cal, batches), { ...quick, queryX: test }));
+  check("queryX without batches: refused before the draws", bare.error?.code === "AXIS_MISMATCH" && bare.error.message.startsWith("queryX has no groups"), bare.error?.message);
+  const centroid = await pw.bootstrapPLS(pipelineOf({ mode: "centroid" }, 2), byGroups(cal, batches), { ...quick, queryX: test });
+  check('... which mode: "centroid" does not need', centroid.numFailed === 0 && centroid.queryPrediction.nominal.every(Number.isFinite));
+  const none = await outcome(() => pw.bootstrapPLS(pipelineOf({}, 2), cal, quick));
+  check("data without batches: refused (MissingGroupLabels)", /MissingGroupLabels/.test(none.error?.message ?? ""), none.error?.message);
+  const imputer = await outcome(() => pw.bootstrapPLS(pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: 2 })), cal, quick));
+  check("fittedImputerStep(): still refused, with what to do", imputer.error?.code === "UNSUPPORTED_PIPELINE" && imputer.error.message.includes("complete spectra only"), imputer.error?.message);
+
+  for (const [algorithm, told] of [["simpls", true], ["dspls", true], ["ikpls2", false]]) {
+    const { warnings } = await pw.bootstrapPLS(pw.pipeline(pw.pls({ components: 2, algorithm })), cal, quick);
+    check(`pls({ algorithm: "${algorithm}" }): ${told ? "said that algorithm 1 is fitted" : "nothing to say"}`, warnings.some((text) => text.includes("fits algorithm 1")) === told, warnings.join());
+  }
+}
 for (const c of reference.pca) {
   const r = await pw.bootstrapPCA({ components: c.components, steps: [filterOf(c.filter)] }, cal, { numBootstraps: 50, method: "percentile", seed: 4 });
   const L = keptRows(r.loadings.original, reference.kept);

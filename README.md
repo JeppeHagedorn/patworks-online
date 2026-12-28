@@ -3689,7 +3689,7 @@ items in `supervised_pipeline.rs`; all in the extras module):
   (see *Differences from PATworks*). The interval searches take the step but,
   as in PATworks, complete spectra only, and so do `mccvOutlierMap`,
   the deletion refit and `batchMonitor`. `bootstrapPLS` and `bootstrapPCA`
-  refuse the step.
+  take complete spectra only too, and refuse the step.
   Infinite values are still
   refused (`InvalidMissingData`), and so are missing reference values (but see
   [missingY](#several-responses)). The
@@ -9538,7 +9538,8 @@ pw.writePairedModelReport(await pw.pairedModelComparison(cal, a, b), { title: "3
   `bootstrapPLS` and `bootstrapPCA` refit OSC, OPLSFilter, DO, EPO, GLSW
   and the baselines and smoothers on every replicate's rows (repeats
   included), with the replicate's responses, the external spectra whole and
-  the rows' groups resampled with them (GLSW `mode: "grouped"`), and on
+  the rows' groups resampled with them (GLSW `mode: "grouped"`,
+  `groupCenterStep`), and on
   every delete-one set of the BCa jackknife; out-of-bag rows and `queryX`
   go through each replicate's own fitted chain. This is PATworks'
   `fitBootstrapModel` (the template fitted on `X(rows,:)`). Pipelines of
@@ -9548,6 +9549,14 @@ pw.writePairedModelReport(await pw.pairedModelComparison(cal, a, b), { title: "3
   responses (OSC, OPLSFilter, DO, EISC without `constituentSpectra`,
   OPLEC) is refused up front with `patworks:preprocessing:MissingResponse`;
   selectors stay refused (`patworks:modelSelection:FeatureIdentity`).
+  `groupCenterStep()` centres the rows a draw left out, and `queryX`, by the
+  draw's own group means. A draw that holds no row of a group then has none
+  for the rows of it that were left out, and fails (`numFailed`), as in
+  PATworks: rarely with many samples in each batch (4 % of the draws with 8
+  batches of 5), mostly with whole batches drawn (`resample: "groups"`).
+  `unseenGroup: "centroid"` avoids it, and the warning says so.
+  `bootstrapPCA`, the wild methods and the jackknife predict no row left out.
+  PATworks has no test of the step there; it is held to NumPy.
 - **splitConformal** wraps `cls()`, `pacls()` and `knnRegression()`
   pipelines too (fit on the proper-training rows, scored on the calibration
   rows, as for the other regressors).
@@ -11970,8 +11979,12 @@ identifiers. Indices and fold numbers are 0-based.
   (PATworks' batched PLS1 engine equals refitting "to round-off"); runs are
   serial (`NJobs` is not ported). `Metadata` and `SampleMetadata` are not
   ported: the rows' groups are drawn with the rows (GLSW's grouped mode
-  reads them), and the GroupCenter and FittedImputer steps are refused
-  (`UNSUPPORTED_PIPELINE`, a port limitation); `XAxis` is `featureAxis`;
+  and GroupCenter read them, and GroupCenter those of `queryX`:
+  `QueryMetadata`), and the FittedImputer step is refused
+  (`UNSUPPORTED_PIPELINE`; PATworks runs it, on complete spectra, where it
+  fills nothing). Every replicate is fitted with algorithm 1 (`ikpls1`): for
+  `pls({ algorithm: "simpls" })` or `"dspls"` a warning says so. `XAxis` is
+  `featureAxis`;
   `ResampleIndices` and jackknife indices are 0-based. `numBootstraps` has
   PATworks' lower bound (50) and the upper bound 2³² − 1 (WebAssembly's
   32-bit sizes), with `maxMemoryMB` at most 3072 MB (see above).
@@ -12157,7 +12170,7 @@ identifiers. Indices and fold numbers are 0-based.
     (wave 9), and the routes listed under *Missing values* above (wave 10);
     other workflows refuse NaN. `gridSearch`'s chain route and
     `screenPLS` pass the groups (sliced per fold; screenPLS passes the
-    dataset's groups to every stage option). `bootstrapPLS` and `bootstrapPCA` refuse both steps
+    dataset's groups to every stage option). `bootstrapPLS` and `bootstrapPCA` refuse the imputer
     (`UNSUPPORTED_PIPELINE`; PATworks refits the whole pipeline in every
     replicate).
   - `imputedCrossValidate` is crossValidate of the template with the imputer
