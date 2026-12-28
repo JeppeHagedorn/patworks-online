@@ -809,6 +809,26 @@ console.log("\nThe report of one of several responses\n");
   const other = new Dataset({ ...Object.fromEntries(Object.entries(test).filter(([key]) => !/^response|^Y$/.test(key))), Y: test.Y.map((v, i) => 7654.321 + i), responseNames: ["Protein", "Moisture", "fails 7654.321"], responseUnits: ["a", "b", "c"] });
   const blind = await Promise.all([test, other].map((d) => evidence(fit, cal, d, { response: "Moisture", crossValidation: cv, ...hidden })));
   check("held back: every response of the test set, its names and units too", asText(blind[0]) === asText(blind[1]) && !/7654\.3|fails/.test(asText(blind[1])) && !rowOf(blind[0], "RMSEP") && blind[0].samples.at(-1).predicted === moist.samples.at(-1).predicted);
+  // A bootstrap of all three: the report shows the intervals of its own response.
+  const boot = await engine.bootstrapPLS(template, cal, { numBootstraps: 50 });
+  const uncertain = (options, model = fit) => evidence(model, cal, null, { sections: ["uncertainty"], ...options });
+  const wrong = [];
+  for (const [k, response] of cal.responseNames.entries()) {
+    const { uncertainty, checks } = await uncertain({ response, bootstrap: boot });
+    for (const [band, block, holds] of [[uncertainty.bands[0], boot.vip, (row) => row.Lower > 1], [uncertainty.bands[1], boot.regressionCoefficients, (row) => row.Lower > 0 || row.Upper < 0]]) {
+      const named = { Estimate: "original", Lower: "lower", Upper: "upper", SimultaneousLower: "simultaneousLower", SimultaneousUpper: "simultaneousUpper" };
+      if (band.rows.length !== block.original.rows || !band.quantity.endsWith(` for ${response}`) || !band.rows.every((row, j) => Object.entries(named).every(([column, key]) => Object.is(row[column], block[key].values[3 * j + k])) && row.Significant === holds(row))) wrong.push(band.quantity);
+    }
+    if (Object.fromEntries(uncertainty.facts)["Out-of-bag RMSE"] !== boot.oobPrediction.rmsePerResponse[k]) wrong.push(`RMSE of ${response}`);
+    if (uncertainty.same !== true || checks.some(({ rule }) => rule === "model of the bootstrap")) wrong.push(`${response}: another model`);
+  }
+  check("a bootstrap of three responses: intervals, what is significant and the RMSE of the one that the report is of, and it is of this model", !wrong.length, wrong.join("; "));
+  const vipAlone = await engine.bootstrapPLS(template, cal, { numBootstraps: 50, quantities: ["vip"] });
+  const other3 = said(await uncertain({ response: "Moisture", bootstrap: vipAlone }, await template.fit(cal.response("Moisture"))), "model of the bootstrap");
+  const other1 = said(await uncertain({ response: "Moisture", bootstrap: await engine.bootstrapPLS(template, cal.response("Moisture"), { numBootstraps: 50, quantities: ["vip"] }) }), "model of the bootstrap");
+  check("... of three beside a model of one, or of one beside a model of three: another model, without coefficients too", /of a model of 3 responses, and this one is of 1,/.test(other3) && /of a model of 1 response, and this one is of 3,/.test(other1), `${other3} | ${other1}`);
+  const elsewhere = await refusal(async () => uncertain({ response: "Moisture", bootstrap: await engine.bootstrapPLS(template, cal.response(["Protein", "Ash"]), { numBootstraps: 50 }) }));
+  check("... without the response of the report: refused", /patworks:report:Bootstrap.*no response "Moisture" \(it has Protein, Ash\)/.test(elsewhere), elsewhere);
   const page = await engine.report.calibration(fit, cal, test, { response: "Moisture" });
   check("the page says that the model predicts three, and which it is of", page.html.includes("<h1>Calibration report: Moisture</h1>") && sectionOf(page.html, "Summary").includes("Moisture (%); the model predicts 3 responses together, and this report is of this one"));
 }

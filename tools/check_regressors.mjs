@@ -776,6 +776,17 @@ for (const s of reference.sbc) {
     const { error } = await asked(run);
     truth(`${what}: refused`, error instanceof pw.PatworksError && (!code || error.code === code) && error.message.includes(word) && (!id || error.details?.id === id), error ? `${error.code} ${error.details?.id}: ${error.message}` : "no error");
   }
+  // Blocks that are no datasets hold no references: said, or null.
+  const plain = ({ X, rows, cols, ids }) => ({ X, rows, cols, ids });
+  const [pa, pb] = [plain(a), plain(b)];
+  const raw = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 3 }) }).fit({ a: pa, b: pb }, { y: a.y });
+  const silent = await asked(() => raw.diagnostics({ a: pa, b: pb }));
+  truth("blocks { X, ids } without y: diagnostics() with residuals and metrics null", silent.value?.residuals === null && silent.value.metrics === null && silent.value.values.length === a.rows, String(silent.error));
+  for (const [what, run, code] of [["fit()", () => pw.multiBlockRegressor().fit({ a: pa, b: pb }), "INVALID_OPTION"], ["score()", () => raw.score({ a: pa, b: pb }), "MISSING_RESPONSES"]]) {
+    const { error } = await asked(run);
+    truth(`... ${what}: refused, and says that y is needed`, error?.code === code && error.message.includes("needs the responses y"), String(error));
+  }
+  raw.dispose();
   f.dispose();
   f.dispose();
   truth("after dispose(): STALE_HANDLE, and a second dispose() does nothing", (await asked(() => f.diagnostics({ a: ta, b: tb }))).error?.code === "STALE_HANDLE");

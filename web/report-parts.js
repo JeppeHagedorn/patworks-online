@@ -352,27 +352,49 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     if (!isRecord(given) || !Number.isFinite(given.confidence) || !["vip", "regressionCoefficients", "loadings", "weights"].some((key) => given[key]?.original?.values)) throw reportError("Bootstrap", `bootstrap of ${name} must be the result of bootstrapPLS() or bootstrapPCA(); got ${isRecord(given) ? "an object without intervals" : shown(given)}.`);
   }
 
-  /** Whether its regression vector is that of the model: true, false, or null where one of them has none. */
-  function sameModel(given, coefficients) {
-    const own = given.regressionCoefficients?.original?.values;
-    if (!own || !coefficients) return null;
+  /** Which column of its regression coefficients and VIP is of the response `chosen`. */
+  function responseIn(given, chosen) {
+    if (!(given.responseNames?.length > 1)) return 0;
+    const k = placeOf(given.responseNames, chosen);
+    if (k < 0) throw reportError("Bootstrap", `The bootstrap has no response ${shown(chosen.name)} (it has ${listed(given.responseNames)}). Give one of this model.`);
+    return k;
+  }
+
+  /** The values of one column of a matrix, row by row. */
+  const columnOf = ({ values, rows, cols }, k) => Float64Array.from({ length: rows }, (_, j) => values[j * cols + k]);
+
+  /** Of how many responses the model is and the bootstrap, where these differ, or null. */
+  function otherResponses(given, { responseNames }) {
+    const [model, bootstrap] = [responseNames?.length ?? 1, given.responseNames?.length ?? 1];
+    return given.type === "PCA" || model === bootstrap ? null : { model, bootstrap };
+  }
+
+  /** Whether it is of the model, by the number of responses and the regression vector of the one that the report is of: true, false, or null where one of them has no such vector. */
+  function sameModel(given, coefficients, fitted, chosen) {
+    if (otherResponses(given, fitted)) return false;
+    const block = given.regressionCoefficients?.original;
+    if (!block?.values || !coefficients) return null;
+    const own = columnOf(block, responseIn(given, chosen));
     const scale = magnitude(coefficients);
     return own.length === coefficients.length && coefficients.every((v, j) => Math.abs(v - own[j]) <= 1e-6 * scale);
   }
 
   /**
    * A bootstrap as tables: { facts, bands: [{ quantity, rows, significant (how many
-   * variables), regions }], warnings, same (sameModel()), certain }. VIP is
+   * variables), regions }], warnings, same (sameModel()), otherResponses, certain },
+   * of the response `chosen` where it has several. VIP is
    * significant where its lower bound is above 1, the others where the interval
    * leaves out 0.
    */
-  function uncertaintyOf(given, coefficients, certain) {
+  function uncertaintyOf(given, coefficients, certain, fitted, chosen) {
+    const k = responseIn(given, chosen);
+    const several = given.responseNames?.length > 1;
     const p = (given.vip ?? given.regressionCoefficients ?? given.loadings ?? given.weights).original.rows;
     const variables = { axis: given.featureAxis?.length === p ? given.featureAxis : null, columns: given.keptColumns?.length === p ? given.keptColumns : null, names: null };
-    const band = (quantity, key, above) => {
+    const band = (quantity, key, above, column = 0) => {
       const { original, lower, upper, simultaneousLower, simultaneousUpper } = given[key];
       // (Loadings and weights: of the first component, as PATworks draws them.)
-      const at = (matrix, j) => matrix?.values?.[j * matrix.cols] ?? NaN;
+      const at = (matrix, j) => matrix?.values?.[j * matrix.cols + column] ?? NaN;
       const significant = Array.from({ length: p }, (_, j) => (above === null ? at(lower, j) > 0 || at(upper, j) < 0 : at(lower, j) > above));
       const estimates = Float64Array.from({ length: p }, (_, j) => at(original, j));
       return {
@@ -381,10 +403,11 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
         regions: above === null ? null : regionsOf(variables, estimates, (j) => significant[j]),
       };
     };
-    const bands = [...(given.vip ? [band("VIP", "vip", 1)] : []), ...(given.regressionCoefficients ? [band("Regression coefficient", "regressionCoefficients", null)] : [])];
+    const ofIt = several ? ` for ${chosen.name}` : "";
+    const bands = [...(given.vip ? [band(`VIP${ofIt}`, "vip", 1, k)] : []), ...(given.regressionCoefficients ? [band(`Regression coefficient${ofIt}`, "regressionCoefficients", null, k)] : [])];
     if (!bands.length) bands.push(given.loadings ? band("Loading of the first component", "loadings", null) : band("Weight of the first component", "weights", null));
-    const facts = [["Type", given.type], ["NumComponents", given.numComponents], ["NumBootstraps", given.numBootstraps], ["NumValid", given.numValid], ["Method", given.method], ["Resample", given.resample], ["Confidence", given.confidence], ["Seed", given.seed], ["Out-of-bag RMSE", given.oobPrediction?.rmse]].filter(([, value]) => ["string", "number"].includes(typeof value) && value !== "");
-    return { facts, bands, warnings: Array.isArray(given.warnings) ? given.warnings.map(String) : [], confidence: given.confidence, same: sameModel(given, coefficients), certain };
+    const facts = [["Type", given.type], ["NumComponents", given.numComponents], ["NumBootstraps", given.numBootstraps], ["NumValid", given.numValid], ["Method", given.method], ["Resample", given.resample], ["Confidence", given.confidence], ["Seed", given.seed], ["Out-of-bag RMSE", several ? given.oobPrediction?.rmsePerResponse?.[k] : given.oobPrediction?.rmse]].filter(([, value]) => ["string", "number"].includes(typeof value) && value !== "");
+    return { facts, bands, warnings: Array.isArray(given.warnings) ? given.warnings.map(String) : [], confidence: given.confidence, same: sameModel(given, coefficients, fitted, chosen), otherResponses: otherResponses(given, fitted), certain };
   }
 
   function uncertaintyPage({ builder, note, plain, list, lacking }, e, axis) {
@@ -400,11 +423,11 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     builder.addKeyValue(facts.map(([name]) => name), facts.map(([, value]) => value), { caption: "Bootstrap settings" });
     for (const { quantity, rows, significant, regions } of bands) {
       const with_ = rows.some((row) => "Axis" in row) ? ` (Axis: ${axis})` : "";
-      if (regions?.length) builder.addTable(regions.map((row) => ({ From: row.From, To: row.To, NumVariables: row.NumVariables, HighestVIP: row.Highest, At: row.At })), { caption: `Regions whose VIP stays above 1 in ${number(100 * confidence)} % intervals (${axis})`, maxRows: 30 });
+      if (regions?.length) builder.addTable(regions.map((row) => ({ From: row.From, To: row.To, NumVariables: row.NumVariables, HighestVIP: row.Highest, At: row.At })), { caption: `Regions whose ${quantity} stays above 1 in ${number(100 * confidence)} % intervals (${axis})`, maxRows: 30 });
       builder.addTable(rows, { caption: `${quantity} with ${number(100 * confidence)} % bootstrap intervals${with_}: ${significant} of ${countOf(rows.length, "variable")} ${isAre(significant)} significant, by the interval of each by itself`, maxRows: 20 });
     }
     if (warnings.length) list("What the bootstrap warned of", warnings.map((sentence) => ({ flagged: false, sentence })));
   }
 
-  return { checkBootstrap, checkRows, checkSearch, chosenIn, coefficientsOf, cooksOf, diagnosticsPage, groupErrors, importanceOf, interpretationOf, interpretationPage, largestErrors, loadingsOf, outsideRows, sameModel, scoresOf, searchOf, selectionOf, selectionPage, uncertaintyOf, uncertaintyPage };
+  return { checkBootstrap, checkRows, checkSearch, chosenIn, coefficientsOf, cooksOf, diagnosticsPage, groupErrors, importanceOf, interpretationOf, interpretationPage, largestErrors, loadingsOf, outsideRows, responseIn, sameModel, scoresOf, searchOf, selectionOf, selectionPage, uncertaintyOf, uncertaintyPage };
 }

@@ -964,8 +964,11 @@ export function functions(needs) {
       return best ? madeWithCal(search, best, cal, cal.y, placeIn) : undefined;
     }, OTHER_REFERENCES, 'Give one made with refit: true, which keeps its model, and scored by a metric with a name (scoring: "rmse"; for classes "accuracy")'));
     const bootstrap = asked.has("uncertainty") ? (options.bootstrap ?? null) : null;
-    if (bootstrap !== null) parts.checkBootstrap(NAME, bootstrap);
-    const bootstrapCertain = bootstrap && parts.checkRows("bootstrap", "Bootstrap", bootstrap, cal, rowsKnown, () => parts.sameModel(bootstrap, vectorOf(fitted, chosen)) ?? (bootstrap.type === "PCA" ? null : undefined), "its regression coefficients are not those of this model. Give one of the same pipeline, made with cal", 'Give one with the regression coefficients (quantities: ["reg", "vip"]), of a model that has them');
+    if (bootstrap !== null) {
+      parts.checkBootstrap(NAME, bootstrap);
+      parts.responseIn(bootstrap, chosen); // (one of other responses is refused before anything is computed)
+    }
+    const bootstrapCertain = bootstrap && parts.checkRows("bootstrap", "Bootstrap", bootstrap, cal, rowsKnown, () => parts.sameModel(bootstrap, vectorOf(fitted, chosen), fitted, chosen) ?? (bootstrap.type === "PCA" ? null : undefined), "its regression coefficients are not those of this model. Give one of the same pipeline, made with cal", 'Give one with the regression coefficients (quantities: ["reg", "vip"]), of a model that has them');
     // (sbc() is fitted on spectra without the analyte: their response is another one.)
     const ofModel = (predictions) => valuesOf(fitted.modelType === "SBC" ? { ...predictions, responseName: "" } : { values: predictions.values, responseName: fitted.responseName, responseNames: fitted.responseNames }, "The model", chosen);
     ofModel({ values: [] }); // (a model of another response is refused before anything is computed)
@@ -1017,7 +1020,7 @@ export function functions(needs) {
     // The parts beyond the errors: what each needs of the model, or why it is not there.
     const coefficients = await of("interpretation", "Regression vector", async () => parts.coefficientsOf(fitted, chosen));
     const selection = search && (await of("selection", "Search result", async () => parts.selectionOf(search, units, searchCertain)));
-    const uncertainty = bootstrap && (await of("uncertainty", "Bootstrap result", async () => parts.uncertaintyOf(bootstrap, vectorOf(fitted, chosen), bootstrapCertain)));
+    const uncertainty = bootstrap && (await of("uncertainty", "Bootstrap result", async () => parts.uncertaintyOf(bootstrap, vectorOf(fitted, chosen), bootstrapCertain, fitted, chosen)));
     const cooks = await of("diagnostics", "Cook's distance of the calibration samples", () => parts.cooksOf(fitted, cal, sameIds));
     let interpretation = null;
     if (asked.has("interpretation")) {
@@ -1033,7 +1036,7 @@ export function functions(needs) {
     if (cv && !foldsCertain && !(selection && search === options.crossValidation)) unsureOf("cross-validation", begun, add);
     if (selection && !searchCertain) unsureOf("search", begun, add);
     if (uncertainty && !bootstrapCertain) unsureOf("bootstrap", begun, add);
-    if (uncertainty?.same === false) add("model of the bootstrap", true, "The bootstrap is of another model than this one: its regression coefficients differ from those of the model, and so its intervals are not of this model.");
+    if (uncertainty?.same === false) add("model of the bootstrap", true, `The bootstrap is of another model than this one: ${uncertainty.otherResponses ? `it is of a model of ${countOf(uncertainty.otherResponses.bootstrap, "response")}, and this one is of ${uncertainty.otherResponses.model}` : "its regression coefficients differ from those of the model"}, and so its intervals are not of this model.`);
     slopeAndBias(rows, pooled, heldBack, suffix, add);
     const missing = [["SEP", primary.sep], ["slope", primary.slope], ["Syx", primary.syx], ["R²", primary.r2]].filter(([, value]) => !Number.isFinite(value)).map(([name]) => name);
     if (missing.length) add("statistics", false, `${missing.join(", ")} of the ${primary.set} set cannot be computed from its ${countOf(primary.n, "reference value")} (too few, or all equal) and ${missing.length === 1 ? "is" : "are"} shown as –.`);

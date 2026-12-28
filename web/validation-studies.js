@@ -785,10 +785,10 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
   const ascending = (rows) => [...rows].sort((x, y) => x - y);
 
   /** PATworks' checks of a run that keeps its splits: the pooled predictions, their rows, those of each split and those by row agree. Returns the splits. */
-  function checkPooled({ splits: given, testCounts, pooledSampleIndices: pooledRows, pooledPredictions, splitPredictions, predictions }, dataset, what) {
+  function checkPooled({ splits: given, testCounts, pooledSampleIndices: pooledRows, pooledPredictions, splitPredictions, predictions }, dataset, what, others = "it was made on other rows than those of the dataset, or on these in another order. Run both on this dataset.") {
     const apart = (text) => uncertaintyError("patworks:metrics:PairAlignment", `${what}: ${text}`);
     const { ids, values } = pooledPredictions;
-    if ((testCounts && testCounts.length !== dataset.rows) || ids.length !== pooledRows.length || !pooledRows.every((row, k) => dataset.ids[row] === ids[k])) throw apart("it was made on other rows than those of the dataset, or on these in another order. Run both on this dataset.");
+    if ((testCounts && testCounts.length !== dataset.rows) || ids.length !== pooledRows.length || !pooledRows.every((row, k) => dataset.ids[row] === ids[k])) throw apart(others);
     const splits = given && checkedSplits(given, dataset.rows);
     if (splits) {
       const counts = new Array(dataset.rows).fill(0);
@@ -837,7 +837,8 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
     let splitAt = ids.map(() => 0);
     let named = null;
     if (validation) {
-      if (input.pooledPredictions?.values && Array.isArray(input.pooledSampleIndices)) checkPooled({ ...input, splits: null }, dataset, what);
+      // (Its rows are those of the data it was made on, which may be a part of the dataset or in another order: the ids tell.)
+      if (input.pooledPredictions?.values && Array.isArray(input.pooledSampleIndices)) checkPooled({ ...input, splits: null }, { rows: ids.length, ids }, what, "the pooled predictions are of other samples than those by row.");
       if (Array.isArray(input.splits) && input.splits.length === new Set(input.foldIds).size) named = input.splits;
       splitAt = input.foldIds.map((f) => {
         if (!Number.isInteger(f) || f < 0) throw uncertaintyError("patworks:metrics:PairEvidence", `${what}: fold ids must be whole numbers from 0.`);
@@ -995,7 +996,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         testAppearances: A.testCounts[k],
       }));
       const again = A.testCounts.filter((count) => count > 1).length;
-      const warnings = again && !numBootstraps ? [`${again} of the ${A.ids.length} samples were tested more than once: the ${order.length} pairs are of ${A.testCounts.filter(Boolean).length} samples (uniqueSamples), and predictions of one sample are not independent. For an interval give numBootstraps and bootstrapUnit, which draws a sample with all its predictions.`] : [];
+      const warnings = again && !numBootstraps ? [`${again} of the ${A.ids.length} samples were tested more than once: the ${order.length} pairs are of ${A.testCounts.filter(Boolean).length} samples (uniqueSamples), and predictions of one sample are not independent. For an interval give { numBootstraps: 1000, bootstrapUnit: "specimen"${specimens ? "" : ", specimenIds: dataset.ids"} }, which draws a ${specimens ? "specimen" : "sample"} with all its predictions.`] : [];
 
       await extras();
       // Every response by itself: the same draws for each, as PATworks' (one stream, the same seed).

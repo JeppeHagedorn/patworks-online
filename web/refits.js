@@ -1227,7 +1227,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         checkInput(plan, o.queryX, { response: false });
         query = o.queryX;
       }
-      if (query && !query.groups && steps.some((step) => declared(step).rows.some(({ at }) => at !== "fit"))) throw uncertaintyError("patworks:modelSelection:QueryX", "queryX has no groups, and a step of the template centres each new row by the mean of its own: give them with queryX.withGroups(), or use mode: \"centroid\".");
+      if (query && !query.groups && steps.some((step) => declared(step).rows.some(({ at }) => at !== "fit"))) throw new PatworksError("INVALID_STEP", "queryX has no groups, and a step of the template centres each new row by the mean of its own: give them with queryX.withGroups(), or use mode: \"centroid\".", { id: "patworks:preprocessing:MissingGroupLabels" });
       const last = resolved.steps[resolved.steps.length - 1];
       if (last.algorithm) settings.algorithm = last.algorithm;
       return runLatentBootstrap("pls", plan.loop, steps, last.components, last.scale, dataset, settings, labels, query, notes);

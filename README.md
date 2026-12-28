@@ -6511,7 +6511,7 @@ with neither of the first two, permutation importance of twelve regions), Uncert
 (the intervals of the bootstrap) and Provenance (software, data, seeds, the log of the
 test set, every setting). Where PATworks draws, this gives tables. A search or a
 bootstrap of other samples than `cal`, by ID or by spectrum, is refused, as it could
-hold test results; a bootstrap whose coefficients are not those of the model is
+hold test results; a bootstrap whose coefficients, or number of responses, are not those of the model is
 flagged. Permutation importance uses the test set, as in PATworks, but the calibration
 samples while the test results are held back.
 `crossValidation` takes the result of `crossValidate`, `nestedValidate` or a
@@ -6525,7 +6525,8 @@ the first when not given, as in PATworks). It is found by name in the model, the
 cross-validation and the test set, by place only where a side has no names and
 there are as many; the names y1, y2 that nobody gave count as soon as both sides
 have one of them. A model that does not predict it is refused, a test set without
-it is predicted and not scored. T² and Q are of the whole model. Rows that a fit
+it is predicted and not scored. A bootstrap of several gives its intervals of that
+response, and is refused if it lacks it. T² and Q are of the whole model. Rows that a fit
 left out for want of another response are counted in RMSEC, which the page says.
 
 With `confirmation: { testResultsShown: false }`, in the form a recipe has it, the
@@ -9574,7 +9575,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   Each held-out prediction is paired by sample and split, also of repeats,
   hold-outs and time windows (`crossValidate({ splits })`): the test,
   training and gap rows of the splits must agree, in any order, and repeats
-  of one split need their `repeat` and `fold`, which `makeSplits` gives.
+  of one split need their `repeat` and `fold`, which `makeSplits` gives
+  (whole numbers from 0; other labels there are left out of account).
   `coverage` then says how often each sample was tested; `summary` has
   both models' RMSE, MAE, bias (prediction − reference), SEP, Syx and slope
   and the differences B − A, `bySpecimen` and `byBatch` the same per
@@ -12158,8 +12160,8 @@ identifiers. Indices and fold numbers are 0-based.
   the 2²⁴ values, 128 MiB, that `regressionStatistics` and
   `randomizationTest` keep at most: a browser tab's memory); PATworks has
   no cap. `limitOfDetection` adds `calibrationMatchesFit` and `warnings`. Of a
-  design of splits, both runs of `pairedModelComparison` must be of the
-  given dataset, in its order (`PAIR_ALIGNMENT`): `CandidateSampleInfo` for
+  design of splits that is no partition, both runs of `pairedModelComparison`
+  must be of the given dataset, in its order (`PAIR_ALIGNMENT`): `CandidateSampleInfo` for
   another order has no counterpart. `split` and `candidateSplit` count from
   1, `repeat` and `foldInRepeat` are those of the splits, from 0. Two runs on
   folds, or one on folds and one on splits, pair by their rows whatever

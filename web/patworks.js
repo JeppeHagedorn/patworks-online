@@ -9828,7 +9828,7 @@ function splitNumber(value, name, min, max = Number.MAX_SAFE_INTEGER) {
   return value;
 }
 
-/** A design's splits checked as validateSplits checks them: 0-based rows, or one boolean per row; `repeat` and `fold` of makeSplits stay. */
+/** A design's splits checked as validateSplits checks them: 0-based rows, or one boolean per row; `repeat` and `fold` stay where they are numbers as makeSplits gives them (other labels say nothing here). */
 function checkedSplits(list, n, id = "patworks:modelSelection:InvalidSplits") {
   if (!Array.isArray(list) || !list.length) throw splitError(id, "Splits must be a nonempty list of { trainIndices, testIndices }.");
   const rows = (value, allowEmpty) => {
@@ -9854,9 +9854,7 @@ function checkedSplits(list, n, id = "patworks:modelSelection:InvalidSplits") {
       out.gapIndices = gap;
     }
     for (const name of ["repeat", "fold"]) {
-      if (s[name] === undefined || s[name] === null) continue;
-      if (!Number.isInteger(s[name]) || s[name] < 0) throw splitError(id, `${name} of a split must be a whole number from 0; got ${shown(s[name])}.`);
-      out[name] = s[name];
+      if (Number.isInteger(s[name]) && s[name] >= 0) out[name] = s[name];
     }
     return out;
   });
@@ -15769,7 +15767,7 @@ function blockReferences(parsed, { y, sampleIds, responseNames, responseUnits },
   if (y === undefined && sampleIds !== undefined) throw new PatworksError("INVALID_OPTION", `${what}: sampleIds are the ids of the rows of y; give y too.`);
   const ids = sampleIds !== undefined ? Array.from(sampleIds, String) : y instanceof Dataset ? y.ids : first.ids;
   const source = y ?? first.dataset;
-  if (source === undefined || (y === undefined && source.Y.every(Number.isNaN))) return { ids, response: null };
+  if ((source ?? null) === null || (y === undefined && source.Y.every(Number.isNaN))) return { ids, response: null };
   const { values: response, cols } = source instanceof Dataset ? { values: source.Y, cols: source.responseNames.length } : hasColumns(source) ? responseMatrix(source, "y") : { values: Float64Array.from(source), cols: 1 };
   if (response.length !== ids.length * cols) throw regressorFailure("patworks:regression:ResponseSize", "Responses must have one row per sample id.");
   if (new Set(ids).size !== ids.length) throw regressorFailure("patworks:regression:DuplicateSampleIDs", "Sample identifiers must be unique.");

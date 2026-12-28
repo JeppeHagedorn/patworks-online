@@ -246,7 +246,7 @@ console.log("\nbootstrapPLS and bootstrapPCA with groupCenterStep(): independent
   const lost = await outcome(() => pw.bootstrapPLS(pipelineOf({}, 2), byGroups(cal, batches), { ...quick, queryX: byGroups(test, test.ids.map(() => "new")) }));
   check("a new batch in queryX: every replicate fails, and the error names the row and what to do", lost.error?.code === "ALL_REPLICATES_FAILED" && lost.error.message.includes(`[${unseen}]`) && lost.error.message.includes(`query row ${test.ids[0]}`) && lost.error.message.includes('unseenGroup: "centroid"') && lost.error.message.endsWith("(patworks:modelSelection:AllReplicatesFailed)"), lost.error?.message);
   const bare = await outcome(() => pw.bootstrapPLS(pipelineOf({}, 2), byGroups(cal, batches), { ...quick, queryX: test }));
-  check("queryX without batches: refused before the draws", bare.error?.code === "AXIS_MISMATCH" && bare.error.message.startsWith("queryX has no groups"), bare.error?.message);
+  check("queryX without batches: refused before the draws", bare.error?.code === "INVALID_STEP" && bare.error.details?.id === "patworks:preprocessing:MissingGroupLabels" && bare.error.message.startsWith("queryX has no groups"), `${bare.error?.code} ${bare.error?.message}`);
   const centroid = await pw.bootstrapPLS(pipelineOf({ mode: "centroid" }, 2), byGroups(cal, batches), { ...quick, queryX: test });
   check('... which mode: "centroid" does not need', centroid.numFailed === 0 && centroid.queryPrediction.nominal.every(Number.isFinite));
   const none = await outcome(() => pw.bootstrapPLS(pipelineOf({}, 2), cal, quick));

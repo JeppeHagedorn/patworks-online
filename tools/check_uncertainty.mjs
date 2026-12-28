@@ -539,7 +539,24 @@ console.log("\npairedModelComparison: repeats, hold-outs, time windows");
   const moved = { ...pa, predictions: { ...pa.predictions, values: Float64Array.from(pa.predictions.values, (v, i) => v + Number(i === 0)) } };
   await fails("PATworks currentCVAndNested: predictions by row that are not the pooled ones", () => pw.pairedModelComparison(cal, moved, pb), { id: t.outOfFold.error });
   await fails("folds against repeats", () => pw.pairedModelComparison(cal, pa, ra), { id: "patworks:metrics:PairSplits" });
-  await fails("a repeat that is no number", () => pw.crossValidate(three, cal, { splits: [{ ...venetian.splits[0], repeat: "first" }] }), { id: "patworks:modelSelection:InvalidSplits" });
+  // The rows of a partition are found by their ids, with a scoring (which keeps the pooled predictions) as without one.
+  const turned = cal.take([...cal.ids.keys()].reverse());
+  for (const [name, own] of [["with a scoring", {}], ["without", { pooledPredictions: undefined, pooledSampleIndices: undefined }]]) {
+    const deltas = [];
+    for (const data of [cal, beer, turned]) deltas.push((await pw.pairedModelComparison(data, { ...pa, ...own }, { ...pb, ...own })).summary[0].deltaRMSE);
+    within(`a partition ${name} on its rows, on the whole dataset and on its rows in another order`, deltas.slice(1), [deltas[0], deltas[0]], 1e-12);
+  }
+  await fails("... pooled predictions that are of other samples", () => pw.pairedModelComparison(beer, { ...pa, pooledPredictions: { ...pa.pooledPredictions, ids: [...pa.pooledPredictions.ids].reverse() } }, pb), { id: "patworks:metrics:PairAlignment" });
+  // What the warning says to give is taken as it stands.
+  const again = await pw.pairedModelComparison(cal, ra, rb);
+  const advice = /For an interval give (\{.*?\}), which/.exec(again.warnings.join())?.[1] ?? "null";
+  const advised = await pw.pairedModelComparison(cal, ra, rb, new Function("dataset", `return ${advice};`)(cal));
+  check("the options that the warning names give an interval", advised.numBootstraps === 1000 && !advised.warnings, advice);
+  // Labels of one's own in `repeat` and `fold` say nothing, as before.
+  const labelled = venetian.splits.map((split, k) => ({ ...split, repeat: "first", fold: `batch ${k}` }));
+  const own = await pw.crossValidate(three, cal, { splits: labelled });
+  const plain = await pw.crossValidate(three, cal, { splits: venetian.splits.map(({ trainIndices, testIndices }) => ({ trainIndices, testIndices })) });
+  same("splits with labels in repeat and fold: run as those without", [[...own.predictions.values], own.splits], [[...plain.predictions.values], plain.splits]);
 }
 
 // ============================================================ bootstrapPLS / bootstrapPCA
