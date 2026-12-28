@@ -4550,7 +4550,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (!isList(versus) && !["predicted", "reference", "order", "time"].includes(versus)) throw refuse("INVALID_OPTION", `versus of ${name} must be "predicted", "reference", "order", "time" or a list with one number per sample; got ${shown(versus)}.`);
     if (timeColumn !== undefined && typeof timeColumn !== "string") throw refuse("INVALID_OPTION", `timeColumn of ${name} is the name of a column of the samples; got ${shown(timeColumn)}.`, "patworks:plot:TimeColumn");
     if (typeof limited !== "boolean") throw refuse("INVALID_OPTION", `limits of ${name} is true or false; got ${shown(limited)}.`);
-    if (typeof band !== "boolean" && !(Number.isFinite(band) && band > 0)) throw refuse("INVALID_OPTION", `addConfidenceBand of ${name} is true (2 standard deviations), a number of them above 0, or false; got ${shown(band)}.`);
+    if (typeof band !== "boolean" && !(Number.isFinite(band) && band > 0)) throw refuse("INVALID_OPTION", `addConfidenceBand of ${name} is true (2 standard deviations), a positive number of them, or false; got ${shown(band)}.`);
     const pairs = await pairsOf(name, model, data);
     const { dataset, notes } = pairs;
     const { title, subtitle } = headings(name, options, { title: "Residuals", subtitle: pairs.subtitle });
