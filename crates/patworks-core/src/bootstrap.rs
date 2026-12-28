@@ -39,7 +39,7 @@ use crate::pca::{Pca, Solver};
 use crate::pipeline::{FittedPreprocessing, Preprocessing};
 use crate::pls::Pls;
 use crate::specfun::{beta_inc_inv, gamma_inc, norm_ppf};
-use crate::supervised_pipeline::{Chain, ChainItem, FittedChain, Leading};
+use crate::supervised_pipeline::{one_column, Chain, ChainItem, FittedChain, Leading};
 use crate::svd::svd_econ;
 
 // ------------------------------------------------------------------ options
@@ -549,9 +549,9 @@ impl Context<'_> {
             }
             Rest::Chain { chain, groups } => {
                 // PCA has no responses: the chain's steps learn none (checked up front).
-                let y: Vec<f64> = match y_rows {
-                    Some(y) => y.to_vec(),
-                    None => vec![f64::NAN; rows.len()],
+                let y = match y_rows {
+                    Some(y) => one_column(y),
+                    None => one_column(&vec![f64::NAN; rows.len()]),
                 };
                 let g: Option<Vec<usize>> = groups
                     .as_ref()

@@ -2319,8 +2319,8 @@
     "knnRegression": "b207a05f 125a4431 e8791e6a c508c50a e4fb1793 b750430a !040b5d99 !c93c756c !c93c756c",
     "cls": "!dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !14b07482 !040b5d99 !c93c756c !c93c756c",
     "pacls": "!54e5661a !54e5661a !54e5661a !54e5661a !54e5661a !b5928bc8 !040b5d99 !c93c756c !c93c756c",
-    "cls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !c93c756c !c93c756c",
-    "pacls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !c93c756c !c93c756c",
+    "cls(library)": "5ee429ae !781579af !781579af !781579af !781579af !2ccfe5d3 !3c18da73 !c93c756c !c93c756c",
+    "pacls(library)": "5ee429ae !0d1ca70e !0d1ca70e !0d1ca70e !0d1ca70e !73053d94 !3c18da73 !c93c756c !c93c756c",
     "huberPls": "!caa8d865 !caa8d865 !caa8d865 !caa8d865 !caa8d865 !a93cc209 !caa8d865 !caa8d865 !caa8d865",
     "kernelPls": "!5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !5d874cf6 !907bf7cc !040b5d99 !c93c756c !c93c756c",
     "lwpls": "!242f7290 !242f7290 !242f7290 !242f7290 !242f7290 !287460c6 !040b5d99 !c93c756c !c93c756c",
@@ -2398,7 +2398,7 @@
     "CARSSelector(groups)": "!1c25218c !165ffaac",
     "MCUVESelector": "!f05d1c9b !0a3cbae5",
     "SPASelector": "77793310 0e7351c8",
-    "CovSelSelector": "!a17b4a13 !1e3dbad7",
+    "CovSelSelector": "7e62bb78 !1e3dbad7",
     "RecursivePLSSelector": "!85dd8712 !7d216e1a",
     "VIPSelector": "4b44242b 1607a6fd",
     "SRSelector": "da934fbe e2939fb3",
@@ -2733,6 +2733,11 @@
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in crossValidate(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
+  "0d1ca70e": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "pacls() with given spectra predicts one value of a spectrum, and this dataset has 2 (\"first\", \"second\"): give it the one to compare with, data.response(\"first\")."
+  },
   "0d6914ee": {
    "code": "INVALID_STEP",
    "id": "patworks:data:SpectralAxis",
@@ -3002,6 +3007,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": "patworks:diagnostics:InfluenceRefitPrefix",
    "message": "VIPSelector is not available in the deletion refit (method: \"refit\"): it holds a PLS model fitted on all its data, so the deleted row would still shape its selection. Use foldPLSSelector in a branch, which is refitted without the row. (patworks:diagnostics:InfluenceRefitPrefix)"
+  },
+  "2ccfe5d3": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: cls() with given spectra predicts one value of a spectrum, and this dataset has 2 (\"first\", \"second\"): give it the one to compare with, data.response(\"first\"). (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "2d1fe59f": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3613,6 +3623,11 @@
    "id": null,
    "message": "Unknown step \"Foo\". Known steps: SNV, MSC, SavGol, NorrisWilliamsDerivative, PolynomialBaseline, LinearBaseline, VectorNormalizer, RangeNormalizer, StandardScaler, ParetoScaler, MeanCenter, NonNegativeClip, MeanFilter, MedianFilter, IntensityConverter, IndexSelector, RangeSelector, AsLS, ArPLS, AirPLS, WhittakerFilter, EMSC, RNV, RubberbandBaseline, HampelFilter, BandNormalizer, PeakNormalizer, MinMaxScaler, VastScaler, PoissonScaler, BlockScaler, FeatureModeScaler, PQN, SubsetSNV, CenteredVectorNormalizer, ConstantBaseline, ReferenceBaseline. (patworks:preprocessing:UnknownStep)"
   },
+  "73053d94": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: pacls() with given spectra predicts one value of a spectrum, and this dataset has 2 (\"first\", \"second\"): give it the one to compare with, data.response(\"first\"). (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
   "730d18f2": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -3677,6 +3692,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Branch \"held\": Every model and pipeline step must be unfitted in batchMonitor(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "781579af": {
+   "code": "SEVERAL_RESPONSES",
+   "id": null,
+   "message": "cls() with given spectra predicts one value of a spectrum, and this dataset has 2 (\"first\", \"second\"): give it the one to compare with, data.response(\"first\")."
   },
   "784c0437": {
    "code": "NO_GROUPS",
@@ -3978,11 +3998,6 @@
    "id": null,
    "message": "pacls() with pureSpectra cannot follow columnTransformer(): the pure spectra stand at the wavelengths of the data, and columnTransformer() gives computed features. Leave pureSpectra out (the library is then learned from the references), or the step."
   },
-  "93e98b1f": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: This dataset has 2 responses (\"first\", \"second\"), and y is that of one: choose it with data.response(\"first\"). (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "946b5eac": {
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
@@ -4092,11 +4107,6 @@
    "code": "INVALID_STEP",
    "id": null,
    "message": "Each spectrum needs a finite, positive median quotient on the selected reference bands; row r2 has -10.91068530846735. (patworks:preprocessing:InvalidDilution)"
-  },
-  "a17b4a13": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "covSelSelector() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
   },
   "a5829998": {
    "code": "UNSUPPORTED_PIPELINE",

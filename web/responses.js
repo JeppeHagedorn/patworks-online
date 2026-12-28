@@ -136,12 +136,12 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
       return interleaved(this.each.map((model) => model.scoreCoefficients()));
     }
 
-    /** Of each response what a model of it gives: influenceOfAll reads the lists. */
+    /** Of each response what a model of it gives: influenceOfAll reads the lists. (A refit fits the steps on all the responses of `Y`, as fit() did.) */
     regressionInfluence(X, rows, Y, ...given) {
       const found = [];
       const free = () => found.forEach((out) => out.free());
       try {
-        this.each.forEach((model, j) => found.push(model.regressionInfluence(X, rows, column(Y, this.each.length, j), ...given)));
+        this.each.forEach((model, j) => found.push(model.regressionInfluence(X, rows, column(Y, this.each.length, j), ...given, Y)));
         return { numbers: found.map((out) => out.numbers), codes: found.map((out) => out.codes), text: found.map((out) => out.text), free };
       } catch (error) {
         free();
@@ -152,7 +152,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
     /** The table of the response in place `target`, counted from 1. */
     sampleDiagnostics(X, rows, Y, others, otherRows, otherY, confidence, target, ...given) {
       const own = (values) => column(values, this.each.length, target - 1);
-      return this.each[target - 1].sampleDiagnostics(X, rows, own(Y), others, otherRows, own(otherY), confidence, 1, ...given);
+      return this.each[target - 1].sampleDiagnostics(X, rows, own(Y), others, otherRows, own(otherY), confidence, 1, ...given, Y);
     }
 
     /** `details` of an lssvm(): what all share, and perResponse. */
@@ -484,7 +484,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
         checkInput(planOf(this, "fit", { responses: names }), rows, { response: false });
         const omits = at.length < rows.rows;
         if (omits && at.length < 2) throw new PatworksError("TOO_FEW_SAMPLES", `pls() needs at least two calibration rows with a reference value of every response; ${at.length} of these ${rows.rows} ${at.length ? "has" : "have"} one.`, { id: "patworks:regression:TooFewSamples" });
-        const every = fitPreprocessing(this.steps.slice(0, -1), rows, "none"); // (no step here learns the references)
+        const every = fitPreprocessing(this.steps.slice(0, -1), rows, omits ? "none" : "numeric"); // (where a row lacks one, no step learns them)
         const { cols } = every;
         const learner = LEARNERS[last.op];
         const data = omits ? rows.take(at) : rows;

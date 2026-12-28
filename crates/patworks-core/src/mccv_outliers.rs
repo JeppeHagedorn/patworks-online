@@ -40,7 +40,7 @@ use crate::permutation::randperm;
 use crate::pls::Pls;
 use crate::sort::{sort_f64, sort_usize};
 use crate::spectral_distance::spacing;
-use crate::supervised_pipeline::{check_groups, Chain, SplitChain};
+use crate::supervised_pipeline::{check_groups, one_column, Chain, SplitChain};
 
 /// What is refitted in every split.
 #[derive(Clone, Debug)]
@@ -164,7 +164,7 @@ fn split_errors(
             },
             Some(split),
         ) => {
-            let (fitted, xt) = split.fit(Some(y), step_groups, train)?;
+            let (fitted, xt) = split.fit(Some(&one_column(y)), step_groups, train)?;
             let xs = split.apply(&fitted, step_groups, test)?;
             let most = train.len().min(xt.cols);
             if !matches!(model, CvModel::Mlr(_)) && *components > most {

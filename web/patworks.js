@@ -3134,7 +3134,7 @@ function fitPreprocessing(steps, dataset, response) {
   let handle;
   try {
     handle = payload
-      ? fitChain(payload, dataset, response === "numeric" ? dataset.y : new Float64Array(dataset.rows).fill(NaN))
+      ? fitChain(payload, dataset, response === "numeric" ? (dataset.Y ?? dataset.y) : new Float64Array(dataset.rows).fill(NaN))
       : core.fitChain(engine, engineSteps(steps), dataset);
   } catch (error) {
     throw preprocessError(error, dataset, null, "FIT_FAILED");
@@ -3229,6 +3229,7 @@ function requireFinite(dataset, { response = false, missing = false, advice = ""
   const { X, rows, cols } = dataset;
   const bad = [];
   let gapped = false;
+  if (response === true && dataset.responseNames?.length > 1) response = dataset.hasReference();
   for (let i = 0; i < rows; i++) {
     let finite = !response || (response === true ? Number.isFinite(dataset.y[i]) : response[i]);
     // Called for every fold: a test chosen beforehand and called per value costs twice as much.
@@ -14752,9 +14753,9 @@ function chainPayloadWithGroups(steps, dataset) {
   return { ...chainPayload(steps, dataset), codes };
 }
 
-/** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset` with the responses `y`: the extras module's SupervisedPreprocessor. */
+/** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset` with the responses `y`, of several row by row: the extras module's SupervisedPreprocessor. */
 function fitChain({ json, data, shapes, codes }, dataset, y) {
-  return withGroupOrder(xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes), dataset);
+  return withGroupOrder(xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes, y.length > dataset.rows ? y.length / dataset.rows : undefined), dataset);
 }
 
 /** crossValidateChain with the rows' groups (GLSW mode "grouped" fits each fold on its training rows' groups) and the nuisance matrices. */
@@ -17182,12 +17183,12 @@ function formatE0(x) {
 
 /**
  * CovSelSelector as a pipeline step (patworks.featureSelection.CovSelSelector,
- * the dataset's response): picks exactly `topK` (default 1, at most
+ * all responses of the dataset): picks exactly `topK` (default 1, at most
  * min(variables, rows - 1)) wavelengths, each the one with the largest
- * squared covariance with the centred response after projecting out the
+ * squared covariance with the centred responses after projecting out the
  * ones already chosen (Roger et al. 2011). `scaleResponses` (default true)
- * divides the response by its SD; `responseWeights` matter with several
- * responses (pw.covSel). Refitted on every training fold in crossValidate;
+ * divides each response by its SD; `responseWeights` (one for each) matter
+ * with several. Refitted on every training fold in crossValidate;
  * `fitted.selectors` gives the selectionOrder.
  */
 export function covSelSelector(options = {}) {
@@ -17257,8 +17258,8 @@ const keptOf = (support, axis) => {
 
 /**
  * CovSel on its own (fit(CovSelSelector(...), X, Y)): `dataset`'s spectra
- * and its response, or `responses` (rows of numbers or { values, rows, cols },
- * one column per response) for one panel serving several responses.
+ * and its responses, or `responses` (rows of numbers or { values, rows, cols },
+ * one column per response) in their place: one panel serves them all.
  * options: topK, scaleResponses, responseWeights, responses. Returns
  * selectionOrder (0-based columns, in the order chosen), columns (sorted),
  * axis, support, contributions (topK rows of squared covariances with each
@@ -17270,7 +17271,8 @@ export function covSel(...args) {
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "covSel() needs a dataset.");
     const { responses, ...rest } = options;
     requireFiniteNumbers("covSel()", rest);
-    const Y = responses === undefined ? { values: Float64Array.from(dataset.y), rows: dataset.rows, cols: 1 } : responseMatrix(responses, "responses");
+    const names = responses === undefined && dataset.responseNames.length > 1 ? dataset.responseNames : null;
+    const Y = responses === undefined ? { values: Float64Array.from(dataset.Y), rows: dataset.rows, cols: dataset.responseNames.length } : responseMatrix(responses, "responses");
     if (Y.rows !== dataset.rows) throw new PatworksError("SHAPE_MISMATCH", `responses has ${Y.rows} rows for ${dataset.rows} spectra.`);
     let out;
     try {
@@ -17285,6 +17287,7 @@ export function covSel(...args) {
       support: out.support,
       contributions: out.selectionOrder.map((_, k) => Float64Array.from(out.contributions.slice(k * q, (k + 1) * q))),
       responseScale: Float64Array.from(out.responseScale),
+      ...(names ? { responseNames: names } : {}),
     };
   };
   return viaExtras(run, this, args);

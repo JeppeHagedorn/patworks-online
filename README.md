@@ -9653,7 +9653,7 @@ await pw.screenPLS(plan, [1, 2, 3, 4], cal);  // exactly the rows of an edited p
 // Wavelength selectors that learn from the response, refitted in every fold:
 pw.covSelSelector({ topK: 20 });                    // CovSel (Roger et al. 2011)
 pw.recursivePLSSelector({ maxIterations: 4 });      // rPLS (Rinnan et al. 2014)
-await pw.covSel(cal, { topK: 10, responses: Y });   // one panel for several responses: selectionOrder, contributions
+await pw.covSel(cal, { topK: 10 });                 // one panel for all responses of cal (or { responses: Y }): selectionOrder, contributions
 await pw.recursivePLS(cal, { numComponents: 2 });   // weightPath, componentsUsed, converged
 
 // Is the selection stable? 50 subsamples of 75 % of the rows.
@@ -9717,8 +9717,8 @@ Rows, variables, pipelines, models and clusters are 0-based; ranks are
   1)), each the largest sum of squared covariances with the centred
   responses (divided by their SD with `scaleResponses`, times
   `responseWeights`) after projecting the chosen ones out, with PATworks'
-  drift guard. As a step it uses the dataset's response; `pw.covSel` takes
-  several (`responses`). **RecursivePLSSelector** reweights the spectra by
+  drift guard. The step and `pw.covSel` take all responses of the dataset
+  together, `pw.covSel` also others (`responses`). **RecursivePLSSelector** reweights the spectra by
   the absolute coefficients of an unscaled PLS model (`numComponents`, 2;
   its stable components) for at most `maxIterations` (8) rounds or until no
   weight moves by more than `tolerance` (1e-8), and keeps the weights of at
@@ -11800,8 +11800,7 @@ identifiers. Indices and fold numbers are 0-based.
   `SampleMetadata` or batched PLS route (a `plsSelectionWorkflow` selector is
   fitted per subsample; the selections are the same). nextReferenceSample's
   specimen ids are 0-based rows when no groups are given (PATworks':
-  1-based); selectAssayBatch's clusters are 0-based. CovSel and rPLS as
-  pipeline steps use the dataset's one response; a selector that keeps
+  1-based); selectAssayBatch's clusters are 0-based. A selector that keeps
   nothing is an error when fitted, as for the other selectors. A
   `selectionStability` selector that returns a plain number array of length
   p holding only 0s and 1s is refused (`StabilitySupport`) as ambiguous

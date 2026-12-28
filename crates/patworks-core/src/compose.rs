@@ -520,7 +520,7 @@ impl Composite {
     pub(crate) fn fit(
         &self,
         x: &Mat,
-        y: Option<&[f64]>,
+        y: Option<&Mat>,
         groups: Option<&[usize]>,
         state: &State,
     ) -> Result<(FittedComposite, Mat, State)> {

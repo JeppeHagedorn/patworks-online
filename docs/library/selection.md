@@ -335,19 +335,19 @@ if (whole && !byBatch) print("CARS drew samples one by one: a fold leaves fewer 
 
 - Title: CovSel
 - Stage: select
-- Purpose: Picks wavelengths one by one by covariance with the response.
-- Use it when: You want a handful of wavelengths, for a filter instrument or for MLR, and to know what they lose against the whole spectrum. It takes the wavelength that varies most along with the reference values, removes what that one says from all others, and goes on; so each says something new. As a step it chooses again in every fold.
+- Purpose: Picks wavelengths one by one by covariance with the responses.
+- Use it when: You want a handful of wavelengths, for a filter instrument or for MLR, and to know what they lose against the whole spectrum. It takes the wavelength that varies most along with the reference values, removes what that one says from all others, and goes on; so each says something new. As a step it chooses again in every fold. Of several responses it makes one set that serves all.
 - Not when: You need the best prediction from whole spectra: PLS averages the noise of all of them, a few points do not. A wavelength with small variation comes late, even when it follows the analyte closely. The number of wavelengths is a choice too: the lowest RMSECV of several numbers is a little too good. Single points suffer more from a shift of the axis between instruments.
 - Also called: covariance selection, roger, few wavelengths, filter sensor, variable selection, feature selection
 - Needs: response
 - Compare with: SPASelector, MLR, IndexSelector, selectionStability
-- Evidence: selection_workflows_patworks.json#covSel[recoversEachResponseBand]; selection_workflows_reference.json#covSel[SNV, one response, 15]
+- Evidence: selection_workflows_patworks.json#covSel[recoversEachResponseBand]; selection_workflows_reference.json#covSel[SNV, one response, 15]; responses_reference.json#steps.covSel
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | topK | How many wavelengths; fewer than the training samples | wavelengths | 2 to 8, compared by cross-validation |
 | scaleResponses | Divides each property by its SD, so that several count alike. With one property the choice stays the same | | true |
-| responseWeights | A weight for each property, when there are several (pw.covSel) | | leave out |
+| responseWeights | A weight for each property, when there are several; 0 leaves one out | | leave out |
 
 <!-- expect: the first \d, chosen with all samples: [\d.]+ -->
 <!-- expect: 1: \d+\.\d{4}, \d+\.\d{4} -->

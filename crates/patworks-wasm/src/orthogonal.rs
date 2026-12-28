@@ -88,7 +88,7 @@ impl SupervisedPreprocessor {
     /// `GroupField` draw by, and the fitted rows' groups for GLSW
     /// `Mode="grouped"` without `XExternal`) and the filters' nuisance
     /// matrices (`nuisance`, `shapes`: see `nuisance_of`; both empty for
-    /// none).
+    /// none). `y` holds `responses` values per row (1 when not given).
     #[wasm_bindgen(js_name = fitGrouped)]
     #[allow(clippy::too_many_arguments)]
     pub fn fit_grouped(
@@ -101,17 +101,17 @@ impl SupervisedPreprocessor {
         groups: &[u32],
         nuisance: Vec<f64>,
         shapes: &[u32],
+        responses: Option<f64>,
     ) -> Result<SupervisedPreprocessor, JsError> {
         let chain = chain_of(steps_json, nuisance, shapes)?;
         let codes = groups_of(groups);
-        let (fitted, out) = chain
-            .fit_transform_grouped(
-                &matrix_of(x, rows, cols)?,
-                y,
-                axis_of(axis),
-                codes.as_deref(),
-            )
-            .map_err(js_error)?;
+        let x = matrix_of(x, rows, cols)?;
+        let (axis, codes) = (axis_of(axis), codes.as_deref());
+        let (fitted, out) = match responses {
+            Some(q) => chain.fit_transform_several(&x, &matrix_of(y, rows, q)?, axis, codes),
+            None => chain.fit_transform_grouped(&x, y, axis, codes),
+        }
+        .map_err(js_error)?;
         Ok(SupervisedPreprocessor {
             fitted,
             transformed: out.data,

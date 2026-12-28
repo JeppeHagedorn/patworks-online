@@ -150,7 +150,7 @@ export const STEPS = {
   CARSSelector: { ...selector, responses: 1, rows: byGroupField },
   MCUVESelector: { ...selector, rows: byGroupField },
   SPASelector: { ...selector, learns: "x", response: "none" },
-  CovSelSelector: selector,
+  CovSelSelector: { ...selector, responses: "several" },
   RecursivePLSSelector: { ...selector, responses: 1 },
   OSC: responseFilter,
   OPLSFilter: responseFilter,
@@ -955,11 +955,18 @@ export const scriptName = (op) => `${op.replace(/^[A-Z]+(?![a-z])|^[A-Z]/, (star
  */
 export function responsesRefusal(plan, names) {
   const { route, steps, members, model, response } = plan;
-  if (!(names?.length > 1) || response !== "numeric") return null;
+  if (!(names?.length > 1)) return null;
+  const main = ROUTES[ROUTES[route].through ?? route];
+  // A model of given spectra reads no references: it is fitted, and predicts one value of a row, which several cannot be compared with.
+  if (main.loop && model.kind === "regression" && model.response === "none" && !members) {
+    const message = `${scriptName(model.op)} with given spectra predicts one value of a spectrum, and this dataset has ${countedResponses(names)}: give it the one to compare with, data.response(${JSON.stringify(names[0])}).`;
+    return { reason: "responses", code: "SEVERAL_RESPONSES", id: null, message, upstream: false, opens: "A8", by: "contract", step: null, branch: null };
+  }
+  if (response !== "numeric") return null;
   const inMembers = (members ?? []).map((p) => responsesRefusal(p, names)).filter(Boolean);
   if (inMembers.length) return inMembers.find((refusal) => refusal.upstream) ?? inMembers[0];
   const parts = [...everyStep(steps), { s: model, fits: true }].filter(({ s }) => s.response === "numeric").map(({ s, ...at }) => ({ takes: s.responses, name: s.script ?? scriptName(s.op), besides: s.besides, ...at }));
-  parts.unshift({ takes: ROUTES[ROUTES[route].through ?? route].responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
+  parts.unshift({ takes: main.responses ?? 1, name: route.replace(/(\(.*)?$/, "()") });
   const found = parts.find(({ takes }) => takes === 1) ?? parts.find(({ takes }) => takes === SO_FAR);
   if (!found) return null;
   const upstream = found.takes === 1;
@@ -998,7 +1005,8 @@ export function responsesRefusal(plan, names) {
  *             impute, as they are written
  *   response  what the whole pipeline is fitted on: "labels" for a classifier,
  *             "numeric" when the model or any step needs numbers, else "none"
- *   several   whether it learns from more than one response
+ *   several   whether its model learns from more than one response (steps
+ *             before a model that reads no references get them all the same)
  *   omits     whether its model (missingY: "omit") leaves out rows without one
  *   rows      the per-row fields the steps read
  *   prefix    how many leading steps learn nothing and may run once
@@ -1020,7 +1028,7 @@ export function planOf(template, route, about = {}) {
     : { reason: "model", code: valueOf(r.notTaken.code, m), id: r.notTaken.id, message: r.notTaken.message(m, about), upstream: !(r.notTaken.opens?.(m) || isDetector(m)), opens: r.notTaken.opens?.(m) ?? null, by: "contract", step: null, branch: null };
   const learning = steps.findIndex((s) => s.learns !== "none" || s.mixesRows);
   const response = m.response === "labels" ? "labels" : m.response === "numeric" || steps.some((s) => s.response === "numeric") ? "numeric" : "none";
-  const several = response === "numeric" && about.responses?.length > 1;
+  const several = response === "numeric" && !(model && m.response === "none") && about.responses?.length > 1;
   const omits = model?.missingY === "omit" && Boolean(about.missingResponses);
   const loop = r.loop && (several || omits ? "refit" : r.loop(everyStep(steps).map(({ s }) => s), m));
   const plan = {
