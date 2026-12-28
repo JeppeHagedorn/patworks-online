@@ -37,10 +37,10 @@
 //       NumPy, and for a response given three times the numbers of one.
 //       check_diagnostics.mjs has them for two responses of beer.
 //    The other functions take such a model, or say that they do not yet.
-//    And pcr(), of which every method,
+//    And pcr() and mlr(), of which every method,
 //    cross-validation and search give of each response what a model of it alone
 //    gives, to the last bit; the same NumPy to 1e-12, and PATworks' tests with
-//    two responses (NativeCooksDistanceTest).
+//    two responses (NativeCooksDistanceTest, NativeMixturesTest).
 // 4. Rows without a reference, which pls({ missingY: "omit" }) leaves out:
 //    PATworks' tests of them (MissingDataTest, MissingDataFitTest), a step
 //    before the model that learns from all rows against the same NumPy, and
@@ -440,7 +440,7 @@ const SPECTRA = {
 /** What needs the references, and takes one response here so far (or in PATworks too). */
 const REFUSES = {
   // ---- models
-  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), knnRegression: () => pw.knnRegression({ neighbors: 3 }), lssvm: () => pw.lssvm(), mlr: () => pw.mlr(), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
+  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), knnRegression: () => pw.knnRegression({ neighbors: 3 }), lssvm: () => pw.lssvm(), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
   // ---- steps that learn them
   ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), osc: () => pw.osc(), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), covSelSelector: () => pw.covSelSelector({ topK: 6 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
@@ -507,7 +507,7 @@ const ofOutput = (result, name) => Object.fromEntries(Object.entries({ ...result
 const named = (d, name) => (d.responseNames.length > 1 ? {} : { responseNames: [name] });
 
 /** The models that learn each response by itself: a call that fits one, behind SNV and on some of the channels. */
-const EACH = { pcr: () => pw.pcr({ components: 3 }) };
+const EACH = { pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr() };
 const eachOf = (model) => [async ({ cal, test }) => (await P(pw.snv(), pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(filled(cal))).predict(test), (predictions, name) => predictions.response(name)];
 
 /** What takes several: a call (with the name of the response that is looked at), and how to find that one in what it gives (a dataset: its response of that name). */
@@ -1109,7 +1109,7 @@ const q3 = numbers.responseNames.length;
 
 console.log("\nInner relations, influence and outliers of a model of several responses\n");
 /** The models of the engine's that learn each response by itself, by the name of their kind in the fixtures. */
-const LINEAR = { pcr: (options) => pw.pcr(options) };
+const LINEAR = { pcr: (options) => pw.pcr(options), mlr: (options) => pw.mlr(options) };
 {
   // InnerRelationsDataTest.m, its data() and tolerances
   const curves = (ts) => [ts.map((t) => [t, t * t, Math.sin(2 * t), Math.cos(3 * t), Math.exp(0.4 * t)]), ts.map((t) => [2 * t - 0.1 * t * t + 0.6 * Math.sin(2 * t), -t + 0.4 * Math.cos(3 * t)])];
@@ -1219,7 +1219,7 @@ const LINEAR = { pcr: (options) => pw.pcr(options) };
     if (expect.definition) holds("definition", result.definition === expect.definition);
     if (wrong_.length) off.push(`${name}: ${wrong_.join(", ")}`);
   }
-  check(`its ${linear.length} cases with ${Object.keys(LINEAR).map((kind) => `${kind}()`).join(" or ")} and two responses`, linear.length === 2 && !off.length, off.join("\n         "));
+  check(`its ${linear.length} cases with ${Object.keys(LINEAR).map((kind) => `${kind}()`).join(" or ")} and two responses`, linear.length === 9 && !off.length, off.join("\n         "));
 
   const final = caseOf(theirs.regressionInfluence, "detectorDefaultSelectsFinalPathAndRequiresResponses");
   const e = matrixData(final.X, final.Y);
@@ -1330,6 +1330,8 @@ console.log("\nModels that learn each response by itself\n");
   const TRIED = {
     "pcr()": [[pw.snv(), pw.pcr({ components: 4 })], ["transform", "diagnostics", "latentDiagnostics", "modelContributions"]],
     "pcr() without an intercept": [[pw.standardScale(), pw.pcr({ components: 3, fitIntercept: false, scale: true })], ["transform", "latentDiagnostics"]],
+    "mlr()": [[pw.selectFeatures({ features: channels }), pw.mlr()], []],
+    "mlr() on more channels than rows": [[pw.mlr({ scale: true })], []],
   };
   const both = new pw.Dataset({ ...cal3, X: Float64Array.from([...cal3.X, ...test3.X]), Y: Float64Array.from([...cal3.Y, ...test3.Y]), ids: [...cal3.ids, ...test3.ids], roles: [...cal3.ids.map(() => "calibration"), ...test3.ids.map(() => "test")], sourceRows: [...cal3.sourceRows, ...test3.sourceRows] });
   const average = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -1468,7 +1470,24 @@ console.log("\nModels that learn each response by itself\n");
     else if (!model.intercept.every((v) => v === 0)) far.push(`pcr ${k}: an intercept`);
     if (!within(model.explainedVarianceRatio, c.explainedVarianceRatio, 1e-12)) far.push(`pcr ${k}: explainedVarianceRatio`);
   }
+  for (const [k, c] of numbers.separate.mlr.entries()) {
+    const model = await P(...features(c.channels), pw.mlr({ fitIntercept: c.fitIntercept, scale: c.scale })).fit(cal3);
+    numpy(`mlr ${k}`, "mlr()", (await model.predict(test3)).values, c.predictions);
+    numpy(`mlr ${k}, coefficients`, "mlr()", turned(model.coef), turned(c.coefficients));
+    if (model.rank !== c.rank) far.push(`mlr ${k}: rank ${model.rank}, not ${c.rank}`);
+  }
   check(`NumPy: ${Object.entries(largest).map(([kind, off]) => `${kind} ${off.toExponential(1)}`).join(", ")} of the largest value`, !far.length, far.join("\n         "));
+
+  // NativeMixturesTest.m, mlrMatchesIndependentInterceptLeastSquares; pcrAllComponentsAgreeWithMlr with a second response
+  const t = Array.from({ length: 9 }, (_, i) => i + 1);
+  const seven = t.slice(0, 7).map((v) => [v, Math.sin(v)]);
+  const exact = seven.map(([a, b]) => [2 + 3 * a - 2 * b, -1 + 4 * a + 0.5 * b]);
+  const line = matrixData(seven, exact);
+  const mlr = await P(pw.mlr()).fit(line);
+  check("mlrMatchesIndependentInterceptLeastSquares", within((await mlr.predict(line)).values, exact, 1e-11) && Math.abs((await mlr.score(line)) - 1) <= 1e-12 && within(mlr.coef, [3, -2, 4, 0.5], 1e-11) && within(mlr.intercept, [2, -1], 1e-11));
+  const waves = t.map((v) => [v, Math.sin(v), Math.cos(v)]);
+  const three_ = matrixData(waves, waves.map(([a, b, c]) => [2 + 3 * a - 2 * b + 0.5 * c, Math.sin(5 * a)]));
+  check("pcrAllComponentsAgreeWithMlr", within((await (await P(pw.pcr({ components: 3 })).fit(three_)).predict(three_)).values, list((await (await P(pw.mlr()).fit(three_)).predict(three_)).values), 1e-11));
 
   // A dataset that is changed after the call
   const changing = new pw.Dataset({ ...cal3, Y: cal3.Y.slice() });
@@ -2064,7 +2083,7 @@ console.log("\nWhat the contract says of three responses\n");
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted > 20 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", and these each by itself", same(together.sort(), ["pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", and these each by itself", same(together.sort(), ["mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
   check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).

@@ -61,12 +61,12 @@ for (const [j, name] of responseNames.entries()) {
 - Title: MLR
 - Stage: model
 - Purpose: Least squares on a few wavelengths.
-- Use it when: You have a few channels: a filter instrument, or wavelengths chosen for one. The formula is one factor for each channel and a constant, easy to explain and to build in. Take many more samples than channels, and channels that say different things. Put the choice of wavelengths in the pipeline as a step, so that every fold chooses again.
+- Use it when: You have a few channels: a filter instrument, or wavelengths chosen for one. The formula is one factor for each channel and a constant, easy to explain and to build in. Take many more samples than channels, and channels that say different things. Put the choice of wavelengths in the pipeline as a step, so that every fold chooses again. Several responses are each fitted by themselves.
 - Not when: The channels are about as many as the samples: noise then goes straight into the factors, and the error can be several times that of PLS. With whole spectra it fits the calibration exactly, so RMSEC is 0 and says nothing. Neighbouring wavelengths say nearly the same; their factors become large with opposite signs. Wavelengths chosen once with all samples make the error too low, as the example shows with references dealt out at random.
-- Also called: multiple linear regression, ols, ordinary least squares, few wavelengths, filter instrument
+- Also called: multiple linear regression, ols, ordinary least squares, few wavelengths, filter instrument, several responses
 - Needs: response
 - Compare with: CovSelSelector, SPASelector, IndexSelector, PLS
-- Evidence: selection_reference.json#mlr; model_api_reference.json#mlr.raw
+- Evidence: selection_reference.json#mlr; model_api_reference.json#mlr.raw; responses_reference.json#separate.mlr
 - Time: 8 s
 
 | Option | What it does | Unit | Start with |
