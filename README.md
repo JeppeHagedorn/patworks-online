@@ -7608,21 +7608,27 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   PATworks' own tests with two responses: `NativeCooksDistanceTest`,
   `NativeMixturesTest`, and in `LSSVMTest` the leave-one-out residuals against
   a fit without each row.
-- **Other models of all of them together.** `kernelPls()` has components
+- **Other models of all of them together.** `kernelPls()` and `locallyWeightedPls()` have components
   that serve every response, as `pls()` has, for relations that are curved:
 
   ```js
   const kernel = await pw.pipeline(pw.snv(), pw.kernelPls({ components: 5 })).fit(complete.role("calibration"));
   kernel.details.dualCoefficients[1];                         // those of Protein, and yMean[1]
   await kernel.sampleDiagnostics(complete, { response: "Fat" });   // leverage (the same for all) and studentized residual
+  const local = await pw.pipeline(pw.snv(), pw.locallyWeightedPls({ components: 3, numNeighbors: 25 })).fit(complete.role("calibration"));
+  (await local.localDetails(complete.role("test"))).neighbors;     // one set of neighbours and weights for all; predictions row by row
   ```
 
   The direction of a component of `kernelPls()` is the leading eigenvector of
   Y'KY, solved for and not iterated, as in PATworks: two modes close to each other,
-  or a response that the spectra say nothing of, do not mislead it. The response with the largest numbers leads, also with
+  or a response that the spectra say nothing of, do not mislead it. In
+  `locallyWeightedPls()` it is the leading singular vector of the weighted
+  covariance, and the scores that measure the distances are those of a `pls()` of
+  all responses. The response with the largest numbers leads, also with
   `scale: true`, which scales the spectra alone: give responses of unlike size
-  divided by their SDs, or fit them apart. Its cross-validation, searches, permutation tests and recipes are
-  those of one response. Checked against NumPy written from the definitions (NIPALS run to its end; predictions 1e-10, dual
+  divided by their SDs, or fit them apart. Their cross-validation, searches, permutation tests and recipes are
+  those of one response. Checked against NumPy written from the definitions (NIPALS run to its end, a PLS2 of
+  rows weighted by hand; predictions 1e-10, dual
   coefficients 1e-8), by PATworks' `LocalKernelModelsTest`, and by a response given three times and
   another order of the responses.
 - **Steps that learn from all of them.** `osc()`, `oplsFilter()`,
@@ -10704,7 +10710,7 @@ node tools/check_glucose.mjs
   (`tools/make_responses_reference.py`) to 1e-12; and `pcr()`, `mlr()`, `lssvm()`
   and `knnRegression()`, whose every method, cross-validation and search give of
   each response what a model of it alone gives; and the steps that learn from all
-  responses, against NumPy and by a loop over every fold and deletion; and `kernelPls()` of all responses against NumPy. Then rows without a reference:
+  responses, against NumPy and by a loop over every fold and deletion; and `kernelPls()` and `locallyWeightedPls()` of all responses against NumPy. Then rows without a reference:
   PATworks' tests of `MissingY`, NumPy with a scaler before the model that sees
   all rows, and what reads such a model (the report on its steps, detection
   limits, influence, export, a recipe). Then their cross-validation: PATworks'
@@ -11285,7 +11291,7 @@ node tools/check_glucose.mjs
 | `lod` | `metrics.limitOfDetection` | PLS1, PCR and MLR: scores and residual geometry, h₀ bracket, spectral and response variances from residuals, blanks, CV predictions or values, pseudounivariate limits, legacy conventions. JS: `pw.limitOfDetection`. |
 | `bootstrap` | `modelSelection.bootstrapPLS`, `bootstrapPCA`, `+internal/runLatentBootstrap.m`, `alignLatentFactors.m`, `jackknifePlusRanks.m` | Case, group, circular-block and wild (Rademacher, Mammen) resampling; refits through the preprocessing; correlation and Procrustes alignment; percentile, basic, BC and BCa limits; sup-t bands; scores over in-bag appearances; OOB and jackknife+ predictions. JS: `pw.bootstrapPLS`, `pw.bootstrapPCA`. |
 | `paired_comparison` | `metrics.pairedModelComparison` (`groupSummary`, `pairedIntervals`) | Weighted RMSE, MAE, bias, SEP, Syx and slope of both models per group; cluster bootstrap of the differences on `mt19937ar`, `linearPercentile` limits. JS: `pw.pairedModelComparison` (pairing by id and fold). |
-| `regressors` | `regression.HuberPLS`, `KernelPLS`, `LocallyWeightedPLS`, `LSSVM`, `SBC`, `SPORT`, `DomainInvariantPLS`; `+internal/kernelMatrix.m`, `+internal/+kernel/`, `neighborSearch.m`, `shrinkCovariance.m` | One response each, KernelPLS several too; PATworks' kernels (both helpers, which differ in rounding), stopping rules, guards and identifiers. JS: `pw.huberPls`, `pw.kernelPls`, `pw.locallyWeightedPls`, `pw.lssvm`, `pw.sport` (pipeline models), `pw.sbc`, `pw.domainInvariantPls`; `pw.multiBlockRegressor` and `pw.predictionEnsemble` are composed in `web/patworks.js`. |
+| `regressors` | `regression.HuberPLS`, `KernelPLS`, `LocallyWeightedPLS`, `LSSVM`, `SBC`, `SPORT`, `DomainInvariantPLS`; `+internal/kernelMatrix.m`, `+internal/+kernel/`, `neighborSearch.m`, `shrinkCovariance.m` | One response each, KernelPLS and LocallyWeightedPLS several too; PATworks' kernels (both helpers, which differ in rounding), stopping rules, guards and identifiers. JS: `pw.huberPls`, `pw.kernelPls`, `pw.locallyWeightedPls`, `pw.lssvm`, `pw.sport` (pipeline models), `pw.sbc`, `pw.domainInvariantPls`; `pw.multiBlockRegressor` and `pw.predictionEnsemble` are composed in `web/patworks.js`. |
 | `covsel` | `featureSelection.CovSelSelector`, `+internal/orthogonalizeColumn.m` | One or more responses, `ScaleResponses`, `ResponseWeights`, the drift guard, PATworks' rank and weight errors. JS: `pw.covSelSelector` (a pipeline step), `pw.covSel`. |
 | `recursive_pls` | `featureSelection.RecursivePLSSelector` | rPLS weight path on the stable components, `Tolerance`, `Threshold`. JS: `pw.recursivePLSSelector`, `pw.recursivePLS`. |
 | `acquisition` | `modelSelection.nextReferenceSample`, `selectAssayBatch` | iGS / GSx / GSy with specimen groups; Gaussian-process uncertainty and far-apart clusters. JS: `pw.nextReferenceSample`, `pw.selectAssayBatch`. |
@@ -11963,8 +11969,7 @@ identifiers. Indices and fold numbers are 0-based.
   `numFailed` and leaves the intervals.
 - **More regressors** (HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM,
   SPORT, SBC, DomainInvariantPLS, MultiBlockRegressor, PredictionEnsemble):
-  one response each but for KernelPLS and LSSVM (PATworks' LocallyWeightedPLS,
-  MultiBlockRegressor and PredictionEnsemble also take a response matrix); no `NJobs`, `Metadata`, persistence or fitted
+  one response each but for KernelPLS, LocallyWeightedPLS and LSSVM (PATworks' MultiBlockRegressor and PredictionEnsemble also take a response matrix); no `NJobs`, `Metadata`, persistence or fitted
   templates, and no `score`/`diagnostics` methods (`pw.evaluate` scores the
   predictions). SBC's `fit(noise)` takes no responses, so PATworks'
   `NoiseCalibrationOnly` error cannot arise. SPORT's views take the

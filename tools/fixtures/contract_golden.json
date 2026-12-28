@@ -2323,7 +2323,7 @@
     "pacls(library)": "5ee429ae !0d1ca70e !0d1ca70e !0d1ca70e !0d1ca70e !73053d94 !3c18da73 !c93c756c !c93c756c",
     "huberPls": "!caa8d865 !caa8d865 !caa8d865 !caa8d865 !caa8d865 !a93cc209 !caa8d865 !caa8d865 !caa8d865",
     "kernelPls": "b0e85564 1b1d01d0 fa91b7d8 071ee8fc 34d043b7 ffe07f08 !040b5d99 !c93c756c !c93c756c",
-    "lwpls": "!242f7290 !242f7290 !242f7290 !242f7290 !242f7290 !287460c6 !040b5d99 !c93c756c !c93c756c",
+    "lwpls": "30840e23 d43b776c 006cec62 9c506d5f f21095c5 af94a452 !040b5d99 !c93c756c !c93c756c",
     "lssvm": "46ebb815 a5a3bfff b04a851b b366832f 29759a75 7a4759ac !040b5d99 !c93c756c !c93c756c",
     "sport": "!8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !8b5846d4 !d11261f2 !8b5846d4 !8b5846d4 !8b5846d4",
     "predictorEnvelope": "!b8f8f2fa !b8f8f2fa !b8f8f2fa !b8f8f2fa !b8f8f2fa !2892a428 !b8f8f2fa !b8f8f2fa !b8f8f2fa",
@@ -2963,20 +2963,10 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: MCUVESelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "242f7290": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "locallyWeightedPls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
-  },
   "25ceb949": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "OSC is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
-  },
-  "287460c6": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: locallyWeightedPls() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "2892a428": {
    "code": "NO_SUCCESSFUL_CANDIDATES",

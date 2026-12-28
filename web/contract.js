@@ -393,7 +393,7 @@ export const MODELS = {
   pacls: { ...mixture, besides: "fitPACLS()" },
   HuberPLS: extraModel,
   KernelPLS: { ...extraModel, responses: "several" },
-  LocallyWeightedPLS: manyModel,
+  LocallyWeightedPLS: { ...extraModel, responses: "several" },
   LSSVM: { ...extraModel, responses: "several" },
   SPORT: extraModel,
   // The models of the later families (docs/ADDING_A_FAMILY.md), each under the line of its family:

@@ -279,12 +279,12 @@ print(`references from ${Math.min(...cal.y).toFixed(2)} to ${Math.max(...cal.y).
 - Title: Locally weighted PLS
 - Stage: model
 - Purpose: Fits a small PLS model near each new sample.
-- Use it when: One straight line does not fit all samples: the relation bends over a wide range, or products and raw materials each have their own. For each new sample a PLS model is fitted in which calibration samples count more the nearer they are. It takes samples all over the range you will meet.
+- Use it when: One straight line does not fit all samples: the relation bends over a wide range, or products and raw materials each have their own. For each new sample a PLS model is fitted in which calibration samples count more the nearer they are. It takes samples all over the range you will meet. Several responses share the neighbours and the components.
 - Not when: Plain PLS is as good under the same folds: it is one model, with coefficients to look at, and easier to keep under control. In a sparse region the local model rests on a few samples, and one wrong reference moves it. T² and Q of one model do not exist here. Neighbours that are scans of the same sample or batch make the error too good; keep them in one fold.
 - Also called: local, lwr, lw-pls, locally weighted regression, nonlinear, just in time, clusters
 - Needs: response
 - Compare with: PLS, KernelPLS, KNN regression, plsInnerRelations
-- Evidence: regressors_patworks.json#lwPls[a curved response is followed better than by global PLS]; regressors_reference.json#lwPls
+- Evidence: regressors_patworks.json#lwPls[a curved response is followed better than by global PLS]; regressors_reference.json#lwPls; responses_reference.json#joint.locallyWeightedPls
 - Time: 25 s
 
 | Option | What it does | Unit | Start with |

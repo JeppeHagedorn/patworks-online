@@ -440,7 +440,7 @@ const SPECTRA = {
 /** What needs the references, and takes one response here so far (or in PATworks too). */
 const REFUSES = {
   // ---- models
-  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), svr: () => pw.svr(), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
+  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), svr: () => pw.svr(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
   // ---- steps that learn them
   ...Object.fromEntries(Object.entries({ oplec: () => pw.oplec(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
@@ -549,7 +549,7 @@ const SEVERAL = {
 };
 
 /** What learns all the responses at once: a model of several is another than those of each (see "A pls() of several responses", "Cross-validation" and what follows it), and so is a step. */
-const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "mcuveSelector", "mcuveSelect", "eisc", "foldPLSSelector", "plsSelectionWorkflow", "selectionStability", "kernelPls", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
+const TOGETHER = ["osc", "oplsFilter", "directOrthogonalization", "covSelSelector", "covSel", "mcuveSelector", "mcuveSelect", "eisc", "foldPLSSelector", "plsSelectionWorkflow", "selectionStability", "kernelPls", "locallyWeightedPls", "pls", "pipeline", "crossValidate", "imputedCrossValidate", "gridSearch", "randomSearch", "plsPathSearch", "nestedValidate", "permutationTest", "recipe", "fitCLS", "fitPACLS", "predictionGateway"];
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -2015,7 +2015,7 @@ for (const c of learned.samples) {
 {
   // The routes: every fold, deletion and order of the references fits the step anew, on all responses.
   const LEARNING = { osc: () => pw.osc({ numComponents: 1 }), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), covSelSelector: () => pw.covSelSelector({ topK: 5 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 12, topK: 12 }), eisc: () => pw.eisc({ order: 1 }), foldPLSSelector: () => pw.foldPLSSelector({ topK: 12 }), featureUnion: () => pw.featureUnion([["all", "passthrough"], ["picked", [pw.snv(), pw.covSelSelector({ topK: 3 })]]]) };
-  const AFTER = { pls: () => pw.pls({ components: 3 }), pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), kernelPls: () => pw.kernelPls({ components: 3 }) };
+  const AFTER = { pls: () => pw.pls({ components: 3 }), pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), kernelPls: () => pw.kernelPls({ components: 3 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }) };
   const foldIds = cal3.ids.map((_, i) => i % 5);
   const design = partition(foldIds);
   const wrong = [];
@@ -2137,6 +2137,26 @@ for (const c of joint.kernelPls) {
   await refused("sampleDiagnostics() of a response it does not have", () => model.sampleDiagnostics(cal, { response: 3 }), "UNKNOWN_RESPONSE");
   await refused("... with a training row that lacks one of them", () => model.sampleDiagnostics(new pw.Dataset({ ...cal, Y: cal.Y.map((v_, k) => (k === 7 ? NaN : v_)) })), "NON_FINITE", "Every training row needs a finite reference value of every response: C3.");
   check("... names the first where none is asked for", (await model.sampleDiagnostics(cal)).response === "Glucose");
+}
+for (const c of joint.locallyWeightedPls) {
+  const model = await P(pw.locallyWeightedPls({ components: c.components, numNeighbors: c.numNeighbors ?? Infinity, localization: c.localization ?? Infinity, distanceSpace: c.distanceSpace, distance: c.distance, numGlobalComponents: c.numGlobalComponents, scale: c.scale })).fit(cal3);
+  const d = await model.localDetails(test3);
+  const predicted = await model.predict(test3);
+  check(`locallyWeightedPls() of three responses against NumPy, ${c.distanceSpace}, ${c.distance}, ${c.numNeighbors ?? "all"} rows${c.scale ? ", scaled" : ""}: neighbours, weights, predictions`, same(d.neighbors, c.neighbors.map((rows) => rows.map((i) => cal3.ids[i]))) && near(d.weights.flatMap(list), c.weights, 1e-10) && alike(predicted.values, c.predictions, 1e-10) && same([list(d.predictions), d.responseNames, predicted.responseNames], [list(predicted.values), numbers.responseNames, numbers.responseNames]) && d.numComponentsUsed.every((n) => n === c.components));
+}
+{
+  await sameModel("locallyWeightedPls()", pw.locallyWeightedPls({ components: 3, numNeighbors: 14, distanceSpace: "x" }));
+  // lwplsWithEqualWeightsIsGlobalPLS, with two responses.
+  const off = [];
+  const pairs = [[{ components: 3, localization: Infinity, distanceSpace: "x" }, { components: 3 }], [{ components: 3, localization: 1e12 }, { components: 3 }]];
+  for (const [local, whole] of pairs) if (!within(await valuesOf(pw.locallyWeightedPls(local), linear2, linearNew), await valuesOf(pw.pls(whole), linear2, linearNew), 1e-8)) off.push(JSON.stringify(local));
+  check("lwplsWithEqualWeightsIsGlobalPLS, with two responses", !off.length, off.join());
+  const alone = await P(pw.locallyWeightedPls({ components: 2, numNeighbors: 10, localization: 0.5 })).fit(linear2);
+  const d = await alone.localDetails(linearNew);
+  check("lwplsNeighboursAndWeights, with two responses", d.predictions.length === 12 && d.neighbors.every((row) => row.length === 10) && d.weights.every((row) => Math.max(...row) === 1) && d.effectiveNumNeighbors.every((n) => n <= 10 + 1e-12) && d.numComponentsUsed.every((n) => n === 2));
+  const flat = await P(pw.locallyWeightedPls({ components: 2, distanceSpace: "x" })).fit(new pw.Dataset({ ...cal3, Y: cal3.Y.map((_, k) => k % 3) }));
+  check("responses that do not vary are predicted as they are", within((await flat.predict(test3)).values, list(test3.Y.map((_, k) => k % 3)), 1e-15) && (await flat.localDetails(test3)).numComponentsUsed.every((n) => n === 0));
+  await refused("sampleDiagnostics() is not defined for it", () => flat.sampleDiagnostics(cal3), "UNSUPPORTED_MODEL", undefined, "patworks:diagnostics:UnsupportedModel");
 }
 // ------------------------------------------------------------ searches
 
@@ -2418,7 +2438,7 @@ console.log("\nWhat the contract says of three responses\n");
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted + together.length >= 30 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", the steps as well, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "EISC", "FoldPLSSelector", "KernelPLS", "LSSVM", "MCUVESelector", "OPLSFilter", "OSC", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", the steps as well, and the other models each by itself", same(together.sort(), ["CovSelSelector", "DirectOrthogonalization", "EISC", "FoldPLSSelector", "KernelPLS", "LSSVM", "LocallyWeightedPLS", "MCUVESelector", "OPLSFilter", "OSC", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
   check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).
