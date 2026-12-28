@@ -625,7 +625,7 @@ fn screens_match_reference() {
         let weights = c["weights"].as_array().map(|_| flat(&c["weights"]));
         let mut screen = Screen::new(
             x.clone(),
-            y.clone(),
+            Mat::new(y.len(), 1, y.clone()).unwrap(),
             None,
             Folds::new(&fold_ids).unwrap(),
             pipelines,
@@ -760,7 +760,7 @@ fn screen_passes_the_groups_to_group_center() {
         let make = || {
             Screen::new(
                 x.clone(),
-                y.clone(),
+                Mat::new(y.len(), 1, y.clone()).unwrap(),
                 None,
                 Folds::new(&fold_ids).unwrap(),
                 vec![chain.clone()],

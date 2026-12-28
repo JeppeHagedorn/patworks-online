@@ -931,6 +931,7 @@ function refusalOf(route, steps, m) {
   const r = ROUTES[route];
   const all = everyStep(steps);
   for (const name of ["augmenter", "mapInSteps", "gapsInPca", "laterInBranch", "classesForNone", ...(r.refuse ?? [])]) {
+    if (name === "classesForNone" && r.refuse === INTERVALS) continue; // (they take no selector at all, and say so)
     const rule = REFUSALS[name];
     const found = all.find(({ s, branch }) => rule.applies(s, m, branch));
     if (!found) continue;

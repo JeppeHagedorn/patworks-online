@@ -1973,7 +1973,8 @@ export function r2Score(truth, prediction, weights, pls) {
  * scores (empty for none). `options_json`:
  * width, step, ranges, mandatoryFeatures, excludedFeatures, components,
  * scale, scoring, direction, aggregation, errorAction, recipes (lists of
- * steps). `groups`, `nuisance` and `shapes` are for the recipes' steps, as in
+ * steps). `y` may hold several responses, row by row, and bestPredictions then
+ * do. `groups`, `nuisance` and `shapes` are for the recipes' steps, as in
  * `SupervisedPreprocessor.fitGrouped`. Returns the result as JSON.
  * @param {string} options_json
  * @param {Float64Array} x
@@ -14368,6 +14369,7 @@ const ScreenRunFinalization = (typeof FinalizationRegistry === 'undefined')
  * The screening of a list of pipelines (each a JSON list of steps,
  * selectors included) followed by PLS with every count of `components`, on
  * folds or, where `splits` is not empty, on that list (`folds_of`).
+ * `y` may hold several responses, row by row, and the predictions then do.
  * `groups` are the rows' group codes (or none), sliced for every fold;
  * `nuisance` and `shapes` the filters' matrices (`{"$matrix": k}`).
  */

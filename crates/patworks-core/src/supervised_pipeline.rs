@@ -589,7 +589,7 @@ impl Selector {
                 }
             }
             Selector::IntervalPls(i) => {
-                let fitted = i.fit(input, one()?)?;
+                let fitted = i.fit_several(input, all()?)?;
                 SelectorFit {
                     selected_intervals: fitted.selected_intervals,
                     best_components: Some(fitted.best_components),

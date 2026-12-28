@@ -404,6 +404,7 @@ fn component_counts(components: &[f64]) -> Result<Vec<usize>, JsError> {
 /// The screening of a list of pipelines (each a JSON list of steps,
 /// selectors included) followed by PLS with every count of `components`, on
 /// folds or, where `splits` is not empty, on that list (`folds_of`).
+/// `y` may hold several responses, row by row, and the predictions then do.
 /// `groups` are the rows' group codes (or none), sliced for every fold;
 /// `nuisance` and `shapes` the filters' matrices (`{"$matrix": k}`).
 #[wasm_bindgen]
@@ -429,10 +430,12 @@ impl ScreenRun {
         shapes: &[u32],
         splits: &[u32],
     ) -> Result<ScreenRun, JsError> {
-        let folds = folds_of(fold_ids, splits, y.len()).map_err(js_error)?;
+        let x = matrix_of(x, rows, cols)?;
+        let y = crate::plsfam::responses_of(y, x.rows);
+        let folds = folds_of(fold_ids, splits, y.rows).map_err(js_error)?;
         Screen::new(
-            matrix_of(x, rows, cols)?,
-            y.to_vec(),
+            x,
+            y,
             (!axis.is_empty()).then(|| axis.to_vec()),
             folds,
             pipelines_of(pipelines_json, nuisance, shapes)?,

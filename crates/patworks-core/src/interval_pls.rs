@@ -34,6 +34,10 @@
 //! `Strategy="genetic"` draws from the `mt19937ar` stream of its seed, other
 //! subsets than MATLAB's `randperm(stream, n, k)` for the same seed.
 //!
+//! Several responses are fitted together (PLS2), and every score is the mean of
+//! the metric over them, as `evaluate` gives it: [`interval_pls_search_several`],
+//! [`multi_interval_pls_search_several`] and [`IntervalPlsSelector::fit_several`].
+//!
 //! Not ported: callback scoring, parallel execution, `Seed` of the recipes (no
 //! recipe here draws random numbers), and PLS options other than `Scale`.
 //! Indices (windows, features) are 0-based.
@@ -42,7 +46,7 @@ use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::metrics::{definition, evaluate};
 use crate::mt19937::Mt19937;
-use crate::pls::Pls;
+use crate::pls2::prediction_path;
 use crate::sampling::random_subset;
 use crate::search::Folds;
 use crate::supervised_pipeline::{check_groups, one_column, Chain, SplitChain};
@@ -541,7 +545,7 @@ fn check_recipe(cols: usize, p: usize) -> Result<()> {
 #[allow(clippy::too_many_arguments)]
 fn prepare_sources(
     x: &Mat,
-    y: &[f64],
+    y: &Mat,
     axis: Option<&[f64]>,
     groups: Option<&[usize]>,
     recipes: &[Chain],
@@ -550,7 +554,6 @@ fn prepare_sources(
 ) -> Result<Vec<Source>> {
     check_groups(groups, x.rows)?;
     let p = x.cols;
-    let responses = one_column(y);
     let splits = &design.splits;
     let listed: usize = splits.iter().map(|s| s.train.len() + s.test.len()).sum();
     let mut values = 0usize;
@@ -589,7 +592,7 @@ fn prepare_sources(
         let mut folds = Vec::with_capacity(splits.len());
         for s in splits {
             let fold = split
-                .fit(Some(&responses), groups, &s.train)
+                .fit(Some(y), groups, &s.train)
                 .and_then(|(fitted, train)| {
                     check_recipe(train.cols, p)?;
                     Ok((train, split.apply(&fitted, groups, &s.test)?))
@@ -643,7 +646,8 @@ pub struct PathSearch {
     pub best_score: f64,
     pub direction: Direction,
     pub scoring: &'static str,
-    /// Held-out predictions of the best row, ordered as [`HeldOut`] says.
+    /// Held-out predictions of the best row, ordered as [`HeldOut`] says; of
+    /// several responses row by row.
     pub best_predictions: Vec<f64>,
     /// Fold scores of the best row.
     pub best_fold_scores: Vec<f64>,
@@ -659,24 +663,15 @@ impl PathSearch {
     }
 }
 
-/// The metric, NaN where it cannot be had; weights it refuses are an error.
+/// The metric (its mean over the responses), NaN where it cannot be had;
+/// weights it refuses are an error.
 fn evaluate_one(
     scoring: &str,
-    truth: &[f64],
-    prediction: &[f64],
+    truth: &Mat,
+    prediction: &Mat,
     weights: Option<&[f64]>,
 ) -> Result<f64> {
-    let t = Mat {
-        rows: truth.len(),
-        cols: 1,
-        data: truth.to_vec(),
-    };
-    let p = Mat {
-        rows: prediction.len(),
-        cols: 1,
-        data: prediction.to_vec(),
-    };
-    match evaluate(&t, &p, scoring, weights) {
+    match evaluate(truth, prediction, scoring, weights) {
         Ok(e) => Ok(e.value),
         Err(e) if e.id == "patworks:metrics:InvalidWeights" => Err(e),
         Err(_) => Ok(f64::NAN),
@@ -686,7 +681,7 @@ fn evaluate_one(
 struct GroupTask {
     active: Vec<bool>,
     scores: Vec<Vec<f64>>,
-    predictions: Vec<Vec<Vec<f64>>>,
+    predictions: Vec<Vec<Mat>>,
     ids: Vec<String>,
     messages: Vec<String>,
 }
@@ -695,7 +690,7 @@ struct GroupTask {
 #[allow(clippy::too_many_arguments)]
 fn path_task(
     x: &Mat,
-    y: &[f64],
+    y: &Mat,
     source: &Source,
     candidate: &Candidate,
     splits: &[Split],
@@ -707,7 +702,7 @@ fn path_task(
     let mut task = GroupTask {
         active: vec![true; a],
         scores: vec![vec![f64::NAN; f]; a],
-        predictions: vec![vec![Vec::new(); f]; a],
+        predictions: vec![vec![Mat::zeros(0, y.cols); f]; a],
         ids: vec![String::new(); a],
         messages: vec![String::new(); a],
     };
@@ -769,10 +764,8 @@ fn path_task(
             .map(|&k| options.components[k])
             .max()
             .unwrap_or(1);
-        let y_train: Vec<f64> = s.train.iter().map(|&i| y[i]).collect();
-        let path = Pls::fit(&train, &y_train, max_comp, options.scale)
-            .and_then(|model| model.predict_all_components(&test));
-        let path = match path {
+        let y_train = y.select_rows(&s.train);
+        let mut path = match prediction_path(&train, &y_train, max_comp, options.scale, &test) {
             Ok(p) => p,
             Err(e) => {
                 for &k in &requested {
@@ -781,7 +774,7 @@ fn path_task(
                 break;
             }
         };
-        let truth: Vec<f64> = s.test.iter().map(|&i| y[i]).collect();
+        let truth = y.select_rows(&s.test);
         let allow_undefined = options.aggregation == Aggregation::Pooled;
         let weights: Option<Vec<f64>> = options
             .weights
@@ -801,11 +794,12 @@ fn path_task(
             break;
         }
         for &k in &requested {
-            let row = path.row(options.components[k] - 1).to_vec();
+            // (The counts are distinct: each entry of the path is taken once.)
+            let own = std::mem::replace(&mut path[options.components[k] - 1], Mat::zeros(0, 0));
             let value = if unweighted {
                 f64::NAN
             } else {
-                match evaluate_one(scoring, &truth, &row, weights.as_deref()) {
+                match evaluate_one(scoring, &truth, &own, weights.as_deref()) {
                     Ok(v) => v,
                     Err(e) => {
                         fail(&mut task, k, &e)?;
@@ -825,7 +819,7 @@ fn path_task(
                 continue;
             }
             task.scores[k][fold] = value;
-            task.predictions[k][fold] = row;
+            task.predictions[k][fold] = own;
         }
     }
     Ok(task)
@@ -834,7 +828,7 @@ fn path_task(
 /// `componentPathSearch` over `candidates` with the fold sources prepared.
 fn path_search(
     x: &Mat,
-    y: &[f64],
+    y: &Mat,
     sources: &[Source],
     candidates: &[Candidate],
     design: &Design,
@@ -843,9 +837,9 @@ fn path_search(
     check_components(&options.components)?;
     let splits = &design.splits;
     let (scoring, direction) = resolve_scoring(options)?;
-    let n = y.len();
+    let (n, q) = (y.rows, y.cols);
     let pooled_rows: Vec<usize> = splits.iter().flat_map(|s| s.test.iter().copied()).collect();
-    let pooled_truth: Vec<f64> = pooled_rows.iter().map(|&i| y[i]).collect();
+    let pooled_truth = y.select_rows(&pooled_rows);
     let pooled_weights: Option<Vec<f64>> = options
         .weights
         .as_ref()
@@ -877,7 +871,14 @@ fn path_search(
                 error_message: task.messages[k].clone(),
             };
             if task.active[k] {
-                let pooled: Vec<f64> = task.predictions[k].iter().flatten().copied().collect();
+                let pooled = Mat {
+                    rows: pooled_rows.len(),
+                    cols: q,
+                    data: task.predictions[k]
+                        .iter()
+                        .flat_map(|p| p.data.iter().copied())
+                        .collect(),
+                };
                 let mean = task.scores[k].iter().sum::<f64>() / splits.len() as f64;
                 let evaluated =
                     evaluate_one(scoring, &pooled_truth, &pooled, pooled_weights.as_deref());
@@ -895,13 +896,13 @@ fn path_search(
                     if improved {
                         best = Some((rows.len(), score));
                         best_predictions = if design.by_row {
-                            let mut by_row = vec![f64::NAN; n];
-                            for (i, v) in pooled_rows.iter().zip(&pooled) {
-                                by_row[*i] = *v;
+                            let mut by_row = vec![f64::NAN; n * q];
+                            for (k, i) in pooled_rows.iter().enumerate() {
+                                by_row[i * q..(i + 1) * q].copy_from_slice(pooled.row(k));
                             }
                             by_row
                         } else {
-                            pooled
+                            pooled.data
                         };
                         best_fold_scores = task.scores[k].clone();
                     }
@@ -965,18 +966,17 @@ fn path_search(
     })
 }
 
-fn check_data(x: &Mat, y: &[f64], weights: Option<&[f64]>) -> Result<()> {
-    if y.len() != x.rows {
+fn check_data(x: &Mat, y: &Mat, weights: Option<&[f64]>) -> Result<()> {
+    if y.rows != x.rows {
         return Err(Error::new(
             "patworks:regression:ResponseSize",
             format!(
                 "Responses must have one value per sample: {} rows, {} responses.",
-                x.rows,
-                y.len()
+                x.rows, y.rows
             ),
         ));
     }
-    if !x.is_finite() || !y.iter().all(|v| v.is_finite()) {
+    if !x.is_finite() || !y.is_finite() {
         return Err(Error::new(
             "MATLAB:validators:mustBeFinite",
             "Spectra and responses must be finite (no NaN or Inf).",
@@ -1028,6 +1028,23 @@ pub struct IntervalSearch {
 pub fn interval_pls_search(
     x: &Mat,
     y: &[f64],
+    axis: Option<&[f64]>,
+    units: Option<&str>,
+    spec: &WindowSpec,
+    recipes: &[Chain],
+    groups: Option<&[usize]>,
+    held: HeldOut,
+    options: &PathOptions,
+) -> Result<IntervalSearch> {
+    let y = &one_column(y);
+    interval_pls_search_several(x, y, axis, units, spec, recipes, groups, held, options)
+}
+
+/// [`interval_pls_search`] of the n x q responses `y`, fitted together.
+#[allow(clippy::too_many_arguments)]
+pub fn interval_pls_search_several(
+    x: &Mat,
+    y: &Mat,
     axis: Option<&[f64]>,
     units: Option<&str>,
     spec: &WindowSpec,
@@ -1281,7 +1298,7 @@ fn combinations(items: &[usize], k: usize) -> Vec<Vec<usize>> {
 
 struct MultiState<'a> {
     x: &'a Mat,
-    y: &'a [f64],
+    y: &'a Mat,
     sources: &'a [Source],
     design: &'a Design,
     options: &'a PathOptions,
@@ -1567,6 +1584,26 @@ impl MultiState<'_> {
 pub fn multi_interval_pls_search(
     x: &Mat,
     y: &[f64],
+    axis: Option<&[f64]>,
+    units: Option<&str>,
+    spec: &WindowSpec,
+    recipes: &[Chain],
+    groups: Option<&[usize]>,
+    held: HeldOut,
+    options: &PathOptions,
+    multi: &MultiOptions,
+) -> Result<MultiIntervalSearch> {
+    let y = &one_column(y);
+    multi_interval_pls_search_several(
+        x, y, axis, units, spec, recipes, groups, held, options, multi,
+    )
+}
+
+/// [`multi_interval_pls_search`] of the n x q responses `y`, fitted together.
+#[allow(clippy::too_many_arguments)]
+pub fn multi_interval_pls_search_several(
+    x: &Mat,
+    y: &Mat,
     axis: Option<&[f64]>,
     units: Option<&str>,
     spec: &WindowSpec,
@@ -1915,7 +1952,12 @@ impl IntervalPlsSelector {
 
     /// Run the inner search on `x`, `y` with venetian inner folds.
     pub fn fit(&self, x: &Mat, y: &[f64]) -> Result<FittedIntervalPls> {
-        if y.is_empty() {
+        self.fit_several(x, &one_column(y))
+    }
+
+    /// [`IntervalPlsSelector::fit`] on the n x q responses `y`, fitted together.
+    pub fn fit_several(&self, x: &Mat, y: &Mat) -> Result<FittedIntervalPls> {
+        if y.data.is_empty() {
             return Err(Error::new(
                 "patworks:featureSelection:MissingResponse",
                 "Supply training responses to fit.",
@@ -1947,7 +1989,8 @@ impl IntervalPlsSelector {
             ..PathOptions::default()
         };
         if self.strategy == SelectorStrategy::Single {
-            let search = interval_pls_search(x, y, None, None, &spec, &[], None, held, &options)?;
+            let search =
+                interval_pls_search_several(x, y, None, None, &spec, &[], None, held, &options)?;
             return Ok(FittedIntervalPls {
                 selected_intervals: vec![search.best_interval],
                 best_components: search.best_components,
@@ -1971,8 +2014,18 @@ impl IntervalPlsSelector {
             max_intervals: Some(maximum),
             ..MultiOptions::default()
         };
-        let search =
-            multi_interval_pls_search(x, y, None, None, &spec, &[], None, held, &options, &multi)?;
+        let search = multi_interval_pls_search_several(
+            x,
+            y,
+            None,
+            None,
+            &spec,
+            &[],
+            None,
+            held,
+            &options,
+            &multi,
+        )?;
         Ok(FittedIntervalPls {
             selected_intervals: search.selected_intervals,
             best_components: search.best_components,

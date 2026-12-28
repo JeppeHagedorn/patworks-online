@@ -1423,12 +1423,19 @@ console.log("\nThe interval searches on splits\n");
       "no generation": [{ numGenerations: 0 }, "INVALID_OPTION "],
       "a seed below 0": [{ searchSeed: -1 }, "INVALID_OPTION "],
       "the seed of the folds beside fold ids": [{ seed: 91 }, "INVALID_SPLIT : seed deals the folds"],
+      "a seed for folds that draw nothing": [{ foldIds: undefined, seed: 4 }, 'INVALID_SPLIT : seed deals the folds of method "kfold" alone, and these folds draw nothing. The genetic search draws with searchSeed.'],
       "its options with another strategy": [{ strategy: undefined }, 'INVALID_OPTION : populationSize is an option of strategy "genetic" alone; this search is "forward".'],
     };
     for (const [name, [more, words]] of Object.entries(refused)) {
       const said = await refusal(() => run(more));
       check(`genetic, ${name}: refused`, said.startsWith(words), said);
     }
+  }
+
+  {
+    const plain = { width: 10, components: [1, 2], folds: 4, refit: false };
+    const [given, none] = [await pw.intervalPLSSearch(study, { ...plain, scoring: null }), await pw.intervalPLSSearch(study, plain)];
+    check("scoring: null is the default, as null is of the other options", given.scoring === "rmse" && given.bestScore === none.bestScore);
   }
 
   // One window as wide as the spectrum is the pipeline without it.

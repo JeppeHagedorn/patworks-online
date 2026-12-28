@@ -559,7 +559,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
         throw new PatworksError("INVALID_OPTION", "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).");
       }
     }
-    if (rest.scoring !== undefined && typeof rest.scoring !== "string") {
+    if ((rest.scoring ?? null) !== null && typeof rest.scoring !== "string") {
       throw new PatworksError("INVALID_OPTION", `scoring of ${kind}() must be the name of a regression metric. gridSearch() over the steps of intervalSteps() takes a function too.`);
     }
     const counts = countList(`${kind}()`, components);
@@ -748,8 +748,8 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       const stray = GENETIC_OPTIONS.find((k) => multi[k] !== undefined);
       if (stray && !genetic) throw new PatworksError("INVALID_OPTION", `${stray} is an option of strategy "genetic" alone; this search is "${multi.strategy ?? "forward"}".`);
       if (genetic) multi.searchSeed = wholeNumber(multi.searchSeed ?? 2300, "searchSeed", 0, 4294967295);
-      if (genetic && options.seed !== undefined && (options.foldIds ?? options.splits) !== undefined) {
-        throw new PatworksError("INVALID_SPLIT", "seed deals the folds, and foldIds or splits give them already. The genetic search draws with searchSeed.");
+      if (genetic && options.seed !== undefined && ((options.foldIds ?? options.splits) !== undefined || options.method !== "kfold")) {
+        throw new PatworksError("INVALID_SPLIT", 'seed deals the folds of method "kfold" alone, and these folds draw nothing. The genetic search draws with searchSeed.');
       }
       const { out, common, bestCV, row, failed, num, refit, refitted } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...allowed], multi);
       const subsets = out.records.map((r) => ({

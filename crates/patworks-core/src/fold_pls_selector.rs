@@ -68,6 +68,9 @@ impl FoldPlsMethod {
     }
 }
 
+/// Why a supporting PLS-DA says nothing of rows of a single class.
+const ONE_CLASS: &str = "These rows are all of one class, and the PLS-DA behind FoldPLSSelector finds the variables that separate at least two: give rows of two classes or more, or use SPASelector, which needs no classes.";
+
 /// The kind of the supporting model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Support {
@@ -176,12 +179,28 @@ impl FoldPlsSelector {
                 "Supply training responses or class labels to fit.",
             ));
         }
-        let scores = match self.support {
-            Support::Pls => self.scores(x, y)?,
-            Support::Plsda(algorithm) => self.class_scores(x, y, algorithm)?,
+        let Support::Plsda(algorithm) = self.support else {
+            let scores = self.scores(x, y)?;
+            let mask = score_support_mask(&scores, self.threshold, self.top_k)?;
+            return Ok(FittedFoldPls { scores, mask });
         };
-        let mask = score_support_mask(&scores, self.threshold, self.top_k)?;
-        Ok(FittedFoldPls { scores, mask })
+        let fitted = self.class_scores(x, y, algorithm).and_then(|scores| {
+            let mask = score_support_mask(&scores, self.threshold, self.top_k)?;
+            Ok(FittedFoldPls { scores, mask })
+        });
+        let single = y.iter().all(|code| *code == y[0]);
+        match fitted {
+            Ok(f) if single && !f.mask.contains(&true) => Err(Error::new(
+                "patworks:featureSelection:NoFeaturesSelected",
+                format!("No score is defined. {ONE_CLASS}"),
+            )),
+            Err(e) if single => Err(Error::new(e.id, format!("{} {ONE_CLASS}", e.message))),
+            Err(e) if e.id == "patworks:regression:TooManyComponents" => Err(Error::new(
+                e.id,
+                format!("The supporting model of the selector: {}", e.message),
+            )),
+            fitted => fitted,
+        }
     }
 
     fn scores(&self, x: &Mat, y: &[f64]) -> Result<Vec<f64>> {

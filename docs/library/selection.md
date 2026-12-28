@@ -108,7 +108,7 @@ print(`the lowest of ${2 * windows.length} numbers is too good to report: the sa
 - Title: Combine intervals
 - Stage: select
 - Purpose: Searches for the best combination of wavelength intervals.
-- Use it when: One interval is not enough: the analyte has bands in several places, or a second interval helps to correct for something else in the sample. Forward adds an interval while the RMSECV falls; it is quick. Run the single intervals first and see whether the combination gains more than a little. A script can give it splits that repeat the folds, or time windows (makeSplits), and strategy "genetic", which tries a drawn part of the combinations where there are too many for "exhaustive".
+- Use it when: One interval is not enough: the analyte has bands in several places, or a second interval helps to correct for something else in the sample. Forward adds an interval while the RMSECV falls; it is quick. Run the single intervals first and see whether the combination gains more than a little. A script can give it splits that repeat the folds, or time windows (makeSplits), and strategy "genetic" where there are too many combinations for "exhaustive": numGenerations (8) of populationSize (12) drawn ones, changed with mutationProbability (1 / intervals).
 - Not when: You need an error to report: more combinations than single intervals are tried, so the lowest RMSECV is even more too good. Judge with samples that took no part, or choose again in every fold with IntervalPLSSelector. Forward never takes back an interval, so it can miss a pair that is good only together. Genetic can miss the best one too: try a second searchSeed.
 - Also called: ipls, sipls, bipls, forward, backward, synergy, region, genetic algorithm, GA
 - Needs: response

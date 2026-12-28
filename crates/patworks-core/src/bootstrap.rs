@@ -47,8 +47,8 @@ use crate::pipeline::{FittedPreprocessing, Preprocessing};
 use crate::pls::Pls;
 use crate::pls2::{Algorithm, Pls2, Pls2Options};
 use crate::pls_algorithms::{fit_pls, PlsAlgorithm};
-use crate::specfun::{beta_inc_inv, gamma_inc, norm_ppf};
 use crate::prep_completions::PrepStep;
+use crate::specfun::{beta_inc_inv, gamma_inc, norm_ppf};
 use crate::supervised_pipeline::{pick_groups, Chain, ChainItem, FittedChain, Leading};
 use crate::svd::svd_econ;
 
@@ -1667,11 +1667,7 @@ fn quantity_values(values: &Values, q: Quantity) -> (usize, usize, Vec<f64>) {
             let w = values.weights.as_ref().expect("PLS weights");
             (w.rows, w.cols, w.data.clone())
         }
-        Quantity::Reg => (
-            values.coef.rows,
-            values.coef.cols,
-            values.coef.data.clone(),
-        ),
+        Quantity::Reg => (values.coef.rows, values.coef.cols, values.coef.data.clone()),
         Quantity::Vip => (values.vip.rows, values.vip.cols, values.vip.data.clone()),
         Quantity::Scores => (
             values.scores.rows,
@@ -2104,7 +2100,13 @@ fn run_bootstrap(
     // buildWorkerContext
     let (y_hat, residuals) = if template.kind == Kind::Pls && wild {
         let yh = full_model.predict(&context.x, context.groups_of(&all).as_deref())?;
-        let r: Vec<f64> = y.unwrap().data.iter().zip(&yh.data).map(|(a, b)| a - b).collect();
+        let r: Vec<f64> = y
+            .unwrap()
+            .data
+            .iter()
+            .zip(&yh.data)
+            .map(|(a, b)| a - b)
+            .collect();
         (yh.data, r)
     } else {
         (Vec::new(), Vec::new())
@@ -2707,22 +2709,47 @@ mod tests {
     #[test]
     fn a_query_row_that_only_the_full_model_refuses_is_named_as_a_query_row() {
         let (n, p) = (8, 6);
-        let data = (0..n * p).map(|k| ((k * k) as f64 * 0.7).sin() + 3.0).collect();
+        let data = (0..n * p)
+            .map(|k| ((k * k) as f64 * 0.7).sin() + 3.0)
+            .collect();
         let x = Mat::new(n, p, data).unwrap();
         let y = one_column((0..n).map(|i| (i as f64 * 1.3).cos()).collect());
         let snv = crate::json::Value::parse(r#"[{"step": "SNV"}]"#).unwrap();
         let steps = Preprocessing::from_json(&snv).unwrap();
-        let template = Template { kind: Kind::Pls, preprocessing: steps.clone(), components: 1, scale: false, algorithm: PlsAlgorithm::Ikpls1 };
+        let template = Template {
+            kind: Kind::Pls,
+            preprocessing: steps.clone(),
+            components: 1,
+            scale: false,
+            algorithm: PlsAlgorithm::Ikpls1,
+        };
         let mut query = x.select_rows(&[0, 1, 2]);
-        let context = Context { template: &template, x, raw_cols: p, axis: None, state: State::input(p, None), rest: Rest::Plain(steps) };
+        let context = Context {
+            template: &template,
+            x,
+            raw_cols: p,
+            axis: None,
+            state: State::input(p, None),
+            rest: Rest::Plain(steps),
+        };
         let all: Vec<usize> = (0..n).collect();
         let (full, _) = context.fit(&all, Some(&y), 1, 1).unwrap();
         let summary = |query: &Mat| oob_and_jackknife_plus(&[], &y, &full, Some(query), None, 0.95);
-        assert!(summary(&query).unwrap().1.unwrap().nominal.iter().all(|v| v.is_finite()));
+        assert!(summary(&query)
+            .unwrap()
+            .1
+            .unwrap()
+            .nominal
+            .iter()
+            .all(|v| v.is_finite()));
         query.row_mut(2).fill(2.0);
         let e = summary(&query).unwrap_err();
         assert_eq!((e.id, e.row), ("patworks:preprocessing:FlatSpectrum", None));
-        assert!(e.message.contains("query row 2 (counted from 0)"), "{}", e.message);
+        assert!(
+            e.message.contains("query row 2 (counted from 0)"),
+            "{}",
+            e.message
+        );
     }
 
     #[test]

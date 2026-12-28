@@ -405,11 +405,26 @@ fn recipes(o: &Opts, nuisance: Vec<f64>, shapes: &[u32]) -> Result<Vec<Chain>, J
 #[cfg(feature = "extra")]
 struct SearchInput<'a> {
     x: core::Mat,
-    y: &'a [f64],
+    y: core::Mat,
     axis: Option<&'a [f64]>,
     units: Option<&'a str>,
     folds: Vec<usize>,
     splits: Option<Folds>,
+}
+
+#[cfg(feature = "extra")]
+/// The responses of `rows` rows, row by row: a column for each (one, where the
+/// values do not fill rows, for the engine's own words about their number).
+pub(crate) fn responses_of(y: &[f64], rows: usize) -> core::Mat {
+    let cols = match rows > 0 && !y.is_empty() && y.len() % rows == 0 {
+        true => y.len() / rows,
+        false => 1,
+    };
+    core::Mat {
+        rows: y.len() / cols,
+        cols,
+        data: y.to_vec(),
+    }
 }
 
 #[cfg(feature = "extra")]
@@ -426,7 +441,7 @@ impl SearchInput<'_> {
 #[allow(clippy::too_many_arguments)]
 fn search_input<'a>(
     x: &[f64],
-    y: &'a [f64],
+    y: &[f64],
     rows: f64,
     cols: f64,
     axis: &'a [f64],
@@ -440,9 +455,9 @@ fn search_input<'a>(
         .transpose()
         .map_err(js_error)?;
     Ok(SearchInput {
+        y: responses_of(y, x.rows),
         x,
         splits,
-        y,
         axis: axis_of(axis),
         units: Some(units),
         folds: fold_ids.iter().map(|v| *v as usize).collect(),
@@ -474,7 +489,8 @@ fn common(
 /// scores (empty for none). `options_json`:
 /// width, step, ranges, mandatoryFeatures, excludedFeatures, components,
 /// scale, scoring, direction, aggregation, errorAction, recipes (lists of
-/// steps). `groups`, `nuisance` and `shapes` are for the recipes' steps, as in
+/// steps). `y` may hold several responses, row by row, and bestPredictions then
+/// do. `groups`, `nuisance` and `shapes` are for the recipes' steps, as in
 /// `SupervisedPreprocessor.fitGrouped`. Returns the result as JSON.
 #[wasm_bindgen(js_name = intervalPlsSearch)]
 #[allow(clippy::too_many_arguments)]
@@ -499,9 +515,9 @@ pub fn interval_pls_search(
         what: "intervalPLSSearch",
     };
     let input = search_input(x, y, rows, cols, axis, units, fold_ids, splits)?;
-    let r = ipls::interval_pls_search(
+    let r = ipls::interval_pls_search_several(
         &input.x,
-        input.y,
+        &input.y,
         input.axis,
         input.units,
         &window_spec(&o, true)?,
@@ -600,9 +616,9 @@ pub fn multi_interval_pls_search(
         })
     })()
     .map_err(js_error)?;
-    let r = ipls::multi_interval_pls_search(
+    let r = ipls::multi_interval_pls_search_several(
         &input.x,
-        input.y,
+        &input.y,
         input.axis,
         input.units,
         &window_spec(&o, true)?,

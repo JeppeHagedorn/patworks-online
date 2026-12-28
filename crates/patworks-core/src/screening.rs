@@ -21,6 +21,10 @@
 //! none) and the rank (sweet spot first, then fewest components or lowest
 //! RMSECV).
 //!
+//! Several responses are fitted together (PLS2). Each statistic is then the mean
+//! over them; R², slope and Syx without weights over those whose references are
+//! not all equal, as `scoreLeafModels` does.
+//!
 //! [`Screen::classes`] is `screenPLSDA`: the same loop with PLS-DA on the 0/1
 //! class indicators, scored by the pooled balanced error rate and ranked by
 //! [`rank_classes`]. There are no responses then, so a chain that learns from
@@ -33,16 +37,15 @@
 
 use crate::agreement::{moments, Parts};
 use crate::class_metrics::Labels;
-use crate::cv::CvModel;
 use crate::error::{Error, Result};
 use crate::layout::State;
 use crate::matrix::Mat;
 use crate::metrics;
 use crate::pipeline::remap_row;
-use crate::pls2::Pls2Options;
+use crate::pls2::{prediction_path, Pls2Options};
 use crate::plsda::{validate_labels, Plsda};
 use crate::search::Folds;
-use crate::supervised_pipeline::{no_responses, one_column, Chain, Leading};
+use crate::supervised_pipeline::{no_responses, Chain, Leading};
 
 /// The statistics of one pipeline and count.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,9 +65,11 @@ pub struct ScreenMetrics {
 #[derive(Clone, Debug)]
 pub struct CountOutcome {
     pub result: std::result::Result<ScreenMetrics, Error>,
-    /// Held-out predictions (by place, see [`Folds`]) when the count was fitted.
+    /// Held-out predictions (by place, see [`Folds`]; of several responses row
+    /// by row) when the count was fitted.
     pub oof: Option<Vec<f64>>,
-    /// RMSE of each fold's held-out rows (NaN for a fold of zero weight).
+    /// RMSE of each fold's held-out rows (NaN for a fold of zero weight; the
+    /// mean over the responses).
     pub fold_rmse: Vec<f64>,
 }
 
@@ -121,8 +126,9 @@ pub struct ClassPipelineOutcome {
 /// What the models are fitted to.
 enum Task {
     Regression {
-        y: Vec<f64>,
-        model: CvModel,
+        /// n x q.
+        y: Mat,
+        scale: bool,
         outcomes: Vec<PipelineOutcome>,
     },
     Classes {
@@ -261,10 +267,11 @@ fn error_rate(truth: &[usize], predicted: &[usize], weights: Option<&[f64]>) -> 
 }
 
 impl Screen {
+    /// `screenPLS` of the responses `y`, a column for each.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         x: Mat,
-        y: Vec<f64>,
+        y: Mat,
         axis: Option<Vec<f64>>,
         folds: Folds,
         pipelines: Vec<Chain>,
@@ -272,10 +279,10 @@ impl Screen {
         scale: bool,
         weights: Option<Vec<f64>>,
     ) -> Result<Self> {
-        let n = y.len();
+        let n = y.rows;
         let task = Task::Regression {
             y,
-            model: CvModel::Pls { scale },
+            scale,
             outcomes: Vec::new(),
         };
         Self::build(x, n, axis, folds, pipelines, components, weights, task)
@@ -388,13 +395,16 @@ impl Screen {
             let values = match &task {
                 Task::Regression { y, .. } => y,
                 Task::Classes { .. } => {
-                    zeros = vec![0.0; x.rows];
+                    zeros = Mat::zeros(x.rows, 1);
                     &zeros
                 }
             };
-            metrics::regression_scores(values, values, Some(w)).map_err(|e| {
-                Error::new("patworks:modelSelection:InvalidWeights", e.message.clone())
-            })?;
+            for k in 0..values.cols {
+                let of = values.column(k);
+                metrics::regression_scores(&of, &of, Some(w)).map_err(|e| {
+                    Error::new("patworks:modelSelection:InvalidWeights", e.message.clone())
+                })?;
+            }
         }
         let places = folds.places_by_fold();
         Ok(Self {
@@ -511,7 +521,7 @@ impl Screen {
                 .apply(&self.pipelines[k], &self.x, self.axis.as_deref())?;
         // Calibration (all rows).
         let (y, groups) = (self.responses(), self.groups.as_deref());
-        let (cal_fit, cal) = rest.fit_from(&xp, y.as_ref(), groups, state.clone())?;
+        let (cal_fit, cal) = rest.fit_from(&xp, y, groups, state.clone())?;
         let columns = cal_fit.layout.columns;
         let least = |x: &Mat| x.rows.min(x.cols);
         if rest.items.is_empty() {
@@ -540,9 +550,9 @@ impl Screen {
     }
 
     /// The responses of a regression, a column each.
-    fn responses(&self) -> Option<Mat> {
+    fn responses(&self) -> Option<&Mat> {
         match &self.task {
-            Task::Regression { y, .. } => Some(one_column(y)),
+            Task::Regression { y, .. } => Some(y),
             Task::Classes { .. } => None,
         }
     }
@@ -561,12 +571,7 @@ impl Screen {
         };
         let y = self.responses().map(|y| y.select_rows(train));
         let (fit, train_x) = rest
-            .fit_from(
-                &train_x,
-                y.as_ref(),
-                pick(train).as_deref(),
-                state.clone(),
-            )
+            .fit_from(&train_x, y.as_ref(), pick(train).as_deref(), state.clone())
             .map_err(|e| remap_row(e, train))?;
         let test_x = fit
             .transform_grouped(&test_x, pick(test).as_deref())
@@ -624,10 +629,10 @@ impl Screen {
     }
 
     fn evaluate(&self, p: Prepared) -> PipelineOutcome {
-        let Task::Regression { y, model, .. } = &self.task else {
+        let Task::Regression { y, scale, .. } = &self.task else {
             unreachable!()
         };
-        let n = self.folds.places();
+        let (n, q) = (self.folds.places(), y.cols);
         let mut counts: Vec<CountOutcome> = self
             .components
             .iter()
@@ -641,17 +646,18 @@ impl Screen {
         let Some(max_req) = p.most else {
             return outcome(counts);
         };
-        let paths = (|| -> Result<(Mat, Mat)> {
-            let cal_path = model.fit_predict_all(&p.cal, y, max_req, &p.cal)?;
-            let mut oof = Mat::zeros(max_req, n);
+        // Per count: the predictions of all rows, and of what is held out by place.
+        let paths = (|| -> Result<(Vec<Mat>, Vec<Mat>)> {
+            let cal_path = prediction_path(&p.cal, y, max_req, *scale, &p.cal)?;
+            let mut oof = vec![Mat::zeros(n, q); max_req];
             for f in 0..self.folds.count() {
-                let y_train: Vec<f64> = self.folds.train[f].iter().map(|&i| y[i]).collect();
+                let y_train = y.select_rows(&self.folds.train[f]);
                 let path = self.in_fold(&p.folds, f, |train_x, test_x| {
-                    model.fit_predict_all(train_x, &y_train, max_req, test_x)
+                    prediction_path(train_x, &y_train, max_req, *scale, test_x)
                 })?;
-                for a in 0..max_req {
+                for (held, own) in oof.iter_mut().zip(&path) {
                     for (t, &i) in self.places[f].iter().enumerate() {
-                        oof.data[a * n + i] = path.get(a, t);
+                        held.row_mut(i).copy_from_slice(own.row(t));
                     }
                 }
             }
@@ -660,7 +666,7 @@ impl Screen {
         for (ci, &c) in self.components.iter().enumerate() {
             if p.feasible[ci] {
                 counts[ci] = match &paths {
-                    Ok((cal_path, oof)) => self.score(y, cal_path.row(c - 1), oof.row(c - 1)),
+                    Ok((cal_path, oof)) => self.score(y, &cal_path[c - 1], &oof[c - 1]),
                     Err(e) => failed(e),
                 };
             }
@@ -798,36 +804,56 @@ impl Screen {
         outcome(counts)
     }
 
-    fn score(&self, y: &[f64], pred_cal: &[f64], pred_cv: &[f64]) -> CountOutcome {
-        if pred_cal.iter().chain(pred_cv).any(|v| !v.is_finite()) {
+    fn score(&self, y: &Mat, pred_cal: &Mat, pred_cv: &Mat) -> CountOutcome {
+        if !pred_cal.is_finite() || !pred_cv.is_finite() {
             return failed(&invalid_score());
         }
         // The references and weights of what is held out, by place.
-        let held = |v: &[f64]| self.folds.rows.iter().map(|&i| v[i]).collect::<Vec<f64>>();
-        let y_cv = held(y);
-        let w_cv = self.weights.as_deref().map(held);
-        let metrics = match (&self.weights, &w_cv) {
-            (Some(w), Some(w_cv)) => match weighted((y, pred_cal, w), (&y_cv, pred_cv, w_cv)) {
-                Ok(m) => m,
-                Err(e) => return failed(&e),
-            },
-            _ => unweighted((y, pred_cal), (&y_cv, pred_cv)),
+        let y_cv = y.select_rows(&self.folds.rows);
+        let w_cv: Option<Vec<f64>> = self
+            .weights
+            .as_ref()
+            .map(|w| self.folds.rows.iter().map(|&i| w[i]).collect());
+        let each = (0..y.cols).map(|k| {
+            let (cal, cv) = (
+                (y.column(k), pred_cal.column(k)),
+                (y_cv.column(k), pred_cv.column(k)),
+            );
+            match (&self.weights, &w_cv) {
+                (Some(w), Some(w_cv)) => weighted((&cal.0, &cal.1, w), (&cv.0, &cv.1, w_cv)),
+                _ => Ok(unweighted((&cal.0, &cal.1), (&cv.0, &cv.1))),
+            }
+        });
+        let metrics = match each.collect::<Result<Vec<_>>>() {
+            Ok(each) => mean_metrics(&each, w_cv.is_none()),
+            Err(e) => return failed(&e),
         };
         let fold_rmse = self
             .places
             .iter()
             .map(|places| {
-                let pick = |v: &[f64]| places.iter().map(|&i| v[i]).collect::<Vec<f64>>();
-                let w = w_cv.as_deref().map(pick);
+                let w: Option<Vec<f64>> = w_cv
+                    .as_ref()
+                    .map(|w| places.iter().map(|&i| w[i]).collect());
                 if w.as_ref().is_some_and(|w| !w.iter().any(|v| *v > 0.0)) {
                     return f64::NAN;
                 }
-                moments(&pick(&y_cv), &pick(pred_cv), w.as_deref(), Parts::ERRORS).rms
+                let (truth, own) = (y_cv.select_rows(places), pred_cv.select_rows(places));
+                let rms = |k| {
+                    moments(
+                        &truth.column(k),
+                        &own.column(k),
+                        w.as_deref(),
+                        Parts::ERRORS,
+                    )
+                    .rms
+                };
+                (0..y.cols).map(rms).sum::<f64>() / y.cols as f64
             })
             .collect();
         CountOutcome {
             result: Ok(metrics),
-            oof: Some(pred_cv.to_vec()),
+            oof: Some(pred_cv.data.clone()),
             fold_rmse,
         }
     }
@@ -863,6 +889,35 @@ fn ratio_of(rmsec: f64, rmsecv: f64) -> f64 {
         1.0
     } else {
         f64::INFINITY
+    }
+}
+
+/// The means over the responses of the statistics `each`, and the ratio of the
+/// mean errors. With `defined` R², slope and Syx are of the responses that have
+/// them: a constant reference has none.
+fn mean_metrics(each: &[ScreenMetrics], defined: bool) -> ScreenMetrics {
+    if let [one] = each {
+        return one.clone();
+    }
+    let mean = |of: fn(&ScreenMetrics) -> f64, skip: bool| {
+        let values: Vec<f64> = each
+            .iter()
+            .map(of)
+            .filter(|v| !(skip && v.is_nan()))
+            .collect();
+        values.iter().sum::<f64>() / values.len() as f64
+    };
+    let (rmsec, rmsecv) = (mean(|m| m.rmsec, false), mean(|m| m.rmsecv, false));
+    ScreenMetrics {
+        rmsec,
+        rmsecv,
+        ratio: ratio_of(rmsec, rmsecv),
+        r2_cal: mean(|m| m.r2_cal, defined),
+        r2_cv: mean(|m| m.r2_cv, defined),
+        bias_cv: mean(|m| m.bias_cv, false),
+        sep_cv: mean(|m| m.sep_cv, false),
+        syx_cv: mean(|m| m.syx_cv, defined),
+        slope_cv: mean(|m| m.slope_cv, defined),
     }
 }
 

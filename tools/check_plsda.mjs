@@ -774,6 +774,11 @@ const venetian = { method: "venetian", folds: 5 };
     ["a pls() behind it, before plsda()", () => pw.pipeline(pw.foldPLSSelector({ topK: 5 }), pw.plsda({ components: 2 })), "UNSUPPORTED_PIPELINE", /Use foldPLSSelector with a plsda\(\) as its supportModel/],
     ["one class", () => pw.pipeline(selector, pw.plsda({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer"))), "INVALID_STEP", /patworks:featureSelection:/],
     ["no classes", () => pw.pipeline(selector, pw.plsda({ components: 2 })).fit(pw.datasets.fromJSON(beerJson).role("calibration")), "NO_CLASSES", /./],
+    ["rows of one class", () => pw.pipeline(chooses({ topK: 5 }), pw.simca({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer"))), "INVALID_STEP", /These rows are all of one class, and the PLS-DA behind FoldPLSSelector finds the variables that separate at least two.*InvalidTopK/],
+    ["... with a threshold", () => pw.pipeline(chooses({ threshold: 1 }), pw.simca({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer"))), "INVALID_STEP", /These rows are all of one class.*NoFeaturesSelected/],
+    ['... with "sr"', () => pw.pipeline(chooses({ method: "sr", topK: 5 }), pw.simca({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer"))), "INVALID_STEP", /These rows are all of one class/],
+    ["a supporting model with too many components, which says whose they are", () => pw.pipeline(chooses({ topK: 5 }, 41), pw.plsda({ components: 2 })).fit(cal), "INVALID_STEP", /The supporting model of the selector: .*TooManyComponents/],
+    ["in an interval search, which takes no selector", () => pw.intervalPLSSearch(cal, { width: 10, steps: [selector] }), "INVALID_OPTION", /^The preprocessing of an interval search holds preprocessing steps only/],
     ["more components than rows", () => pw.pipeline(chooses({ topK: 5 }, 41), pw.plsda({ components: 2 })).fit(cal), "INVALID_STEP", /TooManyComponents/],
     ["a plsda() that fills gaps", () => pw.pipeline(pw.foldPLSSelector({ topK: 5, supportModel: pw.plsda({ components: 2, missingX: "em" }) }), pw.plsda({ components: 2 })).fit(cal), "INVALID_STEP", /missingX/],
   ]) {

@@ -10,8 +10,8 @@
 use patworks_core::class_metrics::Labels;
 use patworks_core::cv::CvModel;
 use patworks_core::interval_pls::{
-    interval_pls_search, multi_interval_pls_search, HeldOut, MultiOptions, PathOptions, PathRow,
-    WindowSpec,
+    interval_pls_search, interval_pls_search_several, multi_interval_pls_search,
+    multi_interval_pls_search_several, HeldOut, MultiOptions, PathOptions, PathRow, WindowSpec,
 };
 use patworks_core::json::Value;
 use patworks_core::mt19937::Mt19937;
@@ -326,6 +326,156 @@ fn path_options() -> Vec<PathOptions> {
     list
 }
 
+/// Whether two scores are one but for rounding.
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs()) || a.is_nan() && b.is_nan()
+}
+
+#[test]
+fn one_response_given_twice_is_searched_as_that_one() {
+    let (x, y) = data();
+    let twice = Mat::new(24, 2, y.iter().flat_map(|v| [*v, *v]).collect()).unwrap();
+    let ids: Vec<usize> = (0..24).map(|i| (i * 7) % 5).collect();
+    let folds = || Folds::of_splits(splits_of(&ids), 24).unwrap();
+    let (spec, recipes_) = (windows(), recipes());
+    let same_rows = |a: &[PathRow], b: &[PathRow]| {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(a, b)| {
+                near(a.selection_score, b.selection_score) && a.error_id == b.error_id
+            })
+    };
+    let same_values = |one: &[f64], two: &[f64]| {
+        two.len() == 2 * one.len() && two.iter().enumerate().all(|(k, v)| near(one[k / 2], *v))
+    };
+    for options in path_options() {
+        let held = folds();
+        for by_row in [true, false] {
+            let design = || match by_row {
+                true => HeldOut::FoldIds(&ids),
+                false => HeldOut::Splits(&held),
+            };
+            let one = interval_pls_search(
+                &x,
+                &y,
+                None,
+                None,
+                &spec,
+                &recipes_,
+                None,
+                design(),
+                &options,
+            )
+            .unwrap();
+            let two = interval_pls_search_several(
+                &x,
+                &twice,
+                None,
+                None,
+                &spec,
+                &recipes_,
+                None,
+                design(),
+                &options,
+            )
+            .unwrap();
+            assert!(same_rows(&one.path.rows, &two.path.rows));
+            assert_eq!(
+                (one.best_interval, one.best_components),
+                (two.best_interval, two.best_components)
+            );
+            assert!(same_values(
+                &one.path.best_predictions,
+                &two.path.best_predictions
+            ));
+        }
+        let multi = MultiOptions::default();
+        let one = multi_interval_pls_search(
+            &x,
+            &y,
+            None,
+            None,
+            &spec,
+            &recipes_,
+            None,
+            HeldOut::Splits(&held),
+            &options,
+            &multi,
+        )
+        .unwrap();
+        let two = multi_interval_pls_search_several(
+            &x,
+            &twice,
+            None,
+            None,
+            &spec,
+            &recipes_,
+            None,
+            HeldOut::Splits(&held),
+            &options,
+            &multi,
+        )
+        .unwrap();
+        assert_eq!(one.selected_intervals, two.selected_intervals);
+        assert!(near(one.best_score, two.best_score));
+    }
+    let weights: Vec<f64> = (0..24).map(|i| (i % 3) as f64).collect();
+    for weights in [None, Some(weights)] {
+        let screened = |y: Mat| {
+            let w = weights.clone();
+            let mut s = Screen::new(
+                x.clone(),
+                y,
+                None,
+                folds(),
+                recipes(),
+                vec![1, 3, 7],
+                false,
+                w,
+            )
+            .unwrap();
+            while s.step() {}
+            s
+        };
+        let (one, two) = (
+            screened(Mat::new(24, 1, y.clone()).unwrap()),
+            screened(twice.clone()),
+        );
+        for k in 0..one.num_pipelines() {
+            for (a, b) in one
+                .outcome(k)
+                .unwrap()
+                .counts
+                .iter()
+                .zip(&two.outcome(k).unwrap().counts)
+            {
+                let (m, n) = (a.result.as_ref().unwrap(), b.result.as_ref().unwrap());
+                for (v, w) in [
+                    (m.rmsec, n.rmsec),
+                    (m.rmsecv, n.rmsecv),
+                    (m.ratio, n.ratio),
+                    (m.r2_cal, n.r2_cal),
+                    (m.r2_cv, n.r2_cv),
+                    (m.sep_cv, n.sep_cv),
+                    (m.syx_cv, n.syx_cv),
+                    (m.slope_cv, n.slope_cv),
+                ] {
+                    assert!(near(v, w), "{v} {w}");
+                }
+                assert!((m.bias_cv - n.bias_cv).abs() <= 1e-12);
+                assert!(same_values(
+                    a.oof.as_ref().unwrap(),
+                    b.oof.as_ref().unwrap()
+                ));
+                assert!(a
+                    .fold_rmse
+                    .iter()
+                    .zip(&b.fold_rmse)
+                    .all(|(v, w)| near(*v, *w)));
+            }
+        }
+    }
+}
+
 #[test]
 fn interval_searches_on_a_partition_as_splits_give_the_bits_of_its_fold_ids() {
     let (x, y) = data();
@@ -449,7 +599,8 @@ fn screens_on_a_partition_as_splits_predict_the_bits_of_its_fold_ids() {
     let near = |a: f64, b: f64| assert!((a - b).abs() <= 1e-14 || a.is_nan() && b.is_nan());
     for weights in [None, Some(weights)] {
         let values = |folds| {
-            let (x, y, w) = (x.clone(), y.clone(), weights.clone());
+            let y = Mat::new(24, 1, y.clone()).unwrap();
+            let (x, w) = (x.clone(), weights.clone());
             let mut s = Screen::new(x, y, None, folds, recipes(), vec![1, 3, 7], false, w).unwrap();
             while s.step() {}
             s
