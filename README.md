@@ -13013,8 +13013,12 @@ identifiers. Indices and fold numbers are 0-based.
   - `screenPLS` and `screenPLSDA` report no variables for a pipeline that
     computes features; PATworks reports all of them when the number of features
     happens to equal the number of variables.
-  - `pca()` with `missingX: "em"` or solver "randomized" is no step yet, and
-    composites are refused in the views of `sport()`.
+  - `pca()` with `missingX: "em"` is no step, as the steps around it take
+    complete spectra: `pcaImputerStep()` with the same number of components
+    before `pca()` fills the gaps the same way (scores 1e-6 apart on beer with
+    14 gaps). Composites are refused in the views of `sport()`, and steps of the
+    families from wave 12 on in their branches: the engine fits a composite in
+    one piece, and these steps between its pieces.
 - **screenPLSDA** takes the folds of `screenPLS` and stratified ones, or
   `splits`, and no `Metadata`, `NJobs`, inspector or plots. A step
   that learns from a numeric response stops the screen before the first fit, also
@@ -13041,8 +13045,9 @@ identifiers. Indices and fold numbers are 0-based.
     chosen algorithm to 2e-14 with 2 components and 1.4e-12 with 12
     (`tools/check_contract.mjs` holds the first to 1e-12). A selector
     step's `supportModel` takes algorithm 1 only.
-  - `pw.pca()` has no Solver "randomized" (it draws from MATLAB's `randn`
-    stream), and as a pipeline step it has no `missingX: "em"`. "covariance_eigh" takes the
+  - `pw.pca()` has no Solver "randomized": "auto" does the same work, the
+    leading components alone, with a bound on the error and an exact fall-back,
+    and without random numbers in the result. As a pipeline step it has no `missingX: "em"`. "covariance_eigh" takes the
     eigenvectors from the SVD of X'X/(n−1): eigenvalues at rounding level
     are their magnitudes where MATLAB clips negative rounding to 0 (only
     the noise variance and components beyond the rank see it).
@@ -13137,7 +13142,8 @@ identifiers. Indices and fold numbers are 0-based.
     `warnings`, and so is a group with scans in more than one role.
   - PATworks returns ten matrices as large as the spectra. Here `changes`
     lists the flagged channels, and `inspect(row)` computes one scan.
-    `Aggregate` (the median of the raw scans of a group) is not ported.
+    `Aggregate` (the median of the raw scans of a group) is
+    `scans.average({ by, statistic: "median" })` here.
   - `XAxis` is the dataset's own axis and is refused as an option. Positions
     count from 0; `Points` is the function `points()`.
   - Table input is a dataset; `estimateDetectorNoise` also takes rows or

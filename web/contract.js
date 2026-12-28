@@ -523,9 +523,9 @@ export const REFUSALS = {
     id: "MATLAB:validators:mustBeFinite",
     reason: "missing",
     applies: (s) => s.item === "pca" && s.missing === "em",
-    message: () => `pca() with missingX: "em" cannot be a step yet: the steps before and after it take complete spectra only. Fill the gaps in the first step (fittedImputerStep), or fit it on its own with pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)`,
+    message: () => `pca() with missingX: "em" is no step: the steps before and after it take complete spectra only. Put pcaImputerStep() with the same number of components first, which fills the gaps in the same way, and then pca() without missingX; or fill them by a simple rule, with fittedImputerStep(). On its own it is pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)`,
     upstream: false,
-    opens: "A3",
+    opens: null,
   },
 
   /** A plsda() fitted on numbers would take every value for a class; PATworks refuses those that are no whole numbers. */
@@ -567,8 +567,8 @@ export const REFUSALS = {
   },
 
   // ---- raised by the engine in the fit
-  /** domainInvariantPls applies its steps to the target spectra without their groups. */
-  groupsInTarget: { code: "INVALID_STEP", id: null, reason: "rows", applies: (s) => s.rows.some((f) => f.at === "fit+predict"), message: () => "Provide one known group ID per row (groups). (patworks:preprocessing:MissingGroupLabels)", upstream: false, opens: "A5", by: "engine" },
+  /** domainInvariantPls applies its steps to the target spectra without their groups, which by default would have to be groups of the source. */
+  groupsInTarget: { code: "INVALID_STEP", id: null, reason: "rows", applies: (s) => s.rows.some((f) => f.at === "fit+predict"), message: (s, _, where) => `${s.as} with mode "within" does not get the groups of the target spectra in ${where}. Take mode "centroid", or centre each dataset first, with pw.groupCenter(). (patworks:preprocessing:MissingGroupLabels)`, upstream: false, opens: null },
   noResponseInPca: { code: "INVALID_STEP", id: "patworks:preprocessing:MissingResponse", reason: "no-response", applies: (s) => s.response === "numeric", message: () => "This projection requires calibration responses Y. (patworks:preprocessing:MissingResponse)", upstream: true, opens: null, by: "engine" },
   /** The library is on the wavelengths. The engine compares widths, which a composite can leave as they were. */
   libraryAfterFeatures: {
@@ -759,7 +759,7 @@ export const REFUSALS = {
     ...unsupported,
     reason: "family",
     applies: (s, _, branch) => isLater(s) && branch !== "",
-    message: (s, _, __, other) => `${s.as} does not run in a branch of columnTransformer() or featureUnion() yet: put it before or after that step.${withGroups(other)}`,
+    message: (s, _, __, other) => `${s.as} does not run in a branch of columnTransformer() or featureUnion(), which the engine fits in one piece: put it before or after that step.${withGroups(other)}`,
     upstream: false,
     opens: null,
   },

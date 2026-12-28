@@ -17065,7 +17065,7 @@ function pcaOptions(options) {
   for (const key of ["whiten", "storeCovariance"]) {
     if (typeof o[key] !== "boolean") throw modelsFail("MATLAB:validators:mustBeA", `${key} of pca() must be true or false; got ${shown(o[key])}.`);
   }
-  if (o.solver === "randomized") throw modelsFail("MATLAB:validators:mustBeMember", 'Solver "randomized" is not ported (it draws from MATLAB\'s randn stream); use "full", "covariance_eigh" or "auto".');
+  if (o.solver === "randomized") throw modelsFail("MATLAB:validators:mustBeMember", 'Solver "randomized" is left out: "auto" does its work, the leading components alone, with a bound on the error and without random numbers. Use that, "full" or "covariance_eigh".');
   if (!PCA_SOLVERS.includes(o.solver)) throw modelsFail("MATLAB:validators:mustBeMember", `solver of pca() must be one of ${PCA_SOLVERS.join(", ")}; got ${shown(o.solver)}.`);
   checkEmOptions("pca()", o);
   return Object.freeze(o);
