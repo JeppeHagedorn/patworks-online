@@ -1933,7 +1933,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       try {
         design = await makeSplits(data, options);
       } catch (error) {
-        if (error instanceof PatworksError && error.details?.id) throw new PatworksError(error.code, `Inner design: ${error.message}`, error.details);
+        const wayOut = inner.folds > units && /^NumFolds cannot exceed/.test(error?.message) ? ` This training part has ${units} ${train.groups ? "groups" : "rows"}: give the number as numInnerFolds in place of folds in inner, and at most that many are made.` : "";
+        if (error instanceof PatworksError && error.details?.id) throw new PatworksError(error.code, `Inner design: ${error.message.replace(/ \([\w:]+\)$/, (id) => wayOut + id)}`, error.details);
         throw error;
       }
       const placed = (list) => list.map((k) => places[k]);

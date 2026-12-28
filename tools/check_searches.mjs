@@ -1323,7 +1323,7 @@ console.log("\nnestedValidate: inner designs\n");
     check("... as many as numInnerFolds, and no more than there are groups", (await dealt({ inner: { method: "kfold" } })).every((ids) => new Set(ids).size === 3) && (await dealt({ inner: { method: "kfold" }, numInnerFolds: 9 })).every((ids) => new Set(ids).size === 6));
     check("... and by default one group at a time, as before", textOf(await dealt({})) === textOf(await dealt({ inner: { method: "groups" } })) && (await dealt({})).every((ids) => new Set(ids).size === 6));
     const many = await refusal(() => dealt({ inner: { method: "venetian", folds: 7 } }));
-    check("... more folds than groups are refused", /^INVALID_SPLIT patworks:modelSelection:InvalidSplitSettings: Inner design: /.test(many), many);
+    check("... more folds than groups are refused, with the option that takes as many as there are (tried above)", /^INVALID_SPLIT patworks:modelSelection:InvalidSplitSettings: Inner design: .* This training part has 6 groups: give the number as numInnerFolds in place of folds in inner,/.test(many), many);
   }
 
   // Classifiers in windows, and a search that takes no such design.
