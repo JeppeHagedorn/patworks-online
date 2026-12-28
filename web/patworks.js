@@ -20794,5 +20794,6 @@ export const plots = Object.freeze({
   pipeline: (...args) => viaPart(plotPart, "pipeline", args, false),
   shapley: (...args) => viaPart(plotPart, "shapley", args, false),
   effects: (...args) => viaPart(plotPart, "effects", args, false),
+  embedding: (...args) => viaPart(plotPart, "embedding", args, false),
 });
 // ============================================================ end of plots

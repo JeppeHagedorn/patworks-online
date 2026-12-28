@@ -32,5 +32,6 @@
  "flow chart": ["pipeline"],
  "shap plot": ["shapley+plotImportance"],
  "waterfall": ["shapley+plotImportance"],
- "ice curves": ["effects"]
+ "ice curves": ["effects"],
+ "umap plot": ["embedding"]
 }

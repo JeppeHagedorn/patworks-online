@@ -6159,6 +6159,7 @@ plot(await pw.plots.preprocessing(model, beer, { colorBy: "role" }));        // 
 plot(await pw.plots.pipeline(model, cal, { predictions: cv }));              // the steps as boxes, with the errors
 plot(await pw.plots.shapley(parts, cal, { view: "sample", sample: "C3" }));  // what each band adds to one prediction
 plot(await pw.plots.effects([pdp, ale], cal));                               // the prediction over one variable
+plot(await pw.plots.embedding(await pw.umap().fit(cal), beer.role("test"), { showReference: true }));    // new samples on a map
 ```
 
 PATworks' plots (`patworks.plot`, `patworks.plotting`), one after the other: the

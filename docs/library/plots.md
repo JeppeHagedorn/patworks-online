@@ -865,6 +865,40 @@ const change = (curve) => (curve.at(-1) - curve[0]).toPrecision(3);
 print(`from the lowest to the highest value at ${cal.axis[at]}: PDP ${change(pdp.partialDependence)}, ALE ${change(ale.effects)}`);
 ```
 
+## embedding
+
+- Title: figure of a map of the samples
+- Stage: explore
+- Purpose: Draws the samples on a map of umap or tsne, coloured by what you name, with new samples on it, and says whether neighbours are alike.
+- Use it when: You made a map and want to see which samples lie together, and whether that goes with the class, the batch or the reference value. The line below says how many of the nearest are of the same class, and how many would be by chance: far above it, the spectra tell the classes apart. Colour by batch too: where the batches lie apart, the day or the instrument shows in the spectra. umap() also puts new samples on the map, with the old ones in grey.
+- Not when: You read distances: how far groups lie apart, how large and how dense they are says nothing, and another seed moves them. Only who is beside whom counts, and trustworthiness says how far that is kept. A new sample always gets a place beside something, also when it is like nothing: judge outliers by T² and Q. A map is no classifier, and looks well apart sooner than a model on new samples is.
+- Also called: umap plot, t-sne plot, tsne plot, map of samples, clusters, neighbourhood purity, figure, chart
+- Needs: nothing
+- Compare with: UMAP, TSNE, trustworthiness, scores+ScoresPlot+addConfidenceEllipse
+- Evidence: plots_patworks.json#later.embedding; plots_reference.json#map
+- Time: 5 s
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| components | Which two coordinates of the map | | [1, 2] | [1, 2] |
+| colorBy | "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample | | none | "class" or "group" |
+| neighbors | How many of the nearest samples are asked for their group. Groups only: with colours on a scale nothing is counted | samples | 5 | 5 |
+| showReference | true draws the samples that the map was made from in grey behind new ones | | false | true for new samples |
+
+<!-- expect: \d+(\.\d+)? % of the 5 nearest are in the same half, \d+(\.\d+)? % by chance -->
+```js
+// A map of the spectra after SNV. Do samples with high values lie among their own?
+const own = (list) => list.filter(Number.isFinite).sort((a, b) => a - b);
+const values = Array.from(cal.y.some(Number.isFinite) ? cal.y : cal.ids.map((_, i) => cal.X[i * cal.cols]));
+const middle = own(values)[Math.floor(own(values).length / 2)];
+const half = values.map((v) => (v >= middle ? "high" : "low"));
+const map = await pw.fitSteps([pw.snv(), pw.umap({ numNeighbors: Math.min(10, cal.rows - 1) })], cal);
+const figure = await pw.plots.embedding(map, cal, { colorBy: half });
+plot(figure);
+const { purity, chancePurity, numNeighbors } = figure.info;
+print(`${(100 * purity).toFixed(0)} % of the ${numNeighbors} nearest are in the same half, ${(100 * chancePurity).toFixed(0)} % by chance`);
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

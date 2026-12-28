@@ -3916,12 +3916,173 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
+  /** Samples among which embedding() looks for the nearest: every pair is measured. */
+  const PAIRED = 20000;
+
+  /**
+   * The share of the `count` nearest points of each point (Euclidean, not
+   * itself; of equally near ones the first) that have its group, NaN for a
+   * point without a group, which is no neighbour either: { shares, count }.
+   */
+  function neighbourPurity(x, y, groups, count) {
+    const there = groups.flatMap((group, i) => (group === null ? [] : [i]));
+    const k = Math.min(count, there.length - 1);
+    const shares = new Float64Array(groups.length).fill(NaN);
+    if (k < 1) return { shares, count: NaN };
+    const [far, who] = [new Float64Array(k), new Int32Array(k)];
+    for (const i of there) {
+      far.fill(Infinity);
+      for (const j of there) {
+        if (j === i) continue;
+        const d = (x[j] - x[i]) ** 2 + (y[j] - y[i]) ** 2;
+        if (!(d < far[k - 1])) continue;
+        let at = k - 1;
+        for (; at > 0 && far[at - 1] > d; at--) (far[at] = far[at - 1]), (who[at] = who[at - 1]);
+        far[at] = d;
+        who[at] = j;
+      }
+      let alike = 0;
+      for (const j of who) alike += groups[j] === groups[i];
+      shares[i] = alike / k;
+    }
+    return { shares, count: k };
+  }
+
+  /**
+   * embedding(map, dataset, { components, colorBy, neighbors, showReference,
+   * title, subtitle }): the samples on a map of pw.tsne() or pw.umap()
+   * (patworks.plot.embedding). `map`: the fitted map, pw.fitSteps() of steps
+   * that end with umap(), or coordinates (what transform() of a map gives, or
+   * { X, rows, cols }). Without a dataset, the samples it was made from. A
+   * dataset is placed on it: the samples of the map where they are, others only
+   * by umap(). `showReference: true` draws the samples of the map in grey
+   * behind new ones. Coloured by groups, it says how many of the `neighbors`
+   * (5) nearest on the map are of the same group, and how many would be by
+   * chance.
+   */
+  async function embedding(map, data, given) {
+    const name = "plots.embedding()";
+    const [rowsGiven, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["components", "colorBy", "neighbors", "showReference", "title", "subtitle"]);
+    const { components, colorBy, neighbors = 5, showReference = false } = options;
+    if (!Number.isInteger(neighbors) || neighbors < 1) throw refuse("INVALID_OPTION", `neighbors of ${name} is a whole number from 1; got ${shown(neighbors)}.`);
+    if (typeof showReference !== "boolean") throw refuse("INVALID_OPTION", `showReference of ${name} must be true or false; got ${shown(showReference)}.`);
+    const id = "patworks:plot:EmbeddingModel";
+    awaited(name, map, "map", id);
+    const takes = `${name} takes a fitted map (await pw.umap().fit(data), await pw.tsne(data)), pw.fitSteps() of steps that end with umap(), or coordinates`;
+    if (typeof map?.fit === "function" || typeof map?.op === "string") throw refuse("NOT_FITTED", `${takes}; this one is not fitted.`, id);
+    const dataset = optionalData(name, rowsGiven);
+    const last = isList(map?.steps) ? map.steps.at(-1) : null;
+    const plain = isObject(map) && !last ? (isList(map.scores) && map.columns > 0 ? { X: map.scores, cols: map.columns, ids: map.ids } : isList(map.X) && map.cols > 0 && !(map instanceof Dataset) ? { X: map.X, cols: map.cols, ids: map.ids ?? map.labels } : null) : Array.isArray(map) && map.length && map.every((row) => isList(row) && row.length === map[0].length) ? { X: Float64Array.from({ length: map.length * map[0].length }, (_, i) => map[Math.floor(i / map[0].length)][i % map[0].length]), cols: map[0].length } : null;
+    if (!plain && !["UMAP", "TSNE"].includes(last?.op)) throw refuse("UNSUPPORTED_MODEL", `${takes}; got ${last ? `what ends with ${last.op}` : gotten(map)}.`, id);
+
+    let [coordinates, cols, ids, trained] = [null, 0, null, false];
+    let reference = null;
+    const notes = [];
+    if (plain) {
+      if (plain.cols < 2 || !plain.X.length || plain.X.length % plain.cols || !Array.prototype.every.call(plain.X, Number.isFinite)) throw refuse("INVALID_OPTION", `Coordinates of ${name} are a row for each sample with at least two finite numbers.`, "patworks:plot:Embedding");
+      if (showReference) throw refuse("INVALID_OPTION", `showReference of ${name} needs the fitted map; coordinates alone do not say what it was made from.`, "patworks:plot:Reference");
+      [coordinates, cols] = [plain.X, plain.cols];
+      const rows = coordinates.length / cols;
+      if (dataset && dataset.rows !== rows) throw refuse("SHAPE_MISMATCH", `The dataset given to ${name} has ${counted(dataset.rows, "sample")}, and the map ${rows}.`, "patworks:plot:Data");
+      const other = dataset && plain.ids ? dataset.ids.findIndex((one, i) => one !== plain.ids[i]) : -1;
+      if (other >= 0) throw refuse("SHAPE_MISMATCH", `The dataset given to ${name} is not that of the coordinates: sample ${other + 1} is ${dataset.ids[other]}, and ${plain.ids[other]} on the map.`, "patworks:plot:Data");
+      ids = dataset?.ids ?? plain.ids ?? Array.from({ length: rows }, (_, i) => String(i + 1));
+    } else {
+      cols = last.numComponents;
+      const own = map.embedding ?? map.stepDetails?.at(-1)?.embedding;
+      if (!own) throw refuse("STALE_HANDLE", `The map given to ${name} was disposed.`, id);
+      const known = Float64Array.from(own);
+      if (dataset) {
+        let found;
+        try {
+          found = await map.transform(dataset);
+        } catch (error) {
+          if (!/TransductiveEmbedding/.test(error?.message)) throw error;
+          throw refuse("UNSUPPORTED_MODEL", "t-SNE has no place for new samples: give the data it was made from, or none. umap() places new ones.", "patworks:plot:Transductive");
+        }
+        coordinates = found.scores ?? found.X;
+        ids = dataset.ids;
+        // (The engine gives the samples of the map their own places, to the last bit.)
+        trained = coordinates.length === known.length && coordinates.every((v, i) => v === known[i]);
+        if (!trained && showReference) reference = known;
+      } else [coordinates, ids, trained] = [known, map.trainIds, true];
+      notes.push(...(map.warnings ?? []));
+    }
+    const pair = pairOf(name, components, cols);
+    const rows = ids.length;
+    const all = ids.map((_, i) => i);
+    const place = (from, c) => Float64Array.from({ length: from.length / cols }, (_, i) => from[i * cols + c - 1]);
+    const [x, y] = pair.map((c) => place(coordinates, c));
+    const method = plain ? "Embedding" : last.op === "UMAP" ? "UMAP" : "t-SNE";
+    if (!dataset && typeof colorBy === "string") throw refuse("INVALID_OPTION", `colorBy: ${shown(colorBy)} of ${name} is a column of the samples: give them as the second argument, embedding(map, cal, { colorBy }).`, "patworks:plot:ColorBy");
+    const colour = colouring(name, dataset ?? { rows }, colorBy);
+    const styles = stylesOf(colour.groups);
+    const heading = headings(name, options, { title: `${method} map` });
+
+    // Of how many groups the neighbours are; a sample without one counts nowhere.
+    let [purity, chance, near] = [NaN, NaN, null];
+    if (colour.groups.filter((group) => group !== MISSING).length > 1) {
+      const labelled = colour.values.map((group, i) => (colour.missing[i] ? null : group));
+      const sizes = colour.groups.map((group) => labelled.reduce((total, one) => total + (one === group), 0));
+      const m = sum(sizes);
+      if (m > PAIRED) notes.push(`How many neighbours are of the same group is counted for up to ${PAIRED} samples.`);
+      else {
+        near = neighbourPurity(x, y, labelled, neighbors);
+        purity = sum(near.shares.filter(Number.isFinite)) / m;
+        chance = sum(sizes.map((size) => size * (size - 1))) / (m * (m - 1));
+      }
+    }
+    const rowsOf = colour.kind === "categorical" ? colour.groups.map((group) => all.filter((i) => colour.values[i] === group)) : [all];
+    const chosen = spread(rowsOf, POINTS.most - (reference ? Math.min(reference.length / cols, POINTS.most / 2) : 0));
+    const pick = (list) => Float64Array.from(chosen, (i) => list[i]);
+    const { fields, scale, legend } = pointColours(colour, styles, chosen);
+    const marks = [];
+    let behind = null;
+    if (reference) {
+      const some = someOfMany(reference.length / cols, POINTS.most / 2);
+      behind = pair.map((c) => place(reference, c));
+      marks.push({ mark: "points", x: Float64Array.from(some, (i) => behind[0][i]), y: Float64Array.from(some, (i) => behind[1][i]), colour: "missing", thin: true, names: some.map((i) => map.trainIds[i]), rows: some, table: 1 });
+      legend.unshift({ label: "Samples of the map", colour: "missing", shape: "circle" });
+      if (colour.kind === "none") legend.push({ label: "New samples", colour: 1, shape: "circle" });
+    }
+    marks.push({ mark: "points", x: pick(x), y: pick(y), names: chosen.map((i) => ids[i]), rows: chosen, ...fields });
+    if (chosen.length < rows) notes.push(`${chosen.length} of ${rows} samples are drawn, evenly spread; the table has all.`);
+    if (colour.missing?.every(Boolean)) notes.push("No sample has a value to colour it by.");
+    const labels = pair.map((c) => `${method} ${c}`);
+    const settings = plain ? {} : last.op === "UMAP" ? { numNeighbors: last.numNeighbors, minDist: last.minDist } : { perplexity: last.perplexity, klDivergence: map.klDivergence };
+    const about = plain ? [] : last.op === "UMAP" ? [`${last.numNeighbors} neighbours`, `min dist ${numberText(last.minDist)}`] : [`perplexity ${numberText(last.perplexity)}`, ...(Number.isFinite(map.klDivergence) ? [`KL ${numberText(map.klDivergence)}`] : [])];
+    const before = plain ? [] : map.steps.slice(0, -1).map(stepText);
+    const word = (colour.label || "group").toLowerCase();
+    const alike = near ? `${near.count} nearest on the map: ${numberText(100 * purity)} % of the same ${word}, ${numberText(100 * chance)} % by chance` : "";
+    return {
+      figure: FORM,
+      kind: "embedding",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [method, ...about, ...(before.length ? [before.join(" + ")] : []), dataset ? `${!plain && !trained ? "new samples: " : ""}${describeData(dataset)}` : `${plain ? "" : "the samples of the map, "}n = ${rows}`].join("  ·  "),
+      panels: [{
+        height: 420,
+        x: { label: labels[0], domain: roomy(rangeOf(x, behind?.[0] ?? [])) },
+        y: { label: labels[1], domain: roomy(rangeOf(y, behind?.[1] ?? [])) },
+        ...(scale && { scale }),
+        marks,
+      }],
+      legend,
+      ...(near && { card: [alike] }),
+      ...(notes.length && { note: notes.join(" ") }),
+      says: `A map of ${counted(rows, "sample")}${reference ? ` among the ${reference.length / cols} it was made from` : ""}${colouredBy(colour)}, where neighbours have similar spectra${near ? `. Of the ${alike}` : ""}.`,
+      tables: [{ name: "Map", columns: [{ name: "Sample", values: ids.slice() }, { name: labels[0], values: x }, { name: labels[1], values: y }, ...colourColumns(colour), ...(near ? [{ name: "Neighbours alike", values: near.shares }] : []), ...(chosen.length < rows ? [{ name: "Drawn", values: ((picked) => all.map((i) => picked.has(i)))(new Set(chosen)), quiet: true }] : [])] },
+        ...(behind ? [{ name: "Samples of the map", columns: [{ name: "Sample", values: map.trainIds.slice() }, { name: labels[0], values: behind[0] }, { name: labels[1], values: behind[1] }] }] : [])],
+      info: { method, components: pair, settings, isTraining: trained, numNeighbors: near ? near.count : NaN, purity, chancePurity: chance, colorKind: colour.kind },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
     splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, preprocessing, pipeline: pipelineFigure,
-    shapley, effects,
+    shapley, effects, embedding,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

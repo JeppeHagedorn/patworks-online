@@ -2323,6 +2323,55 @@ console.log(`\nplots.effects(): PATworks' own tests\n`);
   await refusedAs("too many variables, and what is no effect", [[() => draw([pdp, sixth, other]), "patworks:plot:Features"], [() => draw({ a: 1 }), "patworks:plot:EffectsResult"], [() => draw([]), "patworks:plot:EffectsResult"], [() => draw(pdp, d.window(1100, 1200)), "patworks:plot:Data"], [() => draw([pdp, pw.partialDependence(f, d)]), "patworks:plot:EffectsResult", /write await/]]);
 }
 
+console.log(`\nplots.embedding(): PATworks' own tests, and NumPy\n`);
+{
+  const { X, axis, classes, chance, absTol } = later.embedding;
+  const { embedding: draw } = pw.plots;
+  const d = spectraOf(X, axis, { ids: X.map((_, i) => `K${i + 1}`), classes });
+  const options = { numNeighbors: 5, maxIterations: 60, transformEpochs: 20, seed: 3 };
+  const umap = await pw.umap(options).fit(d);
+  const at = (flat, c) => Float64Array.from({ length: flat.length / 2 }, (_, i) => flat[2 * i + c]);
+  const figure = await draw(umap, d, { colorBy: "class" });
+  sound("a map coloured by class", figure);
+  const [table] = figure.tables;
+  is("the samples of the map where they are", [figure.info.isTraining, same(column(table, "UMAP 1"), at(umap.embedding, 0)), same(column(table, "UMAP 2"), at(umap.embedding, 1)), column(table, "Sample"), /5 neighbours.*min dist 0\.1/.test(figure.subtitle), figure.info.settings, figure.legend.length], [true, true, true, d.ids, true, { numNeighbors: 5, minDist: 0.1 }, 3]);
+  /** Every distance sorted: the way of PATworks' test. */
+  const brute = (points, groups, k) => points.map((p, i) => points.map((q, j) => [Math.hypot(p[0] - q[0], p[1] - q[1]), j]).filter(([, j]) => j !== i).sort(([a, i1], [b, j1]) => a - b || i1 - j1).slice(0, k).filter(([, j]) => groups[j] === groups[i]).length / k);
+  const expected = brute(matrixOf(umap.embedding, 2), classes, 5);
+  within("the neighbours of the same class, every distance sorted", Math.max(apart(column(table, "Neighbours alike"), expected), Math.abs(figure.info.purity - expected.reduce((a, b) => a + b, 0) / 30), Math.abs(figure.info.chancePurity - chance)), absTol);
+  check("... stand under the figure, with chance", /^5 nearest on the map: \S+ % of the same class, 31 % by chance$/.test(figure.card[0]), figure.card[0]);
+  const coordinates = await umap.transform(d);
+  const plain = await draw(coordinates, d, { colorBy: "class" });
+  sound("coordinates alone", plain);
+  is("the same from its coordinates, in every form", [plain.panels[0].x.label, plain.info.purity, plain.info.isTraining, ...(await Promise.all([{ X: umap.embedding, rows: 30, cols: 2 }, matrixOf(umap.embedding, 2)].map((one) => draw(one, d, { colorBy: "class" })))).map(({ info }) => info.purity)], ["Embedding 1", figure.info.purity, false, figure.info.purity, figure.info.purity]);
+  const free = await draw(umap, { colorBy: X.map((_, i) => i / 7) });
+  sound("without data", free);
+  is("without data the samples it was made from, on a scale", [free.info.isTraining, free.info.colorKind, free.info.purity, /the samples of the map, n = 30/.test(free.subtitle)], [true, "continuous", NaN, true]);
+  const { points, groups, neighbors, shares, purity, chance: byChance } = reference.map;
+  const made = await draw({ X: Float64Array.from(points.flat()), rows: 60, cols: 2 }, { colorBy: groups, neighbors });
+  sound("samples without a group", made);
+  within("against NumPy, samples without a group left out", Math.max(...Array.from(column(made.tables[0], "Neighbours alike"), (v, i) => (shares[i] === null ? (Number.isNaN(v) ? 0 : 1) : Math.abs(v - shares[i]))), Math.abs(made.info.purity - purity), Math.abs(made.info.chancePurity - byChance)), 1e-12);
+  is("of three samples each has two others", (await draw([[0, 0], [1, 0], [0, 2]], { colorBy: ["a", "a", "b"] })).info.numNeighbors, 2);
+
+  const fresh = d.take([0, 1, 2, 3]);
+  const shifted = new pw.Dataset({ ...fresh, X: fresh.X.map((v) => v + 0.01), ids: ["n1", "n2", "n3", "n4"] });
+  const placed = await draw(umap, shifted, { showReference: true });
+  sound("new samples", placed);
+  const [behind, before] = marksOf(placed, "points");
+  is("new samples where umap() puts them, among those of the map", [placed.info.isTraining, same(column(placed.tables[0], "UMAP 1"), at((await umap.transform(shifted)).scores, 0)), same(column(placed.tables[1], "UMAP 2"), at(umap.embedding, 1)), behind.x.length, before.x.length, labels(placed), /new samples/.test(placed.subtitle)], [false, true, true, 30, 4, ["Samples of the map", "New samples"], true]);
+  const chain = await pw.fitSteps([pw.meanCenter(), pw.umap(options)], d);
+  const piped = await draw(chain, d);
+  sound("behind steps", piped);
+  is("behind other steps the samples of the map are known too", [piped.info.isTraining, /MC/.test(piped.subtitle), same(column(piped.tables[0], "UMAP 1"), at(chain.stepDetails.at(-1).embedding, 0)), (await draw(chain)).info.isTraining], [true, true, true, true]);
+  const tsne = await pw.tsne(d, { perplexity: 5, maxIterations: 200, exaggerationIterations: 50, learningRate: 50, seed: 3 });
+  const other = await draw(tsne, d, { colorBy: "class" });
+  sound("t-SNE", other);
+  is("t-SNE", [other.panels[0].x.label, same(column(other.tables[0], "t-SNE 2"), at(tsne.embedding, 1)), other.info.settings.perplexity, /perplexity 5/.test(other.subtitle)], ["t-SNE 1", true, 5, true]);
+  const pca = await pw.pca({ numComponents: 2 }).fit(d);
+  await refusedAs("new samples on a t-SNE, and what is no map", [[() => draw(tsne, d.take([0, 1, 2, 3, 4])), "patworks:plot:Transductive"], [() => draw(tsne, { components: [1, 3] }), "patworks:plot:Components"], [() => draw(pca), "patworks:plot:EmbeddingModel"], [() => draw(pw.umap()), "patworks:plot:EmbeddingModel"], [() => draw(pw.umap(options).fit(d)), "patworks:plot:EmbeddingModel", /write await/], [() => draw([[0], [0], [1]]), "patworks:plot:Embedding"], [() => draw([[0, 0], [1, 1]], d), "patworks:plot:Data"], [() => draw([[0, 0], [1, 1]], { showReference: true }), "patworks:plot:Reference"], [() => draw(umap, { colorBy: "class" }), "patworks:plot:ColorBy"]]);
+  check("a map that was made of other samples is told from its coordinates", /patworks:plot:Data/.test(await refusal(() => draw(coordinates, d.take([...Array(30).keys()].reverse())))));
+}
+
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 await called("plots.stability(): the arguments of a call", (d) => pw.plots.stability(shares, d, { threshold: 0.7 }), { data: cal });
 await called("plots.regions(): the arguments of a call", (d) => pw.plots.regions(shares.map((v) => v > 0.7), d), { data: cal });
@@ -2345,6 +2394,8 @@ const parts = await pw.permutationShapley(ofBeer, cal.take([0, 1, 2]), cal.take(
 await called("plots.shapley(): the arguments of a call", (d) => pw.plots.shapley(parts, d, { view: "sample", sample: 2 }), { data: cal });
 const effect = await pw.partialDependence(ofBeer, cal, { feature: 200, numGridPoints: 4 });
 await called("plots.effects(): the arguments of a call", (d) => pw.plots.effects([effect], d), { data: cal });
+const mapped = await pw.umap({ numNeighbors: 4, maxIterations: 10 }).fit(cal);
+await called("plots.embedding(): the arguments of a call", (d) => pw.plots.embedding(mapped, d, { colorBy: Array.from(cal.y, (v) => (v > 11 ? "strong" : "light")) }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2419,8 +2470,10 @@ await called("plots.effects(): the arguments of a call", (d) => pw.plots.effects
     "pipeline(model, data)": () => pw.plots.pipeline(ofBeer, cal, { predictions: cv }),
     "shapley(result, data)": () => pw.plots.shapley(parts, cal),
     "effects(result, data)": () => pw.plots.effects(effect, cal),
+    "embedding(map)": () => pw.plots.embedding(mapped),
+    "embedding(map, data)": () => pw.plots.embedding(mapped, cal, { colorBy: "response" }),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts, effect]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts, effect, mapped.embedding, mapped.trainIds]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {
