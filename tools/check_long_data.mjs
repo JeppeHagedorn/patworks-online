@@ -372,8 +372,8 @@ const SHORT = {
     "sets.slice(0, LIMITS.card - 1).map(({ set, correlation, rmse, n: count }) => `${set}: r ${numberText(correlation)} · RMSE of u ${numberText(rmse)} · n = ${count}`)": "at most three lines of a card",
   },
   "figure.js": {
-    ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", '(m.text ? ["text"] : [])': "one word", '(m.strong ? ["strong"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
-    "ticks.map(Math.abs)": "the ticks of an axis", 'this.ticks("y").map(({ text }) => c.measureText(text).width)': "the ticks of an axis", over: "the ticks of an axis",
+    ends: "the two ends of a line", '(Array.isArray(m.shape) ? ["shape"] : [])': "one word", '(m.strong ? ["strong"] : [])': "one word", "row.map(({ height }) => height)": "the panels beside each other",
+    "names.map((name) => c.measureText(name).width)": "the names under an axis", "ticks.map(Math.abs)": "the ticks of an axis", 'this.ticks("y").map(({ text }) => c.measureText(text).width)': "the ticks of an axis", over: "the ticks of an axis",
     '(name ? [element("div", "tip-title", name)] : [])': "one part", panels: "at most 12 panels", "tables.map((table) => tableOf(table, tables.length > 1))": "the tables of a figure",
     'told.map(([label, value, whole = true]) => { const line = element("div", "tip-row"); line.append(element("span", "", label), element("strong", whole ? "number" : "", value)); return line; })': "the columns of a table beside its wide part",
   },
