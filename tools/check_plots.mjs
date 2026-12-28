@@ -206,7 +206,7 @@ is("... and to read: six figures, a true minus sign", [1 / 3, -1234567.8, 2e-7, 
 function sound(what, figure) {
   const faults = [faultOf(figure)].filter(Boolean);
   const within = ([a, b], values) => Array.prototype.every.call(values, (v) => !Number.isFinite(v) || (v >= Math.min(a, b) && v <= Math.max(a, b)));
-  for (const [k, { x, y, marks }] of figure.panels.entries()) for (const mark of marks) if (mark.mark === "rule" ? mark.dash && !within({ x, y }[mark.axis].domain, [mark.at]) : !within(x.domain, mark.x ?? mark.at ?? [...(mark.from ?? mark.x0), ...(mark.to ?? mark.x1)]) || !within(y.domain, mark.y ?? mark.y0?.concat(mark.y1) ?? [...(mark.at ? [...mark.to, 0] : []), ...(mark.low ?? []), ...(mark.high ?? [])])) faults.push(`panel ${k + 1} does not hold its ${mark.mark}`);
+  for (const [k, { marks, ...axes }] of figure.panels.entries()) for (const [mark, x, y] of marks.map((mark) => (mark.direction === "h" ? [mark, axes.y, axes.x] : [mark, axes.x, axes.y]))) if (mark.mark === "rule" ? mark.dash && !within({ x, y }[mark.axis].domain, [mark.at]) : !within(x.domain, mark.x ?? mark.at ?? [...(mark.from ?? mark.x0), ...(mark.to ?? mark.x1)]) || !within(y.domain, mark.y ?? mark.y0?.concat(mark.y1) ?? [...(mark.at ? [...mark.to, 0] : []), ...(mark.low ?? []), ...(mark.high ?? [])])) faults.push(`panel ${k + 1} does not hold its ${mark.mark}`);
   if (!figure.tables.length) faults.push("no table");
   if (/NaN|undefined|Infinity|\bnull\b/.test([figure.title, figure.subtitle, figure.says, figure.note, ...labels(figure), ...figure.panels.flatMap(({ x, y, scale }) => [x.label, y.label, scale?.label])].join(" "))) faults.push(`it says ${JSON.stringify([figure.subtitle, figure.says, figure.note, ...labels(figure)])}`);
   if (JSON.stringify(structuredClone(figure)) !== JSON.stringify(figure)) faults.push("it does not go through a message");
@@ -2182,6 +2182,101 @@ await called("plots.correlationLoadings(): the arguments of a call", (d) => pw.p
 await called("plots.coefficients(): the arguments of a call", (d) => pw.plots.coefficients(ofBeer, d, { exclude: [1400, 1500] }), { data: cal });
 await called("plots.importance(): the arguments of a call", (d) => pw.plots.importance(ofBeer, d, { method: "sr" }), { data: cal });
 await called("plots.contributions(): the arguments of a call", (d) => pw.plots.contributions(ofBeer, d, { row: 7 }), { data: cal });
+// ------------------------------------------- results of the later families
+
+const { later } = upstream;
+/** Spectra of the tests that explain a known function, rows of a matrix. */
+const spectraOf = (rows, axis, more = {}) => new pw.Dataset({ name: "known", axis: Float64Array.from(axis), axisName: "Wavelength", axisUnit: "nm", X: Float64Array.from(rows.flat()), y: Float64Array.from(rows, () => 0), ids: rows.map((_, i) => `Q${i + 1}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, i) => i), responseName: "API", responseUnit: "mg", ...more });
+/** The linear function of the spectra with these coefficients, for the functions that explain one. */
+const linear = (beta, constant = 0) => ({ X, rows, cols }) => Array.from({ length: rows }, (_, i) => constant + beta.reduce((sum, b, j) => sum + b * X[i * cols + j], 0));
+const bands40 = [0, 10, 20, 30].map((k) => Array.from({ length: 10 }, (_, j) => k + j));
+
+console.log(`\nplots.shapley(): PATworks' own tests\n`);
+{
+  const { beta, rows, background, parts, axis, low, high, first, few, absTol } = later.shapley;
+  const { shapley: draw } = pw.plots;
+  const query = spectraOf(rows, axis);
+  const names = bands40.map((_, k) => `band ${k + 1}`);
+  const result = await pw.permutationShapley(linear(beta, 2), query, spectraOf(background, axis), { variableGroups: bands40, variableGroupNames: names, numPermutations: 16 });
+  const mean = (of) => names.map((_, k) => parts.reduce((sum, row) => sum + of(row[k]), 0) / parts.length);
+  const figure = await draw(result, query);
+  sound("a summary along the axis", figure);
+  const [table] = figure.tables;
+  const bars = marksOf(figure, "bars")[0];
+  within("the mean of the absolute values, and that with the sign, of a known function", Math.max(apart(column(table, "Mean |Shapley value|"), mean(Math.abs)), apart(column(table, "Signed mean"), mean((v) => v))), absTol);
+  is("each band where it lies, one bar for each", [figure.info.layout, column(table, "From"), column(table, "To"), column(table, "First column").map((j) => j + 1), bars.to.length, bars.colour, bars.at.map((v, k) => [v - bars.thick[k] / 2, v + bars.thick[k] / 2])], ["axis", low, high, first, 4, [1, 1, 1, 1], [[1000, 1095], [1095, 1195], [1195, 1295], [1295, 1390]]]);
+  is("the axis, the unit, what was explained", [figure.panels[0].x.label, figure.panels[0].y.label, /16 permutations/.test(figure.subtitle), figure.info.numExplained, figure.info.baseValue, figure.info.kind], ["Wavelength (nm)", "Mean |Shapley value| (mg)", true, 4, result.baseValue, "shapley"]);
+  const signed = await draw(result, query, { signed: true });
+  sound("with the signed mean", signed);
+  within("... the signed mean as a line", apart(marksOf(signed, "lines")[0].y, mean((v) => v)), absTol);
+  is("... two entries in the legend", labels(signed), ["Mean |value|", "Signed mean"]);
+
+  const third = await draw(result, query, { view: "sample", sample: "Q3" });
+  sound("one sample", third);
+  within("the parts of one sample, by its name", apart(column(third.tables[0], "Shapley value"), parts[2]), absTol);
+  within("... add up to its prediction", Math.abs(third.info.accountingError), absTol);
+  is("... what raises it is blue, what lowers it orange", [third.info.row, third.info.sample, third.info.prediction, marksOf(third, "bars")[0].colour, /Q3/.test(third.title), /^Base /.test(third.card[0])], [3, "Q3", result.prediction[2], parts[2].map((v) => (v < 0 ? 2 : 1)), true, true]);
+  within("... by its number, without the data", apart(column((await draw(result, { view: "sample", sample: 2 })).tables[0], "Shapley value"), parts[1]), absTol);
+  is("without the data the axis is that of the result", (await draw(result)).panels[0].x, figure.panels[0].x);
+
+  const plainAxis = [1, 2, 3, 4, 5];
+  const bare = { axisName: "", axisUnit: "", responseUnit: "" };
+  const small5 = await pw.permutationShapley(linear(few.weights), spectraOf(few.rows, plainAxis, bare), spectraOf(few.background, plainAxis, bare), { variableGroupNames: few.names, numPermutations: 8 });
+  const sorted = await draw(small5);
+  sound("few variables", sorted);
+  const order = [0, 1, 2, 3, 4].sort((a, b) => few.mean[b] - few.mean[a]);
+  within("few variables as bars, the largest on top", apart(marksOf(sorted, "bars")[0].to, order.map((k) => few.mean[k])), absTol);
+  is("... by their names", [sorted.info.layout, sorted.panels[0].y.categories, sorted.panels[0].y.domain[0] > sorted.panels[0].y.domain[1], sorted.panels[0].x.label], ["bars", order.map((k) => few.names[k]), true, "Mean |Shapley value|"]);
+  const local = marksOf(await draw(small5, { view: "sample" }), "bars")[0];
+  is("... of one sample by size, whatever the sign", [local.to.every((v, k) => k === 0 || Math.abs(v) <= Math.abs(local.to[k - 1])), local.colour], [true, Array.from(local.to, (v) => (v < 0 ? 2 : 1))]);
+
+  const response = linear(beta)(spectraOf([...rows, ...background], axis));
+  const whole = spectraOf([...rows, ...background], axis, { y: Float64Array.from(response) });
+  const importance = await pw.permutationImportance(linear(beta), whole, { variableGroups: bands40, variableGroupNames: names, numRepeats: 3 });
+  const ofScore = await draw(importance, whole);
+  sound("permutation importance", ofScore);
+  const spans = marksOf(ofScore, "errors")[0];
+  is("the importance and its deviation are those of the result", [same(column(ofScore.tables[0], "Δ RMSE when permuted"), importance.meanImportance), same(column(ofScore.tables[0], "SD"), importance.standardDeviation), ofScore.panels[0].y.label, spans.x.length, /^Baseline RMSE/.test(ofScore.card[0])], [true, true, "Δ RMSE when permuted (mg)", 4, true]);
+  within("... with one deviation to each side", apart(Array.from(spans.high, (v, k) => v - spans.low[k]), Array.from(importance.standardDeviation, (v) => 2 * v)), 1e-14);
+
+  // plotting of explain.plotImportance
+  const { values, mean: averaged, sd } = later.importance;
+  const two = await pw.permutationShapley(linear([1, -1]), spectraOf([[3, 4], [1, 2]], [1300, 1400]), spectraOf([[0, 0], [1, 1]], [1300, 1400]), { numPermutations: 5 });
+  const both = await draw(two, { layout: "axis" });
+  sound("two variables on an axis", both);
+  within("explain.plotImportance: values, their means and the deviation between the samples", Math.max(apart(two.values.flatMap((row) => Array.from(row)), values.flat()), apart(column(both.tables[0], "Mean |Shapley value|"), averaged), apart(column(both.tables[0], "SD"), sd)), 1e-12);
+  is("... a variable without a name of its own stands by its place", column(both.tables[0], "Variable"), ["1300", "1400"]);
+  const third24 = Array.from({ length: 8 }, (_, i) => Array.from({ length: 200 }, (_, j) => ((i * 200 + j) % 17) / (j + 3)));
+  const wide = spectraOf(third24, Array.from({ length: 200 }, (_, j) => 2500 - 7 * j), { y: Float64Array.from(third24, (row) => row[2]) });
+  const single = await pw.permutationImportance(({ X, rows: n, cols }) => Array.from({ length: n }, (_, i) => X[i * cols + 2]), wide, { numRepeats: 2 });
+  const line = await draw(single, wide);
+  sound("many variables, one by one", line);
+  const drawn = marksOf(line, "lines")[0];
+  is("many variables are a line with a band, and only the one in use counts", [drawn.x.length, marksOf(line, "band").length, drawn.y[2] > 0, drawn.y.filter((v) => v !== 0).length, line.panels[0].x.domain], [200, 1, true, 1, [2500, 1107]]);
+  const cut = await draw(single, { layout: "bars" });
+  sound("many bars", cut);
+  is("... of many bars the 40 largest are drawn, and it says so", [marksOf(cut, "bars")[0].to.length, /40 largest of 200/.test(cut.note), cut.tables[0].columns[0].values.length], [40, true, 200]);
+  const scattered = await pw.permutationImportance(linear(beta), whole, { variableGroups: [[0, 1, 2, 20, 21], [30, 35]], numRepeats: 2 });
+  const parted = await draw(scattered);
+  sound("groups in parts", parted);
+  is("a group in parts has a bar for each", [marksOf(parted, "bars")[0].rows, column(parted.tables[0], "Group")], [[0, 0, 1, 1], ["group_1", "group_2"]]);
+  is("... one of neighbours is called by where they lie", column((await draw(await pw.permutationImportance(linear(beta), whole, { variableGroups: bands40, numRepeats: 2 }))).tables[0], "Group"), ["1000 – 1090", "1100 – 1190", "1200 – 1290", "1300 – 1390"]);
+  // A real model, of a dataset of two responses the one that is asked for.
+  const fat = await pw.pipeline(pw.snv(), pw.pls({ components: 2 })).fit(bothOf);
+  const water = await draw(await pw.permutationImportance(fat, bothOf, { response: 1, variableGroups: [[...Array(400).keys()]], numRepeats: 2 }), bothOf);
+  sound("the second of two responses", water);
+  check("of two responses the figure names the one that was explained", water.subtitle.startsWith("Water  ·  PLS"), water.subtitle);
+  const labelled = new pw.Dataset({ ...cal, classes: Array.from(cal.y, (v) => (v > 11 ? "strong" : "light")) });
+  const kinds = await pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(labelled);
+  const score = await draw(await pw.permutationShapley(kinds, labelled.take([0, 1]), labelled.take([2, 3, 4]), { variableGroups: [[...Array(400).keys()], Array.from({ length: 526 }, (_, j) => 400 + j)], classLabel: "strong", numPermutations: 2 }), labelled, { view: "sample" });
+  sound("the score of a class", score);
+  check("of a classifier it is the score of a class, not the response", /strong/.test(score.subtitle) && !/extract/i.test(score.subtitle) && score.panels[0].y.label === "Shapley value", [score.subtitle, score.panels[0].y.label].join());
+  await refusedAs("another result, sample or view", [[() => draw({ x: 1 }), "patworks:plot:ExplanationResult"], [() => draw(query), "patworks:plot:ExplanationResult"], [() => draw(importance, whole, { view: "sample" }), "patworks:plot:View"], [() => draw(result, query, { view: "sample", sample: "nope" }), "patworks:plot:Sample"], [() => draw(result, { view: "sample", sample: 9 }), "patworks:plot:Sample"], [() => draw(result, cal), "patworks:plot:Axis"], [() => draw(pw.permutationImportance(linear(beta), whole)), "patworks:plot:ExplanationResult", /write await/]]);
+  const missed = [];
+  for (const [options, told] of [[{ sample: 1 }, /view: "sample"/], [{ signed: true, view: "sample" }, /signed/], [{ layout: "x" }, /"auto", "axis" or "bars"/], [{ units: "mg" }, /units/]]) if (!told.test(await refusal(() => draw(result, options)))) missed.push(options);
+  is("options without a meaning are refused", missed, []);
+}
+
 const shares = Array.from(cal.axis, (_, j) => (j % 11) / 10);
 await called("plots.stability(): the arguments of a call", (d) => pw.plots.stability(shares, d, { threshold: 0.7 }), { data: cal });
 await called("plots.regions(): the arguments of a call", (d) => pw.plots.regions(shares.map((v) => v > 0.7), d), { data: cal });
@@ -2199,6 +2294,9 @@ const screened = await pw.screenPLS({ scatter: [null, pw.snv()] }, [1, 2], cal);
 await called("plots.screening(): the arguments of a call", (d) => pw.plots.screening(screened, d, { panels: "all" }), { data: cal });
 await called("plots.preprocessing(): the arguments of a call", (d) => pw.plots.preprocessing(ofBeer, d, { colorBy: Array.from(cal.y) }), { data: cal });
 await called("plots.pipeline(): the arguments of a call", (d) => pw.plots.pipeline(ofBeer, d, { predictions: Array.from(cal.y) }), { data: cal });
+const halves = [[...Array(463).keys()], Array.from({ length: 463 }, (_, j) => 463 + j)];
+const parts = await pw.permutationShapley(ofBeer, cal.take([0, 1, 2]), cal.take([3, 4]), { variableGroups: halves, numPermutations: 2 });
+await called("plots.shapley(): the arguments of a call", (d) => pw.plots.shapley(parts, d, { view: "sample", sample: 2 }), { data: cal });
 {
   // Predictions, reference and options, changed right after the call.
   const given = () => [{ mine: Array.from(cal.y, (v) => v + 0.5), "cross-validation": Array.from(cal.y, (v) => 2 * v) }, new pw.Dataset({ ...cal, y: cal.y.slice() }), { metrics: "compact", title: "Mine" }];
@@ -2271,8 +2369,9 @@ await called("plots.pipeline(): the arguments of a call", (d) => pw.plots.pipeli
     "screening(screen, data, { panels })": () => pw.plots.screening(screened, cal, { panels: "all" }),
     "preprocessing(model, data)": () => pw.plots.preprocessing(ofBeer, beer),
     "pipeline(model, data)": () => pw.plots.pipeline(ofBeer, cal, { predictions: cv }),
+    "shapley(result, data)": () => pw.plots.shapley(parts, cal),
   };
-  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool]);
+  const held = () => JSON.stringify([cal, beer, ofBeer.trainIds, pca.trainIds, pca.scores, cv.predictions, ofBeer.keptColumns, ofBeer.outputAxis, ofBeer.calibration.ids, kindsOfBeer.scores, kindsOfBeer.outputAxis, chosen, search.supportMask, search.intervals, resampled, ofBeer.coef, pca.axis, pca.components, pca.explainedVarianceRatio, divided, searched.results, searched.candidates, screened.models, screened.elitePool, parts]);
   const before = held();
   const reached = [];
   for (const [what, call] of Object.entries(calls)) {

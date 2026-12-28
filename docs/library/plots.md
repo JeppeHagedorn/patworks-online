@@ -788,6 +788,49 @@ const [rmsec, rmsecv] = [figure.info.metrics.rmse[0], figure.info.metrics.rmsecv
 print(`${model.steps.length - 1} steps before the model, ${out.at(-1)} of ${out[0]} variables reach it; RMSEC ${rmsec.toPrecision(3)}, RMSECV ${rmsecv.toPrecision(3)}`);
 ```
 
+## shapley+plotImportance
+
+- Title: figure of what drives a prediction
+- Stage: model
+- Purpose: Draws the result of permutationShapley or permutationImportance: which bands the model relies on, or what each of them adds to the prediction of one sample.
+- Use it when: You want to show why a sample got its value, or which bands a model of any kind needs. Look at view "sample" first: blue bands raise the prediction above the base value, orange ones lower it, and all together give the prediction. The summary shows how far each band moves predictions on average; with signed: true also in which direction. For the importance the stroke on a bar is the deviation between the repeats: a bar no longer than its stroke is no evidence of anything.
+- Not when: You take a bar for a cause. It describes the model, and bands that rise and fall together share what one of them does. Bars of wide bands are larger because they hold more: compare bands of equal width. For pls() the regression vector and VIP are quicker and say it for each wavelength (coefficients, importance). The Shapley values have no stroke; the deviations are in the table.
+- Also called: shap plot, waterfall, feature importance plot, explain prediction, variable importance, bar chart, figure, chart
+- Needs: response
+- Model: crossValidate
+- Compare with: permutationShapley, permutationImportance, importance
+- Evidence: plots_patworks.json#later.shapley; plots_patworks.json#later.importance
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| view | "summary": all samples together. "sample": the parts of the prediction of one, from permutationShapley | | "summary" | "sample" for one that surprises |
+| sample (only with view: "sample") | The name of the sample, or its number among those explained, counted from 1 | | 1 | its name |
+| signed | true adds the mean of the Shapley values with their sign: near zero while the bar is long, a band raises some samples and lowers others | | false | true |
+| layout | "axis" draws every band where it lies. "bars" one below the other, the largest on top; of more than 40 those. "auto": "axis" for more than 30 variables | | "auto" | "auto" |
+
+<!-- expect: \S.*: base -?[\d.]+ and all parts give -?[\d.]+, the prediction is -?[\d.]+ -->
+<!-- expect: largest part: \S.* -->
+```js
+// Why does the model predict most for this sample? Its parts over up to 10 bands, along the axis and by their size.
+const fitted = await template.fit(cal);
+const predicted = Array.from((await fitted.predict(cal)).values);
+const highest = predicted.indexOf(Math.max(...predicted)); // or the place of the sample you want to know about
+const others = predicted.map((_, i) => i).filter((i) => i !== highest);
+const background = cal.take(predicted.map((_, i) => i).filter((i) => i % Math.ceil(cal.rows / 20) === 0)); // up to 20 that stand for all
+const count = Math.min(10, cal.cols);
+const edge = (k) => Math.round((k * cal.cols) / count);
+const bands = Array.from({ length: count }, (_, k) => Array.from({ length: edge(k + 1) - edge(k) }, (_, j) => edge(k) + j));
+const parts = await pw.permutationShapley(fitted, cal.take([highest, ...others.slice(0, 2)]), background, { variableGroups: bands, numPermutations: 16 });
+const figure = await pw.plots.shapley(parts, cal, { view: "sample", layout: "axis" });
+plot(figure);
+plot(await pw.plots.shapley(parts, cal, { view: "sample", layout: "bars" }));
+const [names, , , , , values] = figure.tables[0].columns.map((column) => column.values);
+const all = parts.baseValue + values.reduce((sum, v) => sum + v, 0);
+print(`${cal.ids[highest]}: base ${parts.baseValue.toPrecision(4)} and all parts give ${all.toPrecision(4)}, the prediction is ${parts.prediction[0].toPrecision(4)}`);
+const largest = values.reduce((k, v, i) => (Math.abs(v) > Math.abs(values[k]) ? i : k), 0);
+print(`largest part: ${names[largest]}, ${values[largest].toPrecision(3)}`);
+```
+
 ## predicted+PredictedVsActualPlot
 
 - Title: figure of predicted and measured values

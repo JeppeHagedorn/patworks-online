@@ -1678,22 +1678,22 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
-  /** The place of the one sample that `row` names: text is its id; a number its place, counted from 1, unless it is the id of another one. */
-  function sampleOf(name, { ids, rows }, row) {
+  /** The place of the one sample that `row`, or another `option` of that kind, names: text is its id; a number its place, counted from 1, unless it is the id of another one. */
+  function sampleOf(name, { ids, rows }, row, option = "row") {
     const no = (text) => refuse("INVALID_OPTION", text, "patworks:plot:Sample");
     if (typeof row === "string") {
       const hits = ids.flatMap((id, i) => (id === row ? [i] : []));
-      if (hits.length > 1) throw no(`row of ${name}: ${shown(row)} is the name of ${hits.length} samples, those at ${someOf(hits.map((i) => i + 1))}: give the number of one.`);
-      if (!hits.length) throw no(`row of ${name}: no sample is called ${shown(row)} (${someOf(ids, 4)}).`);
+      if (hits.length > 1) throw no(`${option} of ${name}: ${shown(row)} is the name of ${hits.length} samples, those at ${someOf(hits.map((i) => i + 1))}: give the number of one.`);
+      if (!hits.length) throw no(`${option} of ${name}: no sample is called ${shown(row)} (${someOf(ids, 4)}).`);
       return hits[0];
     }
-    if (typeof row !== "number") throw no(`${name} draws one sample: give row, its name as in { row: ${JSON.stringify(ids[0] ?? "S1")} }, or its number, counted from 1${row === undefined ? "" : `; got ${shown(row)}`}.`);
+    if (typeof row !== "number") throw no(`${name} draws one sample: give ${option}, its name as in { ${option}: ${JSON.stringify(ids[0] ?? "S1")} }, or its number, counted from 1${row === undefined ? "" : `; got ${shown(row)}`}.`);
     const isPlace = Number.isInteger(row) && row >= 1 && row <= rows;
     const hits = ids.flatMap((id, i) => (id.trim() !== "" && Number(id) === row ? [i] : []));
-    if (hits.length === 1 && isPlace && hits[0] !== row - 1) throw refuse("INVALID_OPTION", `row of ${name}: ${row} is the name of the sample at ${hits[0] + 1}, and also the number of ${JSON.stringify(ids[row - 1])}: give the name as text, { row: ${JSON.stringify(ids[hits[0]])} } or { row: ${JSON.stringify(ids[row - 1])} }.`, "patworks:plot:AmbiguousSample");
-    if (hits.length > 1) throw no(`row of ${name}: ${row} is the name of ${hits.length} samples, those at ${someOf(hits.map((i) => i + 1))}.`);
+    if (hits.length === 1 && isPlace && hits[0] !== row - 1) throw refuse("INVALID_OPTION", `${option} of ${name}: ${row} is the name of the sample at ${hits[0] + 1}, and also the number of ${JSON.stringify(ids[row - 1])}: give the name as text, { ${option}: ${JSON.stringify(ids[hits[0]])} } or { ${option}: ${JSON.stringify(ids[row - 1])} }.`, "patworks:plot:AmbiguousSample");
+    if (hits.length > 1) throw no(`${option} of ${name}: ${row} is the name of ${hits.length} samples, those at ${someOf(hits.map((i) => i + 1))}.`);
     if (hits.length) return hits[0];
-    if (!isPlace) throw no(`row of ${name}: ${row} is neither the name of a sample nor a number from 1 to ${rows}.`);
+    if (!isPlace) throw no(`${option} of ${name}: ${row} is neither the name of a sample nor a number from 1 to ${rows}.`);
     return row - 1;
   }
 
@@ -3607,11 +3607,188 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     };
   }
 
+  // ----------------------------------------------- results of the later families
+
+  /** The rows of a matrix among the results: a list of lists, or { X, rows, cols } flat by row. */
+  const rowsOfMatrix = (given) => (Array.isArray(given) ? given.map((row) => Float64Array.from(row)) : Array.from({ length: given.rows }, (_, i) => Float64Array.from(given.X.subarray(i * given.cols, (i + 1) * given.cols))));
+  /** What a model is in the results of explain.js: "PLS"; nothing for a function. */
+  const explainedModel = ({ provenance }) => (typeof provenance?.modelClass === "string" && !/function/i.test(provenance.modelClass) ? [MODEL_NAMES[provenance.modelClass] ?? provenance.modelClass] : []);
+  /** The response that such a result is of, { responseName, responseUnit }. A function does not say; it is then that of the dataset, where this has one alone. */
+  function explainedResponse({ responseName = "", responseUnit = "", provenance }, dataset) {
+    if (provenance?.outputKind === "class-score" && !responseName) return { responseName: `score of ${provenance.classLabel}`, responseUnit };
+    if (responseName || responseUnit || !dataset || dataset.responseNames.length !== 1 || (provenance?.outputKind ?? "response") !== "response") return { responseName, responseUnit };
+    return { responseName: dataset.responseName ?? "", responseUnit: dataset.responseUnit ?? "" };
+  }
+  /** Groups of variables that have a bar each; of more an area, where each is one variable. */
+  const GROUPS = { bars: 150, listed: 40 };
+
+  /** What permutationImportance() or permutationShapley() gave, in one form (PATworks' readExplanation). */
+  function explanationOf(name, result, dataset) {
+    const id = "patworks:plot:ExplanationResult";
+    awaited(name, result, "result", id);
+    const groups = result?.groups ?? result?.variableGroups;
+    const names = result?.groupNames ?? result?.variableGroupNames;
+    const ofImportance = isList(result?.meanImportance);
+    if (!isObject(result) || !Array.isArray(groups) || !groups.length || names?.length !== groups.length || !(ofImportance || (result.values && Number.isFinite(result.baseValue)))) throw refuse("INVALID_OPTION", `${name} takes the result of pw.permutationShapley() or pw.permutationImportance(); got ${gotten(result)}.`, id);
+    const { responseName, responseUnit } = explainedResponse(result, dataset);
+    const common = { groups: groups.map((columns) => Array.from(columns).sort((a, b) => a - b)), names: names.map(String), response: responseName, unit: responseUnit, about: explainedModel(result) };
+    if (ofImportance) {
+      const metric = String(result.metric ?? result.scoring);
+      const repeats = result.permutedScores?.[0]?.length;
+      return { ...common, ofImportance, values: Float64Array.from(result.meanImportance), spread: Float64Array.from(result.standardDeviation), metric: metric.length <= 5 ? metric.toUpperCase() : metric, inUnits: ["rmse", "mae", "rmsep", "sep", "bias"].includes(metric.toLowerCase()), baseline: result.baselineScore, said: repeats ? [counted(repeats, "repeat")] : [] };
+    }
+    const rows = rowsOfMatrix(result.values);
+    return { ...common, ofImportance, rows, spreads: result.standardDeviation && rowsOfMatrix(result.standardDeviation), ids: result.ids ?? rows.map((_, i) => String(i + 1)), base: result.baseValue, prediction: result.prediction, said: [counted(result.numPermutations, "permutation"), counted(result.backgroundCount, "background sample")] };
+  }
+
+  /**
+   * shapley(result, dataset, { view, sample, signed, layout, title, subtitle }):
+   * which variables, or groups of them, drive the predictions of a model
+   * (patworks.plot.shapley, explain.plotImportance), from the result of
+   * pw.permutationShapley() or pw.permutationImportance(). `view: "summary"`:
+   * of Shapley values the mean of the absolute values over the samples, with
+   * `signed: true` also the mean with its sign; of the importance how much the
+   * score worsens, ± 1 standard deviation of the repeats. `view: "sample"`: the
+   * parts of the prediction of one `sample`, its name or its number, counted
+   * from 1. `layout: "axis"` draws each group where it lies, "bars" one under
+   * the other, the largest on top; "auto": "axis" for more than 30 variables.
+   * The dataset, one with the same variables, gives the axis its name.
+   */
+  function shapley(result, data, given) {
+    const name = "plots.shapley()";
+    const [rowsGiven, options] = dataFirst(data, given);
+    onlyOptions(name, options, ["view", "sample", "signed", "layout", "title", "subtitle"]);
+    const { view = "summary", sample, signed = false, layout: asked = "auto" } = options;
+    if (!["summary", "sample"].includes(view)) throw refuse("INVALID_OPTION", `view of ${name} must be "summary" or "sample"; got ${shown(view)}.`);
+    if (typeof signed !== "boolean") throw refuse("INVALID_OPTION", `signed of ${name} must be true or false; got ${shown(signed)}.`);
+    if (!["auto", "axis", "bars"].includes(asked)) throw refuse("INVALID_OPTION", `layout of ${name} must be "auto", "axis" or "bars"; got ${shown(asked)}.`);
+    const dataset = optionalData(name, rowsGiven);
+    const found = explanationOf(name, result, dataset);
+    const { groups, ofImportance, unit } = found;
+    const ofSample = view === "sample";
+    if (ofSample && ofImportance) throw refuse("INVALID_OPTION", `The permutation importance is one number for all samples; view: "sample" of ${name} needs the result of pw.permutationShapley().`, "patworks:plot:View");
+    if (sample !== undefined && !ofSample) throw refuse("INVALID_OPTION", `sample of ${name} is for one sample: say so with view: "sample".`, "patworks:plot:Sample");
+    if (signed && (ofSample || ofImportance)) throw refuse("INVALID_OPTION", `signed of ${name} is for the summary of Shapley values; ${ofSample ? "those of one sample" : "the importance"} ${ofSample ? "have" : "has"} a sign already.`);
+
+    // The variables: those of the result, by their names in the dataset.
+    const p = groups.reduce((most, columns) => Math.max(most, columns.at(-1)), 0) + 1;
+    const own = isList(result.axis) && result.axis.length >= p ? result.axis : null;
+    if (!own && dataset && dataset.cols < p) throw refuse("AXIS_MISMATCH", `The dataset given to ${name} has ${counted(dataset.cols, "variable")}, and the result uses ${p}.`, "patworks:plot:Data");
+    const variables = variablesOfResult(name, { axis: own ?? dataset?.axis ?? Float64Array.from({ length: p }, (_, j) => j + 1), label: own ? axisLabel(result) : "Variable" }, dataset);
+    const single = groups.every((columns) => columns.length === 1);
+    // (A group without a name of its own is "group_12" in the result: here it is called by its variable, or by where its neighbours begin and end.)
+    const unnamed = found.names.every((one, k) => one === `group_${k + 1}`) && (own || dataset || single);
+    const names = found.names.map((one, k) => (!unnamed ? one : groups[k].length === 1 ? variables.names[groups[k][0]] : groups[k].at(-1) - groups[k][0] === groups[k].length - 1 ? `${variables.names[groups[k][0]]} – ${variables.names[groups[k].at(-1)]}` : one));
+
+    const inUnit = unit ? ` (${unit})` : "";
+    const g = groups.length;
+    let [values, spread, signedMean, at] = [found.values, found.spread, null, -1];
+    if (ofSample) {
+      at = sampleOf(name, { ids: found.ids, rows: found.rows.length }, sample ?? 1, "sample");
+      [values, spread] = [found.rows[at], found.spreads?.[at]];
+    } else if (!ofImportance) {
+      const over = (of) => Float64Array.from({ length: g }, (_, k) => found.rows.reduce((total, row) => total + of(row[k]), 0) / found.rows.length);
+      [values, signedMean] = [over(Math.abs), over((v) => v)];
+      spread = Float64Array.from({ length: g }, (_, k) => deviation(found.rows.map((row) => Math.abs(row[k]))));
+    }
+    const what = ofImportance ? `Δ ${found.metric} when permuted` : ofSample ? "Shapley value" : "Mean |Shapley value|";
+    const label = what + (!ofImportance || found.inUnits ? inUnit : "");
+    const heading = headings(name, options, { title: ofImportance ? "Permutation importance" : ofSample ? `Shapley values of sample ${found.ids[at]}` : "Mean absolute Shapley values" });
+    const layout = asked === "auto" ? (variables.count > 30 ? "axis" : "bars") : asked;
+    const signs = ofSample ? ["Raises the prediction", "Lowers the prediction"] : ofImportance ? ["Score worsens when permuted", "Score improves when permuted"] : ["Mean |value|"];
+    const colourOf = (v) => (v < 0 ? 2 : 1);
+    const order = Array.from(values.keys()).sort((a, b) => Math.abs(values[b]) - Math.abs(values[a]) || a - b);
+    const ends = groups.map((columns) => (rangeOf(columns.map((j) => variables.at[j])) ?? [NaN, NaN]));
+    const spans = ofImportance ? [values.map((v, k) => v - spread[k]), values.map((v, k) => v + spread[k])] : null; // (what is drawn: of the others the table has it)
+    const [low, high] = rangeOf(values, ...(spans ?? []), ...(signed ? [signedMean] : []), [0]);
+    const room = 0.05 * (high - low);
+    const domain = low === high ? [0, 1] : [low < 0 ? low - room : 0, high > 0 ? high + room : 0];
+    const notes = [];
+    let panel;
+    let inBars = true;
+    if (layout === "bars") {
+      const drawn = order.slice(0, GROUPS.listed);
+      if (drawn.length < g) notes.push(`The ${drawn.length} largest of ${counted(g, "group")} are drawn; the table has all.`);
+      const pick = (list) => Float64Array.from(drawn, (k) => list[k]);
+      const places = drawn.map((_, k) => k + 1);
+      const more = { names: drawn.map((k) => names[k]), rows: drawn };
+      panel = {
+        height: Math.max(150, 70 + 24 * drawn.length),
+        x: { label, domain },
+        y: { label: "", domain: [drawn.length + 0.6, 0.4], categories: more.names.slice() },
+        marks: [
+          { mark: "rule", axis: "x", at: 0 },
+          { mark: "bars", at: places, to: pick(values), direction: "h", thick: 0.7, colour: drawn.map((k) => colourOf(values[k])), ...more },
+          ...(spans ? [{ mark: "errors", x: pick(values), y: places.slice(), low: pick(spans[0]), high: pick(spans[1]), axis: "x", colour: "ink", quiet: true }] : []),
+          ...(signed ? [{ mark: "points", x: pick(signedMean), y: places.slice(), colour: "ink", ...more }] : []),
+        ],
+      };
+    } else {
+      const { count, axis, at: place, numbered } = variables;
+      const between = (j) => (place[j - 1] + place[j]) / 2;
+      const [first, last] = numbered || count === 1 ? variables.wide : [place[0], place[count - 1]];
+      const edge = (j) => (j === 0 ? first : j === count ? last : between(j));
+      const centres = groups.map((columns) => sum(columns.map((j) => place[j])) / columns.length);
+      const across = Array.from(centres.keys()).sort((a, b) => centres[a] - centres[b]);
+      inBars = !ofImportance || !single || g <= GROUPS.bars; // (Shapley values are of 32 groups at most)
+      const marks = [];
+      if (inBars) {
+        // A bar for each run of neighbours in a group.
+        const runs = [];
+        groups.forEach((columns, k) => columns.forEach((j, i) => (i && columns[i - 1] === j - 1 ? (runs.at(-1).to = j + 1) : runs.push({ k, from: j, to: j + 1 }))));
+        marks.push({ mark: "bars", at: runs.map(({ from, to }) => (edge(from) + edge(to)) / 2), to: runs.map(({ k }) => values[k]), thick: runs.map(({ from, to }) => Math.abs(edge(to) - edge(from))), touching: true, colour: runs.map(({ k }) => colourOf(values[k])), names: runs.map(({ k }) => names[k]), rows: runs.map(({ k }) => k) });
+        if (spans) marks.push({ mark: "errors", x: centres, y: values.slice(), low: spans[0], high: spans[1], colour: "ink", quiet: true });
+      } else {
+        // One value for each variable, NaN where a variable is in no group.
+        const every = (list) => { const all = new Float64Array(count).fill(NaN); groups.forEach(([j], k) => { all[j] = list[k]; }); return all; };
+        marks.push({ mark: "band", x: place, low: every(spans[0]), high: every(spans[1]), colour: "muted" });
+        marks.push({ mark: "lines", x: place.slice(), y: every(values), count: 1, colour: 1, names: [what] });
+      }
+      marks.push({ mark: "rule", axis: "y", at: 0 });
+      if (signed) {
+        const line = { x: across.map((k) => centres[k]), y: across.map((k) => signedMean[k]), colour: "ink" };
+        marks.push({ mark: "lines", ...line, count: 1, names: ["Signed mean"], quiet: true });
+        marks.push({ mark: "points", ...line, x: line.x.slice(), y: line.y.slice(), names: across.map((k) => names[k]), rows: across });
+      }
+      panel = { x: { ...axis, domain: [first, last] }, y: { label, domain }, marks };
+      if (isNumbered(variables)) notes.push(NUMBERED);
+    }
+    if (spread && !spans) notes.push(ofSample ? "The table also has the standard deviation over the orders in which the groups were added." : found.rows.length > 1 ? "The table also has the standard deviation between the samples." : "");
+    const seen = [1, 2].filter((colour) => values.some((v) => colourOf(v) === colour));
+    const total = ofSample ? sum(values) : NaN;
+    const prediction = ofSample ? found.prediction[at] : NaN;
+    const said = (v) => numberText(v, unit);
+    const top = order.slice(0, 3).map((k) => `${names[k]} (${numberText(values[k])})`);
+    return {
+      figure: FORM,
+      kind: "shapley",
+      title: heading.title,
+      subtitle: heading.subtitle ?? [...(found.response ? [found.response] : []), ...found.about, ...found.said, ...(dataset ? [describeData(dataset)] : [])].join("  ·  "),
+      panels: [panel],
+      legend: signs.length > 1 ? (inBars ? seen.map((colour) => ({ label: signs[colour - 1], colour, shape: "square" })) : [{ label: "Above 0: score worsens when permuted", colour: 1, shape: "line" }]).concat(spans ? [{ label: "± 1 SD of the repeats", colour: inBars ? "ink" : "muted", shape: inBars ? "line" : "band" }] : []) : signed ? [{ label: signs[0], colour: 1, shape: "square" }, { label: "Signed mean", colour: "ink", shape: layout === "bars" ? "circle" : "line" }] : [],
+      card: ofImportance ? [`Baseline ${found.metric} ${numberText(found.baseline, found.inUnits ? unit : "")}`] : ofSample ? [`Base ${numberText(found.base)} + Σ ${numberText(total)} = ${said(found.base + total)}`, `Prediction ${said(prediction)}`] : [`Base value ${said(found.base)}  ·  ${counted(found.rows.length, "explained sample")}`],
+      ...(notes.filter(Boolean).length && { note: notes.filter(Boolean).join(" ") }),
+      says: `${what} of ${counted(g, single ? "variable" : "group")}${ofSample ? ` for sample ${found.ids[at]}` : ""}${found.response ? `, ${found.response}` : ""}; ${g > 1 ? "the largest are" : "it is"} ${someOf(top)}.`,
+      tables: [{ name: ofImportance ? "Importance" : "Shapley values", columns: [
+        { name: single ? "Variable" : "Group", values: names },
+        { name: "From", values: ends.map(([from]) => from), quiet: single },
+        { name: "To", values: ends.map(([, to]) => to), quiet: single },
+        { name: "First column", values: groups.map((columns) => columns[0]), quiet: true },
+        { name: "Last column", values: groups.map((columns) => columns.at(-1)), quiet: true },
+        { name: what, values },
+        ...(signedMean ? [{ name: "Signed mean", values: signedMean }] : []),
+        ...(spread ? [{ name: "SD", values: Float64Array.from(spread) }] : []),
+      ] }],
+      info: { kind: ofImportance ? "importance" : "shapley", view, layout, ...(ofImportance ? { baselineScore: found.baseline, metric: String(result.metric ?? result.scoring) } : { baseValue: found.base, numExplained: found.rows.length }), ...(ofSample && { sample: found.ids[at], row: at + 1, prediction, sum: total, accountingError: found.base + total - prediction }) },
+    };
+  }
+
   // Each on copies of what it is given, taken as it is called.
   return Object.fromEntries(Object.entries({
     spectra, scores, predicted,
     loadings, loadingsHeatmap, scree, correlation, biplot, correlationLoadings,
     coefficients, importance, contributions, stability, regions, bootstrap,
     splits, cvSchemes, cvCurve, candidates, searchPath, tuning, screening, preprocessing, pipeline: pipelineFigure,
+    shapley,
   }).map(([name, make]) => [name, async (...given) => make(...given.map((value) => stable(value)))]));
 }

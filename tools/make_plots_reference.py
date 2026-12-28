@@ -47,6 +47,9 @@ shows, not from the port:
             SEP (deviation of the residuals, n - 1), bias, R2, the line of
             numpy.polyfit through predicted over reference, Syx (n - 2) around
             it, and the deviation of the reference over the RMSE.
+  map       60 made-up points in three groups, some without one: of each the share
+            of its 4 nearest that have its group (every distance sorted,
+            numpy.linalg.norm), the mean of it, and what chance would give.
 """
 import json
 import pathlib
@@ -190,6 +193,22 @@ def plans_of(X, y):
     return {"components": list(counts), "rmsec": rmse(path(snv, y, snv)), "rmsecv": rmse(left)}
 
 
+def map_of():
+    """Points in three groups and some without one: the share of the 4 nearest of each that have its group (all distances sorted), and what chance gives."""
+    noise = np.random.default_rng(8)
+    points = np.round(noise.standard_normal((60, 2)) + np.repeat([[0, 0], [1.5, 0], [0, 1.5]], 20, axis=0), 6)
+    groups = np.repeat(["a", "b", "c"], 20)
+    known = noise.random(60) > 0.1
+    shares = np.full(60, np.nan)
+    at = np.flatnonzero(known)
+    for i in at:
+        others = at[at != i]
+        near = others[np.argsort(np.linalg.norm(points[others] - points[i], axis=1), kind="stable")[:4]]
+        shares[i] = np.mean(groups[near] == groups[i])
+    sizes = np.array([np.sum(groups[at] == name) for name in "abc"])
+    return {"points": points.tolist(), "groups": [str(g) if k else None for g, k in zip(groups, known)], "neighbors": 4, "shares": [None if np.isnan(v) else v for v in shares], "purity": float(np.nanmean(shares)), "chance": float(np.sum(sizes * (sizes - 1)) / (len(at) * (len(at) - 1)))}
+
+
 def predicted_of(X, y, calibration):
     mean, level = X[calibration].mean(axis=0), y[calibration].mean()
     _, _, vectors = np.linalg.svd(X[calibration] - mean, full_matrices=False)
@@ -226,6 +245,7 @@ def main() -> None:
         "correlation": correlation_of(X[:40], y[:40]),
         "uses": uses_of(X[:40], y[:40]),
         "plans": plans_of(X[:40], y[:40]),
+        "map": map_of(),
         "predicted": predicted_of(X, np.array(beer["calibration"]["y"] + beer["test"]["y"], dtype=float), np.array([role == "calibration" for role in roles])),
     }
     target = ROOT / "crates/patworks-core/tests/fixtures/plots_reference.json"

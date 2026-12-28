@@ -29,5 +29,7 @@
  "score map": ["tuning"],
  "pareto front": ["screening+ScreeningRatioPlot+ScreeningInspector"],
  "before and after": ["preprocessing+PreprocessingInspector"],
- "flow chart": ["pipeline"]
+ "flow chart": ["pipeline"],
+ "shap plot": ["shapley+plotImportance"],
+ "waterfall": ["shapley+plotImportance"]
 }

@@ -6,7 +6,8 @@
 Two sources:
 
   tests     PlotApiTest, PlotApiGroupATest, PlotLoadingViewsTest,
-            PlotApiGroupBTest, PlotApiGroupCTest, PlotApiGroupDTest, PlotApiPipelineTest,
+            PlotApiGroupBTest, PlotApiGroupCTest, PlotApiGroupDTest, PlotApiGroupETest, PlotApiPipelineTest,
+            ExplainPlotTest, TargetDetectionPlotTest, MethodPerformanceTest,
             PlotApiReviewFixesTest, AuditPlotFixesTest and PlottingTest: labels, legends, the numbers of a plot's Data and
             Info, errors; ScoreEllipseTest is with the diagnostics
             (extract_diagnostics_fixtures.py). Every case quotes MATLAB lines that must occur
@@ -397,6 +398,58 @@ def plans_cases(root, spectra):
     }
 
 
+def later_cases(root):
+    """What the tests of plot.shapley, effects, embedding and multiwayLoadings, explain.plotImportance, plotting.plotTargetDetection and validation.plotMethodPerformance state. Columns and rows are counted from 1, as they stand there."""
+    e, c, old, detection, performance = (Source(root, f"{name}.m") for name in ("PlotApiGroupETest", "PlotApiGroupCTest", "ExplainPlotTest", "TargetDetectionPlotTest", "MethodPerformanceTest"))
+    beta = np.zeros(40)
+    beta[4:12], beta[24:30] = 0.5, -0.3
+    noise = np.random.default_rng(21)
+    X = np.round(noise.standard_normal((16, 40)), 6)
+    rows, background = X[12:], X[:12]
+    bands = [list(range(k, k + 10)) for k in range(0, 40, 10)]
+    parts = np.array([[(row[g] - background[:, g].mean(axis=0)) @ beta[g] for g in bands] for row in rows])
+    few = np.round(np.random.default_rng(11).standard_normal((15, 5)), 6)
+    weights = np.array([3, -1, 0.2, 2, -0.5])
+    ofFew = (few[:3] - few[3:].mean(axis=0)) * weights
+    wavelength = np.arange(1000, 1151, 10)
+    centres = np.array([np.exp(-(((wavelength - at) / 30) ** 2)) for at in (1030, 1080, 1130)])
+    return {
+        "shapley": {"source": [e.pin("shapleySummaryAlongTheSpectralAxis", 'testCase.verifyEqual(h.Info.Layout, "axis");', "testCase.verifyEqual(h.Data.Value, mean(abs(analytical), 1).', AbsTol=1e-9);", "testCase.verifyEqual(h.Data.SignedMean, mean(analytical, 1).', AbsTol=1e-9);", "testCase.verifyEqual(h.Data.Low, [1000; 1100; 1200; 1300]);", "testCase.verifyEqual(h.Data.High, [1090; 1190; 1290; 1390]);", "testCase.verifyEqual(h.Data.FirstIndex, [1; 11; 21; 31]);", '"Mean |Shapley value| (mg)"'),
+                               e.pin("shapleySampleViewIsSignedAndAddsUp", "testCase.verifyEqual(h.Data.Value, analytical(3, :).', AbsTol=1e-9);", "testCase.verifyLessThan(abs(h.Info.AccountingError), 1e-9);", "'patworks:plot:Sample');"),
+                               e.pin("shapleyDrawsSortedBarsForFewFeatures", "weights = [3; -1; 0.2; 2; -0.5];", 'testCase.verifyEqual(h.Info.Layout, "bars");', "[~, order] = sort(values, 'descend');", '"Mean |Shapley value|"'),
+                               e.pin("shapleyDrawsPermutationImportance", 'testCase.verifyEqual(h.Info.Kind, "importance");', '"Δ RMSE when permuted (mg)"', "'patworks:plot:View');", "'patworks:plot:ExplanationResult');"),
+                               e.pin("function [result, analytical, query] = linearShapley", "background = X(1:12, :);", "rows = X(13:16, :);", "2 + raw * beta")],
+                    "absTol": 1e-9, "beta": beta.tolist(), "rows": rows.tolist(), "background": background.tolist(), "parts": parts.tolist(), "axis": list(range(1000, 1391, 10)),
+                    "low": [1000, 1100, 1200, 1300], "high": [1090, 1190, 1290, 1390], "first": [1, 11, 21, 31],
+                    "few": {"rows": few[:3].tolist(), "background": few[3:].tolist(), "weights": weights.tolist(), "names": ["w", "x", "y", "z", "v"], "mean": np.abs(ofFew).mean(axis=0).tolist()}},
+        "importance": {"source": [old.pin("globalShapleyDisplayAveragesAbsoluteValuesOverQueryRows", "testCase.verifyEqual(result.Values,[2.5 -3.5;0.5 -1.5],AbsTol=1e-12);", "testCase.verifyEqual(data.Values,[1.5;2.5],AbsTol=1e-12);", "testCase.verifyEqual(data.Variability,sqrt(2)*[1;1],AbsTol=1e-12);"),
+                                  old.pin("manySingletonFeaturesDrawASortedLineWithASpreadBand", "testCase.verifyEqual(data.Values([1 2 4:24]),zeros(23,1));", "testCase.verifyGreaterThan(data.Values(3),0);"),
+                                  old.pin("function result=additiveShapley", "[3 4;1 2],[0 0;1 1],NumPermutations=5);")],
+                       "values": [[2.5, -3.5], [0.5, -1.5]], "mean": [1.5, 2.5], "sd": [2**0.5, 2**0.5]},
+        "effects": {"source": [e.pin("effectsDrawPartialDependenceWithICEAndRug", "testCase.verifyEqual(h.Info.NumICE, size(X, 1));", "testCase.verifyEqual(h.Info.Ranges, abs(beta(3)) * (max(pdp.Grid) - min(pdp.Grid)), ...", '"Value of variable 3 (Wavelength 1020 nm)"', '"Predicted API (mg)"'),
+                               e.pin("effectsCentrePDPNextToALE", "testCase.verifyTrue(h.Info.Centered);", "pdp.PartialDependence - mean(pdp.PartialDependence)", "testCase.verifyEqual(h.Data.X(~pdpRows), ale.BinCenters);", "ice(1:end-1, 1), pdp.ICE(1, :).' - mean(pdp.PartialDependence)"),
+                               e.pin("effectsRejectBadInput", "'patworks:plot:Features');", "testCase.verifyEqual(twoFeatures.Info.Features, [1 2]);", "'patworks:plot:EffectsResult');"),
+                               e.pin("function [f, X, d, beta] = effectModel", "beta(3) = 0.7;", "beta(6) = 0.5;", "f = @(raw) 1 + raw * beta;")],
+                    "absTol": 1e-12, "slopes": {"3": 0.7, "6": 0.5}},
+        "embedding": {"source": [e.pin("embeddingDrawsTheTrainingMapWithPurity", "testCase.verifyEqual(h.Info.Purity, expected, AbsTol=1e-12);", "testCase.verifyEqual(h.Info.ChancePurity, 3*10*9/(30*29), AbsTol=1e-12);", '"5 neighbours"', '"min dist 0.1"', '"training map, n = 30"'),
+                                 e.pin("embeddingPlacesNewRowsOnTheFixedUMAPMap", "testCase.verifyFalse(h.Info.IsTraining);", '["Training map", "New rows"]', "testCase.verifyTrue(fromPipe.Info.IsTraining);"),
+                                 e.pin("embeddingOfTSNEIsTrainingOnly", '"perplexity 5"', "'patworks:plot:Transductive');", "'patworks:plot:Components');"),
+                                 e.pin("embeddingRejectsOtherInputs", "'patworks:plot:EmbeddingModel');", "'patworks:plot:Embedding');", "'patworks:plot:Data');", "'patworks:plot:Reference');")],
+                      "absTol": 1e-12, "axis": wavelength.tolist(), "X": np.round(np.repeat(centres, 10, axis=0) + 0.02 * np.random.default_rng(5).standard_normal((30, 16)), 6).tolist(), "classes": [name for name in "abc" for _ in range(10)], "chance": 3 * 10 * 9 / (30 * 29)},
+        "multiway": {"source": [c.pin("multiwayLoadingsShowOneMode", "testCase.verifyEqual(h.Data.Loadings, model.Factors{2}.', AbsTol=1e-12);", '["Component 1" "Component 2"]', '"Emission (nm)"', "testCase.verifyEqual(byDefault.Info.Mode, 1);", '"Scores (mode 3)"', "'patworks:plot:Mode');")], "axis": [300, 320, 340, 360, 380]},
+        "detection": {"source": [detection.pin("cubeKeepsPixelOrientationTargetAndMask", "testCase.verifyEqual(score.CData,[2 4 6; 3 5 NaN],AbsTol=1e-14);", "testCase.verifyEqual(decisions.CData,[1 3 1; 2 4 5]);", "testCase.verifyEqual(residual.CData,[1 3 5; 2 4 NaN],AbsTol=1e-14);"),
+                                 detection.pin("matrixKeepsRowIndicesAndShowsQThreshold", "testCase.verifyEqual(score.YData(:),[6;5;4;3;2;NaN],AbsTol=1e-14);", "testCase.verifyEqual(decisions.YData(:),[3;1;1;2;4;5]);"),
+                                 detection.pin("rejectsMissingTargetAndInvalidSpatialSize", "'patworks:plotting:PlotTarget');", "'patworks:plotting:PlotImageSize');"),
+                                 detection.pin("function result = exampleResult", "'QResiduals',(1:6).','QLimit',4.5,'ImageSize',[2 3], ...")],
+                      "result": {"scores": [[6, 2], [5, 3], [4, 4], [3, 5], [2, 6], [1, 7]], "targetNames": ["ABS", "PS"], "qResiduals": [1, 2, 3, 4, 5, 6], "qLimit": 4.5, "imageSize": [2, 3],
+                                 "classifications": [["detected", "clutter"], ["clutter", "possible"], ["clutter", "detected"], ["possible", "no-call"], ["no-call", "clutter"], ["excluded", "excluded"]]},
+                      "maps": {"score": [2, 4, 6, 3, 5, None], "decision": [1, 3, 1, 2, 4, 5], "q": [1, 3, 5, 2, 4, None]}, "rows": {"score": [6, 5, 4, 3, 2, None], "decision": [3, 1, 1, 2, 4, 5]}},
+        "performance": {"source": [performance.pin("reportAndPlotUseStoredEstimates", 'a = assess(curvatureStudy(),IndependentUnit="ReportID",BiasLimit=.4);', "t.verifyGreaterThanOrEqual(numel(findall(f,'Type','axes')),2);"),
+                                   performance.pin("function d = curvatureStudy", "bias = repelem([.36;-.18;-.36;-.18;.36],4);", "result = reference+bias+repmat([-.06;-.02;.02;.06],5,1);")],
+                        "reference": [10, 15, 20, 25, 30], "bias": [0.36, -0.18, -0.36, -0.18, 0.36], "scatter": [-0.06, -0.02, 0.02, 0.06]},
+    }
+
+
 def array(value):
     """A list as MATLAB reads it: a matrix goes down its columns."""
     flat = np.array(value["data"], dtype=float)
@@ -432,11 +485,11 @@ def main() -> None:
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks", "patworksCommit": commit, "licence": "MIT, Copyright (c) 2026 JeppeHagedorn",
         "note": "Written by tools/extract_plots_fixtures.py: what PATworks' tests state of its plots. The noise of the data is NumPy's in place of MATLAB's randn.",
-        "spectra": spectra, "correlation": correlation_cases(root, spectra["data"]), "loadings": loading_cases(root), "uses": uses_cases(root, spectra["data"]), "plans": plans_cases(root, spectra["data"]), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
+        "spectra": spectra, "correlation": correlation_cases(root, spectra["data"]), "loadings": loading_cases(root), "uses": uses_cases(root, spectra["data"]), "plans": plans_cases(root, spectra["data"]), "later": later_cases(root), "scores": scores_cases(root), "predicted": predicted_cases(root), "drawn": drawn_cases(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/plots_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")).replace('{"name":', '\n{"name":') + "\n")
-    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['uses'])} of what a model uses, {len(out['plans'])} of plans and searches, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
+    print(f"wrote {target.name}: {len(out['spectra']['cases'])} cases of spectra, {len(out['correlation'])} of correlation, {len(out['loadings']) - 1} of loadings, {len(out['uses'])} of what a model uses, {len(out['plans'])} of plans and searches, {len(out['later'])} of the later families, {len(out['scores'])} of scores, {len(out['predicted'])} of predicted, {len(out['drawn']['cases'])} drawn; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":
