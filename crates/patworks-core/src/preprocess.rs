@@ -3018,7 +3018,7 @@ impl Fitted {
 fn unscaled_text(variables: &[f64], axis: bool) -> String {
     let count = variables.len();
     let plural = if count == 1 { "" } else { "s" };
-    let mut text = format!("ParetoScaler: the scale is zero for {count} variable{plural}, constant in the calibration rows and left unscaled");
+    let mut text = format!("ParetoScaler: the scale is zero for {count} variable{plural}, constant or almost so in the calibration rows and left unscaled");
     if !axis {
         text.push_str(" (counted from 0)");
     }

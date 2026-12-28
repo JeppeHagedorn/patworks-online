@@ -45,7 +45,7 @@
 - Stage: preprocess
 - Purpose: Divides each spectrum by the mean or area of a reference band.
 - Use it when: One band must be equally strong in every sample, such as an internal standard, the solvent or the polymer itself. Dividing by it takes away path length, amount of sample and power of the source.
-- Not when: The band changes with the content, or lies under another band that does: its changes then spread over the whole spectrum. An offset or a background under the band counts as signal, so remove it first; in a script, baselineCorrection subtracts a line under the band. A band whose mean is near zero, as after SNV or in a derivative, gives huge values without meaning; only one that is zero is named in warnings, and that spectrum stays as it is.
+- Not when: The band changes with the content, or lies under another band that does: its changes then spread over the whole spectrum. An offset or a background under the band counts as signal, so remove it first; in a script, baselineCorrection subtracts a line under the band. A band whose mean is near zero, as after SNV or in a derivative, gives huge values without meaning; only one that is zero is named, in a script's warnings, and that spectrum stays as it is.
 - Also called: internal standard, reference band, area, ratio, normalization
 - Needs: nothing
 - On the page: prep-card
@@ -229,7 +229,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Title: Pareto scaling
 - Stage: preprocess
 - Purpose: Divides each variable by the square root of its standard deviation.
-- Use it when: The variables are peaks of very different size, as in mass spectra, NMR or chromatograms, and small ones should count for more, but noise not for as much as after autoscaling. A variable that is constant in the calibration is not scaled, and warnings names it.
+- Use it when: The variables are peaks of very different size, as in mass spectra, NMR or chromatograms, and small ones should count for more, but noise not for as much as after autoscaling. A variable that is constant in the calibration is not scaled; in a script, warnings names it.
 - Not when: The variables have different units; autoscale them. For spectra, plain mean-centring is often enough: channels that hold only noise gain weight here too, so let the cross-validation decide. Loadings and coefficients are then in scaled units and no longer look like spectra.
 - Also called: scaling, umetrics, simca, metabolomics, square root
 - Needs: nothing
@@ -244,7 +244,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Stage: preprocess
 - Purpose: Divides each spectrum by its value at one position.
 - Use it when: An internal standard or another constant band has a clear top that stays in its place.
-- Not when: That one reading is noisy: its noise goes into the size of the whole spectrum. A band takes the mean of many points; 21 of them cut this error to about a fifth. If the peak moves, you divide by its flank. An offset or a background under it counts as signal, so remove it first. The peak must not change with the content. A spectrum that is zero there stays as it is, and warnings names it.
+- Not when: That one reading is noisy: its noise goes into the size of the whole spectrum. A band takes the mean of many points; 21 of them cut this error to about a fifth. If the peak moves, you divide by its flank. An offset or a background under it counts as signal, so remove it first. The peak must not change with the content. A spectrum that is zero there stays as it is; in a script, warnings names it.
 - Also called: internal standard, ratio, normalization, height
 - Needs: nothing
 - On the page: prep-card
@@ -286,7 +286,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Stage: preprocess
 - Purpose: Like SNV, but takes the centre and the size from the lowest readings of each spectrum.
 - Use it when: A few strong bands differ so much between samples that they decide the mean and SD of SNV, while the low part of the spectrum changes with scatter only. The percentile is the share of the readings that is used.
-- Not when: The lowest readings are an empty, flat baseline, as in many IR and Raman spectra: their spread is only noise (warnings names a spectrum where it is zero), and dividing by it gives each spectrum a random size. In a made-up test, copies of one spectrum then differed by 16 %, against 0.2 % after SNV. Otherwise use a higher percentile, or name the region yourself with SNV from part of the spectrum.
+- Not when: The lowest readings are an empty, flat baseline, as in many IR and Raman spectra: their spread is only noise (in a script, warnings names a spectrum where it is zero), and dividing by it gives each spectrum a random size. In a made-up test, copies of one spectrum then differed by 16 %, against 0.2 % after SNV. Otherwise use a higher percentile, or name the region yourself with SNV from part of the spectrum.
 - Also called: robust normal variate, scatter, percentile, guo
 - Needs: nothing
 - On the page: prep-card

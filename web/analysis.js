@@ -1049,7 +1049,7 @@ const API_WORDS = [
   [/ groupCenterStep\(.*$/s, ""],
   [/(counts as wrong\.) predictionRule: .*$/s, "$1"],
   [/; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with .*$/s, "."],
-  [/ Use spaSelector \(it learns no response\), or select the variables first .*$/s, ""],
+  [/ Use (?:foldPLSSelector [^.]*?, or )?spaSelector \(it learns no response\), or select the variables first .*$/s, ""],
   [/ Set ZeroScale to "zero" to return zeros for such spectra\./, ""],
   [/ Use \{ method: "groups" \} to hold out whole groups\./, ""],
   [/ Inspect with extract\./, ""],

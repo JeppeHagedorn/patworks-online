@@ -58,9 +58,13 @@ fn unconverted(input: &[f64], output: &[f64], unit: IntensityUnit, axis: Option<
         Some(a) => format!("at {}", a[j]),
         None => format!("of variable {j} (counted from 0)"),
     };
+    let value = input[j];
+    if value.abs() > 1e12 {
+        return format!("the {name} {value:e} {place} cannot be converted: it is too large. Correct or leave out the spectrum, or check that InputUnit is what was measured.");
+    }
     format!(
         "the {name} {} {place} cannot be converted: there is no such conversion {limit}. Correct or leave out the spectrum, or check that InputUnit is what was measured.",
-        input[j]
+        value
     )
 }
 

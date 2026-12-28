@@ -1809,29 +1809,29 @@
     "PCA | sport": "2758a263 bc79efd7 29a297ac 97dd34e3 a1f2c151 d03cfcd5 d35eced3 4c7a63c0 7249cc26 035bc124",
     "PCA | predictorEnvelope": "2758a263 aea31e0c 784f291a aac1803e d5a13f3d 16ad850a 6cc15af8 600eec98 139bd5f4 015e5793",
     "PCA | ensemble": "2758a263 e9f134f2 93619dde ef2bda80 f8907b36 8267792a ec5c4eba f31ae73e !4b03ce15 !4b03ce15",
-    "PCA(em) | pls": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | pls(em)": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | pls(simpls)": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | pls(dspls)": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | pcr": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | mlr": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | plsda": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | plsda(em)": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | simca": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | knn": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | discriminantAnalysis": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | knnRegression": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | cls": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | pacls": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | cls(library)": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | pacls(library)": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | huberPls": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | kernelPls": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | lwpls": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | lssvm": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | sport": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | predictorEnvelope": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
-    "PCA(em) | ensemble": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !604eec22 !4dbd2db0 !4dbd2db0 !4dbd2db0",
+    "PCA(em) | pls": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | pls(em)": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | pls(simpls)": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | pls(dspls)": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | pcr": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | mlr": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | plsda": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | plsda(em)": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | simca": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | knn": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | discriminantAnalysis": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | knnRegression": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | cls": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | pacls": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | cls(library)": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | pacls(library)": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | huberPls": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | kernelPls": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | lwpls": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | lssvm": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | sport": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | predictorEnvelope": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
+    "PCA(em) | ensemble": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !75509634 !b55a8022 !b55a8022 !b55a8022",
     "ColumnTransformer | pls": "2758a263 26e5a247 dc5e370e c0922087 e6ffba86 138e18f7 aa73855f f9226003 84f3173b 2e2b6fcc",
     "ColumnTransformer | pls(em)": "2758a263 26e5a247 e177d7fe 7fd13569 e6ffba86 138e18f7 aa73855f f9226003 84f3173b 2e2b6fcc",
     "ColumnTransformer | pls(simpls)": "2758a263 0bec4286 dc5e370e c0922087 e6ffba86 138e18f7 a67ac997 d019a54b 9276be87 2e2b6fcc",
@@ -2047,7 +2047,7 @@
     "GroupCenter(centroid)": "e6395af5 fddffd28 bb24893c 5d4e4339 5d4e4339 73997743 51454466 80c448e5 21d858e4 d6830784 cc1ac21c 07c63725 3c48b2f1 f9dd7d2e f9dd7d2e 09deba70",
     "FittedImputer": "eaac19a1 84b276f2 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 6c57f73c 8a5511c0 20e565f0 a95124a8 3c48b2f1 2f8b5ab1 2f8b5ab1 372286e1",
     "PCA": "8c386525 !ba3ae61e a77ee1fc 5d4e4339 5d4e4339 73997743 1cb98bcf 11646b09 !881a1d3c 11469cfb e2e0c49f 1423488b 3c48b2f1 !d1a3cc95 ef1af98f e60f3b32",
-    "PCA(em)": "!4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0 !4dbd2db0",
+    "PCA(em)": "!b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022 !b55a8022",
     "ColumnTransformer": "8e418c30 3f88a77f 17b190be ef1edf1e ef1edf1e 70ea0959 b45d0520 3bb178cc !486ae723 48070b75 e42f9123 bea01beb aea13116 !3048137e 7d9fdb07 050ea9b6",
     "FeatureUnion": "cc2fa949 !8f63f73f e2dd4116 026883d5 026883d5 571b1cf3 4de3024b 2e4dccb3 !e40ab94d 5f91ce32 2123ad71 0cd43d66 bc904087 !e98a9546 492c17c1 99f2d30e",
     "FeatureUnion(y)": "56f037c2 !8a422488 a9a1bc6a !2ba6011f !2ba6011f !2ba6011f 0544c4a2 !685005e2 !e40ab94d 9d5621b7 92f7f4fe !98c9f2ce !7905023e !43b99d11 !6f9812b7 9ab780ed",
@@ -2438,7 +2438,7 @@
     "GroupCenter(centroid)": "1c9d6fca 4246ee31",
     "FittedImputer": "c4f46e5b b52698e0",
     "PCA": "09ffbe60 4e4613b2",
-    "PCA(em)": "!4dbd2db0 !4dbd2db0",
+    "PCA(em)": "!b55a8022 !b55a8022",
     "ColumnTransformer": "482984dd af36fd87",
     "FeatureUnion": "c2bfc571 018db469",
     "FeatureUnion(y)": "!1c25218c !f062a77b",
@@ -2581,7 +2581,7 @@
     "GroupCenter(centroid)": "46179ef7 34d0b8fb",
     "FittedImputer": "9d179242 34d0b8fb",
     "PCA": "70bfd0c7 34d0b8fb",
-    "PCA(em)": "!967451c0 !967451c0",
+    "PCA(em)": "!a4d81892 !a4d81892",
     "ColumnTransformer": "dbe3eff3 9eed159c",
     "FeatureUnion": "ce5bc097 ba30f3b4",
     "FeatureUnion(y)": "f60a452d !91f0aa67",
@@ -2619,6 +2619,11 @@
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in crossValidate(): patworks.featureSelection.SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector with a plsda() as its supportModel, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "75509634": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [INVALID_STEP]: pca() with missingX: \"em\" is no step: the steps before and after it take complete spectra only. Put pcaImputerStep() with the same number of components first, which fills the gaps in the same way, and then pca() without missingX; where that step cannot go, fill them by a simple rule, with fittedImputerStep(). On its own it is pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "76035156": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3280,11 +3285,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: CARSSelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "4dbd2db0": {
-   "code": "INVALID_STEP",
-   "id": "MATLAB:validators:mustBeFinite",
-   "message": "pca() with missingX: \"em\" is no step: the steps before and after it take complete spectra only. Put pcaImputerStep() with the same number of components first, which fills the gaps in the same way, and then pca() without missingX; or fill them by a simple rule, with fittedImputerStep(). On its own it is pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)"
-  },
   "4dc18f3e": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -3464,11 +3464,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "AddNoise is an augmenter, not a step of plsdaPathSearch: augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
-  },
-  "604eec22": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [INVALID_STEP]: pca() with missingX: \"em\" is no step: the steps before and after it take complete spectra only. Put pcaImputerStep() with the same number of components first, which fills the gaps in the same way, and then pca() without missingX; or fill them by a simple rule, with fittedImputerStep(). On its own it is pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "63e1ec71": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3915,11 +3910,6 @@
    "id": null,
    "message": "Branch \"b\": IntervalPLSSelector is not available in plsda(): it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
-  "967451c0": {
-   "code": "INVALID_STEP",
-   "id": "MATLAB:validators:mustBeFinite",
-   "message": "Branch \"b\": pca() with missingX: \"em\" is no step: the steps before and after it take complete spectra only. Put pcaImputerStep() with the same number of components first, which fills the gaps in the same way, and then pca() without missingX; or fill them by a simple rule, with fittedImputerStep(). On its own it is pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)"
-  },
   "96b93ddd": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -4029,6 +4019,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "IntervalPLSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
+  },
+  "a4d81892": {
+   "code": "INVALID_STEP",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "Branch \"b\": pca() with missingX: \"em\" is no step: the steps before and after it take complete spectra only. Put pcaImputerStep() with the same number of components first, which fills the gaps in the same way, and then pca() without missingX; where that step cannot go, fill them by a simple rule, with fittedImputerStep(). On its own it is pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)"
   },
   "a5829998": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4164,6 +4159,11 @@
    "code": "COMPONENTS_UNAVAILABLE",
    "id": "patworks:regression:TooManyComponents",
    "message": "Fitting without fold 1 of 2 (r 5, r 6, r 7, … 31 rows): NumComponents must not exceed min(samples-1, variables) = 4. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"fold\":0}"
+  },
+  "b55a8022": {
+   "code": "INVALID_STEP",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "pca() with missingX: \"em\" is no step: the steps before and after it take complete spectra only. Put pcaImputerStep() with the same number of components first, which fills the gaps in the same way, and then pca() without missingX; where that step cannot go, fill them by a simple rule, with fittedImputerStep(). On its own it is pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)"
   },
   "b5622131": {
    "code": "CV_FAILED",

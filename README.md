@@ -3854,7 +3854,7 @@ const { lambdas, criteria } = await smooth.details(fresh);         // one lambda
   and of `predict()`, and in `rowWarnings` of fitted steps, with the sample, as
   PATworks warns of them. The numbers are the same as without. A conversion that
   gives no finite number is refused, with the value and its place. `pw.preprocess()` returns
-  spectra alone, and a cross-validation that runs inside the engine does not say it.
+  spectra alone; `crossValidate()`, the searches and `domainInvariantPls()` do not say it.
 - **`fitted.preprocessed(dataset, { steps })`** (PATworks' `transformThrough`)
   gives the spectra after the first steps as they were fitted, also behind
   filters that learn from the references. All steps before the model unless given.
@@ -10825,7 +10825,8 @@ leaves it, as PATworks writes a Pipeline or a transformer without a model.
 at which wavelength each output stands; bands and other computed features stand
 at none. There are no limits (`calibration` is refused, `UNSUPPORTED_MODEL`). A
 step fitted by `fitStep()` or `groupCenter()` keeps no spectra to check a program
-on: fit it with `fitSteps([step], dataset)`. One that learns from reference values
+on: fit it with `fitSteps([step], dataset)` (of the group centering only
+`mode: "centroid"` can be exported). One that learns from reference values
 (OSC, EISC, a PLS selector) is exported with the model behind it.
 
 **Support vector machines.** `lssvm()`, `svr()` and `svmda()` with
@@ -11978,7 +11979,7 @@ identifiers. Indices and fold numbers are 0-based.
   PATworks' is `1:p`; on it positions keep index rules in both.
 - **`data.window(from, to)` takes the nearest channel** for a limit that lies
   between two, inside the range or outside it; PATworks' `window` keeps those
-  inside only. A range that holds no channel is refused by both
+  inside only. `Infinity` and `-Infinity` leave an end open in both. A range that holds no channel is refused by both
   (`EMPTY_WINDOW`, `patworks:data:EmptyWindow`).
 - **`NJobs` is checked and ignored** (one thread). `MaxIterationsAfterWarmStart` is accepted and ignored, as in
   PATworks since 1.0. The baseline and Raman steps refuse NaN and infinite

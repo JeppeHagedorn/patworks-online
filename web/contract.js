@@ -523,7 +523,7 @@ export const REFUSALS = {
     id: "MATLAB:validators:mustBeFinite",
     reason: "missing",
     applies: (s) => s.item === "pca" && s.missing === "em",
-    message: () => `pca() with missingX: "em" is no step: the steps before and after it take complete spectra only. Put pcaImputerStep() with the same number of components first, which fills the gaps in the same way, and then pca() without missingX; or fill them by a simple rule, with fittedImputerStep(). On its own it is pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)`,
+    message: () => `pca() with missingX: "em" is no step: the steps before and after it take complete spectra only. Put pcaImputerStep() with the same number of components first, which fills the gaps in the same way, and then pca() without missingX; where that step cannot go, fill them by a simple rule, with fittedImputerStep(). On its own it is pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)`,
     upstream: false,
     opens: null,
   },

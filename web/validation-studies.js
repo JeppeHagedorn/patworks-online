@@ -629,6 +629,9 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    */
   function assessSpectralPrecision(...args) {
     const run = async (X, study, options = {}) => {
+      if (study && typeof study === "object" && !Array.isArray(study) && Object.keys(study).some((key) => PRECISION_OPTIONS.includes(key)) && !Object.values(study).some((v) => Array.isArray(v) && v.length === X?.rows)) {
+        throw pfail("patworks:validation:Input", "The second argument is the study, and this looks like options, which come third: assessSpectralPrecision(dataset, null, { ... }) takes the study from the dataset's own columns.");
+      }
       onlyOptions("assessSpectralPrecision()", options, PRECISION_OPTIONS, ["spectralIntervals", "byMaterial"]);
       const several = severalOf(options.model); // (else PATworks' words for results without a name)
       const {

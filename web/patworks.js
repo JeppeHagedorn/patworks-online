@@ -903,14 +903,17 @@ export class Dataset {
    * Variables from `from` to `to` (axis units, inclusive). A limit between two
    * places of the axis takes the nearest one, inside the range or outside it;
    * a range that holds no place of the axis is refused (EMPTY_WINDOW).
+   * Infinity and -Infinity leave an end open.
    */
   window(from, to) {
-    if (!Number.isFinite(from) || !Number.isFinite(to)) throw new PatworksError("INVALID_OPTION", `window() needs two finite numbers, places on the axis; got ${shown(from)} and ${shown(to)}.`);
+    if (typeof from !== "number" || typeof to !== "number" || from !== from || to !== to) throw new PatworksError("INVALID_OPTION", `window() needs two numbers, places on the axis (Infinity for an open end); got ${shown(from)} and ${shown(to)}.`);
     if (!this.axis.some((v) => v >= Math.min(from, to) && v <= Math.max(from, to))) {
       throw new PatworksError("EMPTY_WINDOW", `No axis values lie between ${from} and ${to}: the spectra have ${describeAxis(this.axis, this.axisUnit)}.`, { id: "patworks:data:EmptyWindow" });
     }
-    const nearest = (value) => {
+    const nearest = (limit) => {
       let best = 0;
+      // (an open end is the end of the axis)
+      const value = Number.isFinite(limit) ? limit : limit > 0 ? this.axis.reduce((a, b) => Math.max(a, b)) : this.axis.reduce((a, b) => Math.min(a, b));
       for (let j = 1; j < this.axis.length; j++) {
         if (Math.abs(this.axis[j] - value) < Math.abs(this.axis[best] - value)) best = j;
       }
@@ -6322,9 +6325,11 @@ function smootherDetails(json) {
   const out = {};
   for (const [key, value] of Object.entries(JSON.parse(json))) {
     const name = key[0].toLowerCase() + key.slice(1);
+    // (null is what JSON makes of NaN and Inf; a lambda that cannot be used has the criterion Inf, as in PATworks)
+    const missing = key === "Criteria" ? Infinity : NaN;
     if (!Array.isArray(value)) out[name] = value;
     else if (value.some((v) => Array.isArray(v))) {
-      out[name] = value.map((row) => (row.some((v) => typeof v === "boolean") ? row.slice() : Float64Array.from(row, (v) => v ?? NaN)));
+      out[name] = value.map((row) => (row.some((v) => typeof v === "boolean") ? row.slice() : Float64Array.from(row, (v) => v ?? missing)));
     } else out[name] = typeof value[0] === "boolean" ? value : Float64Array.from(value, (v) => v ?? NaN);
   }
   return out;

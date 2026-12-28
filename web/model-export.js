@@ -241,7 +241,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
 
   /** One step that was fitted by a function of its own, which keeps no spectra to check a program on. */
   const alone = " Fit the step with pw.fitSteps([step], dataset), and export that. One that learns from the reference values is exported with the model behind it.";
-  const ALONE = { FittedStep: alone, FittedGroupCenter: alone, FittedImputerModel: alone };
+  const ALONE = { FittedStep: alone, FittedGroupCenter: " Only its mode \"centroid\" can be: fit pw.fitSteps([pw.groupCenterStep({ mode: \"centroid\" })], dataset), and export that.", FittedImputerModel: alone };
 
   const notExported = (what, name) => exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr(), mlr(), lssvm(), svr() or svmda() pipeline, a fitted pca() or fitSteps(); ${name} cannot be exported.${ALONE[name] ?? ""}`);
 

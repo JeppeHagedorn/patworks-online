@@ -77,7 +77,8 @@ console.log("A range of the axis\n");
   await refused("a range outside the axis", () => data.window(...empty), "EMPTY_WINDOW", id, "between 5000 and 6000", "5 points, 1000 to 1400 nm");
   await refused("... on the other side", () => data.window(1, 999), "EMPTY_WINDOW", id);
   await refused("a range between two channels", () => beer.window(1100.5, 1100.7), "EMPTY_WINDOW", id);
-  for (const [from, to] of [[NaN, 1200], [1100, Infinity], ["1100", 1200], [1100, undefined]]) await refused(`limits that are no finite numbers: ${from} and ${to}`, () => beer.window(from, to), "INVALID_OPTION", "two finite numbers");
+  for (const [from, to] of [[NaN, 1200], ["1100", 1200], [1100, undefined]]) await refused(`limits that are no numbers: ${from} and ${to}`, () => beer.window(from, to), "INVALID_OPTION", "two numbers");
+  check("Infinity leaves an end open, on an axis that runs down too", beer.window(1200, Infinity).axis[0] === 1200 && beer.window(1200, Infinity).axis.at(-1) === beer.axis.at(-1) && same(beer.window(-Infinity, 1200).axis, beer.window(beer.axis[0], 1200).axis) && beer.window(-Infinity, Infinity).cols === beer.cols && same(made([[1, 2, 3]], { axis: Float64Array.from([4000, 3000, 2000]) }).window(3000, Infinity).axis, [4000, 3000]));
   check("a limit between two channels takes the nearest one, as before", same(beer.window(1100.9, 1110.9).axis, [1100, 1102, 1104, 1106, 1108, 1110]));
   check("one channel, and an axis that runs down", beer.window(1100, 1100).cols === 1 && same(made([[1, 2, 3]], { axis: Float64Array.from([4000, 3000, 2000]) }).window(2000, 3100).axis, [3000, 2000]));
 }
@@ -177,6 +178,11 @@ console.log("\nThe lambda of whittaker()\n");
     check(`gcvChoosesLargerLambdaForNoisierData, "${rule}": ${[...told.lambdas].map((v) => v.toPrecision(3)).join(" and ")}, of 41`, told.lambdas[1] > told.lambdas[0] && told.criteria.every((row) => row.length === 41));
   }
   await refused("another step still has fitSteps()", () => pw.fitStep(pw.snv(), cal), "INVALID_OPTION", "whittaker()", "pw.fitSteps");
+  {
+    const grid = await pw.fitStep(pw.whittaker({ lambda: "gcv", lambdaGrid: [1e-20, 1, 100] }), data);
+    const { criteria } = await grid.details(data);
+    check("a lambda of the grid that cannot be used has the criterion Infinity, as in PATworks", criteria.some((row) => row[0] === Infinity) && criteria.every((row) => !row.some(Number.isNaN)));
+  }
   await refused("spectra on another axis", () => fixed.details(test), "AXIS_MISMATCH");
 }
 
