@@ -7575,6 +7575,23 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `ModelSelectionReferenceTest` (chemotools' numbers, within its 10⁻⁸) and a
   NumPy calculation on three models with 1 to 6 components: VIP within 2·10⁻¹³
   (limit 10⁻¹¹), the share that a ratio stands for within 5·10⁻¹³ (10⁻⁹).
+- **Detection limits.** `limitOfDetection` takes such a model and gives a result
+  for each response:
+
+  ```js
+  const cal = complete.role("calibration");
+  const held = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 4 })), cal, { folds: 5 });
+  const lod = await pw.limitOfDetection(all, cal, { cvPredictions: held.predictions });
+  lod.perResponse[2].lodMax;                                  // Fat's, in lod.perResponse[2].responseUnit
+  lod.leverage; lod.spectralVariance;                         // what all have in common
+  await pw.limitOfDetection(all, cal, { response: "Fat" });   // perResponse has this one alone
+  ```
+
+  `response` is a name, a place from 0 or a list. The calibration rows and a
+  `test` set need the references of all responses, found by name;
+  `responseVariance` is a number, or one for each in the order of
+  `all.responseNames`. A constant response has `defined: false` and a `reason`,
+  and the others their limits.
 - **Rows without a reference.** A calibration row that lacks a value is refused
   (`NON_FINITE`, with its id), unless `pls()` is told to leave it out, with one
   response too (PATworks' `MissingY`):
@@ -7701,7 +7718,7 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
   on one response when it predicts such rows. A model of several is taken by
-  `normalizationReport`, `propagateSpectralUncertainty`,
+  `limitOfDetection`, `vipSelector`, `srSelector`, `normalizationReport`, `propagateSpectralUncertainty`,
   `assessSpectralPrecision` (these two give the names and units of its
   responses with the results), a transfer's `withModel` and the explanations
   (`pw.permutationImportance()` and its neighbours: say which with `response`). `fitCLS()` and
@@ -9409,7 +9426,7 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   gets the same width, so the coverage of a particular kind of sample can
   be lower or higher. The point model sees only the training part.
 - `limitOfDetection(fitted, dataset, options)` ports `limitOfDetection` for
-  a fitted `pls()`, `pcr()` or `mlr()` pipeline and its calibration rows,
+  a fitted `pls()` (also of [several responses](#several-responses)), `pcr()` or `mlr()` pipeline and its calibration rows,
   with PATworks' definition (Allegrini and Olivieri 2014, *Anal. Chem.* 86,
   7858): for regression vector **b**, spectral noise variance σx², reference
   error variance σy² and the leverage h₀ of a blank, LOD = k √(‖**b**‖² σx²
@@ -10671,8 +10688,8 @@ node tools/check_glucose.mjs
   all rows, and what reads such a model (the report on its steps, detection
   limits, influence, export, a recipe). Then what a model of several says of the
   variables: PATworks' `ModelSelectionReferenceTest`, NumPy, and the two
-  selector steps against the same variables chosen by hand.
-  Then their cross-validation: PATworks'
+  selector steps against the same variables chosen by hand; and its detection
+  limits for each response, NumPy's with every option. Then their cross-validation: PATworks'
   test of it, the held-out predictions, curves and fold scores of NumPy (a fold
   without a complete row, a constant response, weights, a scoring function),
   and every split design by a fit and a prediction of each fold, to the last bit.
@@ -11248,7 +11265,7 @@ node tools/check_glucose.mjs
 | `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
 | `align` | `monitoring.alignMeasurements` | Lag, window, exposures, exclusions, sequence checks, mean and overlap weights, coverage, causal availability, averaged values. JS: `pw.alignMeasurements()`. |
 | `conformal` | `regression.SplitConformalRegressor`, `makeSplits` (holdout) | Hold-out split on MATLAB's `mt19937ar` (`randperm`), whole groups, marginal and joint scores, group maxima, the finite-sample quantile. JS: `pw.splitConformal()`. |
-| `lod` | `metrics.limitOfDetection` | PLS1, PCR and MLR: scores and residual geometry, h₀ bracket, spectral and response variances from residuals, blanks, CV predictions or values, pseudounivariate limits, legacy conventions. JS: `pw.limitOfDetection`. |
+| `lod` | `metrics.limitOfDetection` | PLS of one or several responses, PCR and MLR: scores and residual geometry, h₀ bracket, spectral and response variances from residuals, blanks, CV predictions or values, pseudounivariate limits, legacy conventions. JS: `pw.limitOfDetection`. |
 | `bootstrap` | `modelSelection.bootstrapPLS`, `bootstrapPCA`, `+internal/runLatentBootstrap.m`, `alignLatentFactors.m`, `jackknifePlusRanks.m` | Case, group, circular-block and wild (Rademacher, Mammen) resampling; refits through the preprocessing; correlation and Procrustes alignment; percentile, basic, BC and BCa limits; sup-t bands; scores over in-bag appearances; OOB and jackknife+ predictions. JS: `pw.bootstrapPLS`, `pw.bootstrapPCA`. |
 | `paired_comparison` | `metrics.pairedModelComparison` (`groupSummary`, `pairedIntervals`) | Weighted RMSE, MAE, bias, SEP, Syx and slope of both models per group; cluster bootstrap of the differences on `mt19937ar`, `linearPercentile` limits. JS: `pw.pairedModelComparison` (pairing by id and fold). |
 | `regressors` | `regression.HuberPLS`, `KernelPLS`, `LocallyWeightedPLS`, `LSSVM`, `SBC`, `SPORT`, `DomainInvariantPLS`; `+internal/kernelMatrix.m`, `+internal/+kernel/`, `neighborSearch.m`, `shrinkCovariance.m` | One response each; PATworks' kernels (both helpers, which differ in rounding), stopping rules, guards and identifiers. JS: `pw.huberPls`, `pw.kernelPls`, `pw.locallyWeightedPls`, `pw.lssvm`, `pw.sport` (pipeline models), `pw.sbc`, `pw.domainInvariantPls`; `pw.multiBlockRegressor` and `pw.predictionEnsemble` are composed in `web/patworks.js`. |
@@ -12074,8 +12091,10 @@ identifiers. Indices and fold numbers are 0-based.
   two parts while `groups` is false) is not in PATworks. The Rust `conformal` module scores
   several responses (marginal and joint); the JavaScript pipelines have one.
   A fitted model is kept by `describe()` and refitted, not saved.
-- **limitOfDetection and pairedModelComparison.** `limitOfDetection` takes
-  one response so far (`Response` can only be 1); `Metadata`,
+- **limitOfDetection and pairedModelComparison.** `Response` of
+  `limitOfDetection` is for a model of several, by name or place from 0, whose
+  results stand in `perResponse` instead of one column each; with one response it
+  can only be 1. `Metadata`,
   `BlankMetadata`, `TestMetadata` have no counterpart: the only
   transform-time metadata a pipeline step of the port reads is the rows'
   groups (the GroupCenter step), which the datasets carry (in PATworks they

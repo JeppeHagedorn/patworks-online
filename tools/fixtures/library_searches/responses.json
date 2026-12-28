@@ -20,5 +20,6 @@
  "nested validation several responses": ["nestedValidate"],
  "permutation test several responses": ["permutationTest"],
  "vip several responses": ["VIPSelector"],
- "wavelengths that matter for several responses": ["VIPSelector"]
+ "wavelengths that matter for several responses": ["VIPSelector"],
+ "detection limit several responses": ["limitOfDetection"]
 }

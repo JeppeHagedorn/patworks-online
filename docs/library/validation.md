@@ -757,7 +757,7 @@ else {
 - Needs: response
 - Model: pls, pcr
 - Compare with: detectionPerformance
-- Evidence: uncertainty_patworks.json#lod; uncertainty_reference.json#lod
+- Evidence: uncertainty_patworks.json#lod; uncertainty_reference.json#lod; responses_reference.json#cases[scaled]
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -768,9 +768,9 @@ else {
 | loqFactor | Quantification limit divided by detection limit | | 10 / 3.3 | 10 / 3.3 |
 | spectralVariance | Noise variance of the preprocessed spectra | squared signal | none | leave out |
 | blankSpectra | Spectra of blanks, to estimate that noise from | | none | your blanks |
-| responseVariance | Error variance of the reference method | squared response | none | leave out |
+| responseVariance | Error variance of the reference method; a list has one for each response | squared response | none | leave out |
 | test | A test set, for the older one-number limit | | none | leave out |
-| response | Which response, when the model has several | | none | leave out for one |
+| response | Which response, when the model predicts several: a name, a place from 0 or a list | | none | leave out: each gets its limits, in perResponse |
 | legacy | The older formulas | | false | false |
 
 <!-- expect: detection limit \d+\.\d{3} to \d+\.\d{3}, quantification limit up to \d+\.\d{3} -->
