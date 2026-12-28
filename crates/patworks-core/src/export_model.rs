@@ -1,5 +1,6 @@
 //! A fitted calibration as standalone Python source, with the checks that
-//! travel with it. Port (first cut: PLS, PCR and MLR pipelines, Python only)
+//! travel with it. Port (first cut: PLS, PCR, MLR, PCA and support vector
+//! pipelines, Python only)
 //! of `patworks.io.exportModel` and `patworks.io.exportBundle` with their
 //! internal `exportPlan`, `exportDomain`, `emitPython` and
 //! `bundleVerifier`.
@@ -14,11 +15,21 @@
 //! probes never enter the limits. By default the T2 and Q limits are those
 //! the engine applies to a new sample ([`LimitMethod`]).
 //!
-//! The source contains numbers and fixed text only. No name, label, unit or
-//! other text of the data can reach it: nothing here takes one.
+//! The source contains numbers and fixed text only. No name, label or other
+//! text of the data can reach it. The one text taken here is the unit of the
+//! axis, for a program that checks it ([`Schema`]): it is written as the
+//! hexadecimal digits of its bytes, so that it is data and never code. So are
+//! the names of the classes of a classifier ([`Program::of_classes`]).
 
+mod corrections;
+mod filters;
+pub mod kernel;
+mod polynomials;
 mod python;
+mod rows;
+mod whittaker;
 
+use crate::baselines::Reweighting;
 use crate::error::{Error, Result};
 use crate::influence::{check_agreement, eps_of};
 use crate::json::Value;
@@ -26,9 +37,10 @@ use crate::latent_diagnostics::{cohort, geometry};
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
 use crate::outliers::{check_confidence, linear_percentile, HotellingT2, Latent, QResiduals};
+use crate::pca::Pca;
 use crate::pls::Pls;
 use crate::pls2::Pls2;
-use crate::preprocess::portable::{invalid, Stage};
+use crate::preprocess::portable::{invalid, Divisor, Stage};
 use crate::snv::constant_to_rounding;
 use crate::svd::svd_econ;
 
@@ -40,11 +52,15 @@ pub enum Final<'a> {
     Pls2(&'a Pls2),
     Pcr(&'a crate::pcr::Pcr),
     Mlr(&'a crate::mlr::Mlr),
+    /// A PCA: one score for each component, the program's operation is
+    /// `transform` ([`Program::of_scores`]).
+    Pca(&'a crate::pca_model::PcaModel),
 }
 
 /// The model's centring (and scaling) and its linear map.
 pub fn model_stages(model: Final) -> Result<[Stage; 2]> {
     let (center, scale, linear) = match model {
+        Final::Pca(m) => return crate::preprocess::portable::component_scores(m),
         Final::Pls(m) => (
             m.x_mean.clone(),
             m.x_std.clone(),
@@ -207,9 +223,9 @@ impl Domain {
         check_confidence(confidence)?;
         let (stored, definition) = match model {
             Latent::Pls(Pls { x_scores, .. }) | Latent::Pls2(Pls2 { x_scores, .. }) => (x_scores, "Native PLS raw score squares divided by fitted training-score variances (N-1 divisor, as HotellingT2), at the model origin."),
+            Latent::Pca(Pca { x_scores, .. }) => (x_scores, "Fitted PCA score sample eigenvalues about the fitted predictor origin."),
             Latent::Pcr(m) if m.options.fit_intercept => (&m.x_scores, "Fitted PCA score sample eigenvalues about the fitted predictor origin."),
             Latent::Pcr(m) => (&m.x_scores, "Quadratic zero-origin score distance using fitted uncentered singular-value second moments /(n-1); not centered-covariance Hotelling inference."),
-            _ => return Err(Error::new("patworks:io:ExportDomain", "Domain checks require terminal PLS or PCR.")),
         };
         let (n, a) = (x.rows, stored.cols);
         if n != stored.rows || a == 0 || n <= a {
@@ -394,12 +410,110 @@ impl Domain {
 
 // ------------------------------------------------------------------ program
 
+/// What a program asks of the axis of each row (PATworks' `FeatureSchema`,
+/// for the two of its fields that a dataset has): the calibration's
+/// coordinates in the calibration's order, and its unit.
+#[derive(Clone, Debug)]
+pub struct Schema {
+    axis: Vec<f64>,
+    unit: Option<String>,
+    tolerance: f64,
+    reorder: bool,
+}
+
+impl Schema {
+    /// `reorder`: put the channels of a row in the calibration's order by
+    /// their coordinates; else another order is another axis and is refused.
+    pub fn new(
+        axis: Vec<f64>,
+        unit: Option<String>,
+        tolerance: f64,
+        reorder: bool,
+    ) -> Result<Schema> {
+        let mut sorted = axis.clone();
+        crate::sort::sort_f64(&mut sorted);
+        let clear = |w: &[f64]| w[1] - w[0] > 2.0 * tolerance;
+        let numbers = axis.iter().all(|v| v.is_finite());
+        if !(numbers && tolerance.is_finite() && tolerance >= 0.0 && sorted.windows(2).all(clear)) {
+            return Err(Error::new(
+                "patworks:io:FeatureAxis",
+                "Axis coordinates are duplicate or ambiguous at this tolerance.",
+            ));
+        }
+        if unit.as_deref() == Some("") {
+            return Err(Error::new(
+                "patworks:io:FeatureUnits",
+                "The unit of the axis must be nonempty text.",
+            ));
+        }
+        Ok(Schema {
+            axis,
+            unit,
+            tolerance,
+            reorder,
+        })
+    }
+
+    fn python(&self) -> String {
+        let unit = self.unit.as_ref().map_or("None".to_string(), |unit| {
+            format!("bytes.fromhex('{}').decode('utf-8')", digits(unit))
+        });
+        python::SCHEMA
+            .replace("@AXIS@", &list(&self.axis))
+            .replace("@UNIT@", &unit)
+            .replace("@TOL@", &format!("{:?}", self.tolerance))
+            .replace("@REORDER@", if self.reorder { "True" } else { "False" })
+    }
+
+    /// The files of a bundle whose header is not the calibration's, with the
+    /// refusal each has to meet ("" for none).
+    fn header_checks(&self) -> Vec<(&'static str, &'static str)> {
+        let wrong = match self.unit {
+            Some(_) => "FeatureUnits",
+            None => "MissingFeatureMetadata",
+        };
+        let mut checks = vec![("invalid-header.tsv", wrong)];
+        if self.axis.len() > 1 {
+            checks.push((
+                "reversed.tsv",
+                if self.reorder { "" } else { "FeatureAxis" },
+            ));
+        }
+        checks
+    }
+}
+
 /// An exportable calibration: the stages of the whole pipeline (the last two
 /// are the model's) on rows of `width` values.
 #[derive(Clone, Debug)]
 pub struct Program {
     pub width: usize,
     pub stages: Vec<Stage>,
+    /// None: rows are positional, as PATworks' without a FeatureSchema.
+    schema: Option<Schema>,
+    /// The outputs are the scores of a PCA, not predictions.
+    scores: bool,
+    /// The outputs are the decision values of these classes.
+    classes: Option<Vec<String>>,
+}
+
+/// Whether `stage` begins a step of the pipeline: the ends that are set to 0
+/// and the projection of a PCA belong to the stage before them.
+fn begins(stage: &Stage) -> bool {
+    !matches!(
+        stage,
+        Stage::Zero(_) | Stage::Linear { .. } | Stage::Kernel { .. } | Stage::Votes(_)
+    )
+}
+
+/// The place of the model's own stages at the end of `stages`: its scaling,
+/// and its outputs, linear or by a kernel. (A vote may follow them.)
+fn model_of(stages: &[Stage]) -> Option<usize> {
+    let vote = usize::from(matches!(stages.last(), Some(Stage::Votes(_))));
+    let at = stages.len().checked_sub(2 + vote)?;
+    let known = matches!(stages[at], Stage::Scale { .. })
+        && matches!(stages[at + 1], Stage::Linear { .. } | Stage::Kernel { .. });
+    known.then_some(at)
 }
 
 /// Python's `math.fsum`: the exact sum, rounded once, so that a check here
@@ -523,10 +637,87 @@ fn total(values: impl Iterator<Item = f64> + Clone, noise: &mut Option<Noise>) -
     }
 }
 
+/// How many values `stage` makes of `p`.
+fn width_after(stage: &Stage, p: usize) -> usize {
+    match stage {
+        Stage::Select(c) => c.len(),
+        Stage::Local { starts, .. } => starts.len(),
+        Stage::Bands {
+            bands, measures, ..
+        } => bands.len() * measures.len(),
+        Stage::Window {
+            indices, kernel, ..
+        } => indices.len() + 1 - kernel.len(),
+        // (the last one, or the scores of a PCA before the model)
+        Stage::Linear { bias, .. } | Stage::Kernel { bias, .. } => bias.len(),
+        Stage::Votes(classes) => *classes,
+        _ => p,
+    }
+}
+
+/// How a [`Stage::Wavelet`] shrinks.
+fn shrinkage(stage: &Stage) -> filters::Shrinkage {
+    let Stage::Wavelet {
+        levels,
+        mirror,
+        each,
+        soft,
+        fixed,
+        ..
+    } = *stage
+    else {
+        unreachable!("a wavelet stage")
+    };
+    filters::Shrinkage {
+        levels,
+        mirror,
+        each,
+        soft,
+        fixed,
+    }
+}
+
+/// Whether `stage` does the engine's operations in the engine's order, because
+/// it solves or decides something: on the same row it finds the same bits.
+fn computes_the_engines_bits(stage: &Stage) -> bool {
+    matches!(
+        stage,
+        Stage::Smooth { .. }
+            | Stage::Baseline { .. }
+            | Stage::Spline { .. }
+            | Stage::Median { .. }
+            | Stage::Hampel { .. }
+            | Stage::TopHat { .. }
+            | Stage::Snip { log: false, .. }
+            | Stage::Hull
+            | Stage::Bands { .. }
+            | Stage::Wavelet { .. }
+    )
+}
+
 /// `stage` on one row; `None` where it refuses it. With `noise`, every sum
 /// and every value it computes is rounded at random; what it only copies
 /// stays exact.
-fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<f64>> {
+///
+/// `same`: whether `x` has the bits that the engine has at this place, as a row
+/// has that nothing has computed on yet. A stage that then computes the
+/// engine's bits is not rounded, and leaves `same` as it is.
+fn apply_one(
+    stage: &Stage,
+    x: &[f64],
+    same: &mut bool,
+    noise: &mut Option<Noise>,
+) -> Option<Vec<f64>> {
+    use crate::preprocess::portable::Map;
+    let copies = matches!(
+        stage,
+        Stage::Select(_) | Stage::Zero(_) | Stage::Impute(_) | Stage::Map(Map::Clip | Map::Abs)
+    );
+    let solves = computes_the_engines_bits(stage);
+    if *same && noise.is_some() && (copies || solves) {
+        return apply_one(stage, x, same, &mut None);
+    }
+    *same &= copies || solves;
     let p = x.len();
     let mut out: Vec<f64> = match stage {
         Stage::Snv => {
@@ -562,21 +753,22 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
         } => {
             let w = kernel.len();
             let half = edges.len() / (2 * w);
+            let count = indices.len() + 1 - w;
             if !indices.contains(&0) && constant_to_rounding(x) {
                 // Smoothing weights sum to 1, derivative weights to 0.
-                return Some(vec![x[0] * sum(kernel.iter().copied()).round(); p]);
+                return Some(vec![x[0] * sum(kernel.iter().copied()).round(); count]);
             }
             let padded: Vec<f64> = indices
                 .iter()
                 .map(|&i| if i == 0 { 0.0 } else { x[i - 1] })
                 .collect();
             let mut dot = |a: &[f64], b: &[f64]| total(a.iter().zip(b).map(|(a, b)| a * b), noise);
-            (0..p)
+            (0..count)
                 .map(|j| {
                     if j < half {
                         dot(&x[..w], &edges[j * w..(j + 1) * w])
-                    } else if j >= p - half {
-                        let e = half + j - (p - half);
+                    } else if j >= count - half {
+                        let e = half + j - (count - half);
                         dot(&x[p - w..], &edges[e * w..(e + 1) * w])
                     } else {
                         dot(&padded[j..j + w], kernel)
@@ -584,26 +776,211 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
                 })
                 .collect()
         }
-        Stage::Scatter { weights, basis } => {
+        Stage::Scatter {
+            weights,
+            reference,
+            basis,
+        } => {
             let used = x.iter().zip(weights).filter(|(_, w)| **w != 0.0);
             for values in [x, &used.map(|(v, _)| *v).collect::<Vec<f64>>()] {
                 let mean = sum(values.iter().map(|v| v / values.len() as f64));
-                flat(values, &values.iter().map(|v| v - mean).collect::<Vec<f64>>())?;
+                flat(
+                    values,
+                    &values.iter().map(|v| v - mean).collect::<Vec<f64>>(),
+                )?;
             }
             let z: Vec<f64> = x.iter().zip(weights).map(|(v, w)| v * w).collect();
-            let slope = total(z.iter().zip(&basis[..p]).map(|(a, b)| a * b), noise);
-            let offset = total(z.iter().zip(&basis[p..2 * p]).map(|(a, b)| a * b), noise);
-            let size = sum(z.iter().zip(&basis[..p]).map(|(a, b)| (a * b).abs()));
+            let (operator, terms) = basis.split_at(basis.len() / 2);
+            let products =
+                |of: &'_ [f64]| z.iter().zip(of).map(|(a, b)| a * b).collect::<Vec<f64>>();
+            let coefficients: Vec<f64> = operator
+                .chunks(p)
+                .map(|of| total(products(of).into_iter(), noise))
+                .collect();
+            let slope = coefficients[*reference];
+            let own = &operator[reference * p..(reference + 1) * p];
+            let size = sum(products(own).into_iter().map(f64::abs));
             if slope.abs() <= p as f64 * f64::EPSILON * size {
                 return None;
             }
-            x.iter().map(|v| (v - offset) / slope).collect()
+            let at = |j: usize| {
+                coefficients
+                    .iter()
+                    .enumerate()
+                    .map(move |(k, c)| c * terms[k * p + j])
+            };
+            (0..p)
+                .map(|j| {
+                    // (MSC has one term beside the reference, which is 1: no rounding)
+                    let baseline = match coefficients.len() {
+                        2 => sum(at(j)),
+                        _ => total(at(j), noise),
+                    };
+                    (x[j] - baseline) / slope
+                })
+                .collect()
         }
+        Stage::Project { weights, loadings } => {
+            let scores: Vec<f64> = weights
+                .chunks(p)
+                .map(|w| total(x.iter().zip(w).map(|(v, w)| v * w), noise))
+                .collect();
+            let at = |j: usize| scores.iter().zip(loadings[j..].iter().step_by(p));
+            let left: Vec<f64> = (0..p)
+                .map(|j| x[j] - total(at(j).map(|(t, v)| t * v), noise))
+                .collect();
+            let size = largest(x.iter().copied());
+            if largest(left.iter().copied()) <= p as f64 * f64::EPSILON * size {
+                return Some(vec![0.0; p]);
+            }
+            left
+        }
+        Stage::Filter {
+            mean,
+            weights,
+            loadings,
+            sequential,
+            restore,
+        } => {
+            let whole: Vec<f64> = x.iter().zip(mean).map(|(v, m)| v - m).collect();
+            let mut left = whole.clone();
+            for (weights, loadings) in weights.chunks(p).zip(loadings.chunks(p)) {
+                let of = if *sequential { &left } else { &whole };
+                let score = total(of.iter().zip(weights).map(|(v, w)| v * w), noise);
+                for (v, w) in left.iter_mut().zip(loadings) {
+                    *v -= score * w;
+                    if let Some(noise) = noise {
+                        *v += noise.one(score * w);
+                    }
+                }
+            }
+            if *restore {
+                left.iter_mut().zip(mean).for_each(|(v, m)| *v += m);
+            }
+            left
+        }
+        Stage::MinMax {
+            scale,
+            offset,
+            limits,
+        } => {
+            let mut moved = |v: f64, s: f64, o: f64| {
+                let rounded = noise
+                    .as_mut()
+                    .map_or(0.0, |n| n.one((v * s).abs() + o.abs()));
+                v * s + o + rounded
+            };
+            let values = x.iter().zip(scale).zip(offset);
+            let mut out: Vec<f64> = values.map(|((v, s), o)| moved(*v, *s, *o)).collect();
+            if let [low, high] = limits[..] {
+                out.iter_mut().for_each(|v| *v = v.max(low).min(high));
+                return Some(out);
+            }
+            out
+        }
+        Stage::Divide(rule) => rows::divide(rule, x, noise)?,
+        Stage::Map(map) => rows::each(*map, x, noise)?,
+        Stage::Local {
+            starts,
+            which,
+            weights,
+        } => filters::local(x, starts, which, weights, noise),
+        Stage::Spline {
+            first,
+            values,
+            factor,
+        } => filters::spline(x, first, values, factor, noise),
+        Stage::Median { indices, window } => {
+            return Some(filters::median_filter(x, indices, *window))
+        }
+        Stage::Hampel {
+            half,
+            threshold,
+            least,
+        } => return Some(filters::hampel(x, *half, *threshold, *least, noise)),
+        Stage::TopHat { half, smooth } => filters::top_hat(x, *half, *smooth, noise),
+        Stage::Snip {
+            half,
+            decreasing,
+            log,
+        } => filters::snip(x, *half, *decreasing, *log, noise)?,
+        Stage::Hull if p <= 2 => vec![0.0; p],
+        Stage::Hull => filters::above(x, &crate::baselines::rubberband(x), noise),
+        Stage::Sorted {
+            weights,
+            operator,
+            terms,
+            zero,
+        } => corrections::sorted(x, weights, operator, terms, *zero, noise)?,
+        Stage::Inverse {
+            reference,
+            unique,
+            basis,
+            operator,
+            terms,
+        } => corrections::inverse(x, [reference, unique, basis, operator, terms], noise)?,
+        Stage::Bands {
+            bands,
+            measures,
+            correct,
+        } => corrections::bands(x, bands, measures, *correct, noise)?,
+        Stage::Clipped {
+            terms,
+            rounds,
+            tolerance,
+        } => polynomials::clipped(x, *terms, *rounds, *tolerance, noise)?,
+        Stage::Background {
+            terms,
+            rounds,
+            high,
+            positive,
+            keep,
+            spectrum,
+        } => {
+            let how = polynomials::Weighing {
+                terms: *terms,
+                rounds: *rounds,
+                high: *high,
+                positive: *positive,
+                keep: *keep,
+            };
+            polynomials::background(x, how, spectrum, noise)?
+        }
+        Stage::Wavelet { low, .. } => filters::wavelet(x, low, shrinkage(stage), noise),
+        Stage::Smooth { lambda, weights } => whittaker::smooth(x, *lambda, weights, noise)?,
+        Stage::Baseline {
+            lambda,
+            rounds,
+            rule,
+        } => whittaker::baseline(x, *lambda, *rounds, *rule, noise)?,
         Stage::Linear { bias, gain, coef } => coef
             .chunks(p)
             .zip(gain.iter().zip(bias))
             .map(|(coef, (g, b))| total(x.iter().zip(coef).map(|(v, c)| v * c), noise) * g + b)
             .collect(),
+        Stage::Kernel {
+            spec,
+            centers,
+            coef,
+            bias,
+            gain,
+            mean,
+        } => {
+            let alike = kernel::alike(x, spec, centers, noise);
+            kernel::sums(&alike, coef, bias.len(), noise)
+                .iter()
+                .zip(bias.iter().zip(gain).zip(mean))
+                .map(|(sum, ((b, g), m))| (sum + b) * g + m)
+                .collect()
+        }
+        Stage::Votes(classes) => {
+            let margins = Mat {
+                rows: 1,
+                cols: p,
+                data: x.to_vec(),
+            };
+            crate::svm::svmda::vote(&margins, *classes).1.data
+        }
     };
     if let Some(noise) = noise {
         out.iter_mut().for_each(|v| *v += noise.one(*v));
@@ -613,16 +990,16 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
 
 /// `stages` on one row; `None` where one of them refuses it.
 fn apply(stages: &[Stage], x: Vec<f64>, noise: &mut Option<Noise>) -> Option<Vec<f64>> {
+    let mut same = true;
     stages
         .iter()
-        .try_fold(x, |x, stage| apply_one(stage, &x, noise))
+        .try_fold(x, |x, stage| apply_one(stage, &x, &mut same, noise))
 }
 
 impl Program {
     pub fn new(width: usize, stages: Vec<Stage>) -> Result<Program> {
         // The widths have to chain from the raw row to the outputs.
         let mut p = width;
-        let count = stages.len();
         for (k, stage) in stages.iter().enumerate() {
             let fits = match stage {
                 Stage::Snv => true,
@@ -635,34 +1012,219 @@ impl Program {
                     edges,
                 } => {
                     let w = kernel.len();
+                    // (without padding: fewer outputs than inputs)
                     w > 0
-                        && indices.len() == p + w - 1
+                        && (indices.len() == p + w - 1
+                            || indices.len() == p && w <= p && edges.is_empty())
                         && indices.iter().all(|&i| i <= p)
                         && edges.len().is_multiple_of(2 * w)
                         && (edges.is_empty() || p >= w)
                 }
-                Stage::Scatter { weights, basis } => weights.len() == p && basis.len() == 4 * p,
-                Stage::Linear { bias, gain, coef } => {
-                    !bias.is_empty()
-                        && gain.len() == bias.len()
-                        && coef.len() == bias.len() * p
-                        && k + 1 == count
+                Stage::Scatter {
+                    weights,
+                    reference,
+                    basis,
+                } => {
+                    weights.len() == p
+                        && basis.len().is_multiple_of(2 * p)
+                        && *reference < basis.len() / (2 * p)
                 }
+                Stage::Project { weights, loadings } => {
+                    !weights.is_empty()
+                        && weights.len().is_multiple_of(p)
+                        && loadings.len() == weights.len()
+                }
+                Stage::Filter {
+                    mean,
+                    weights,
+                    loadings,
+                    ..
+                } => {
+                    // (no component: a filter that found nothing to remove)
+                    mean.len() == p
+                        && weights.len().is_multiple_of(p)
+                        && loadings.len() == weights.len()
+                }
+                Stage::MinMax {
+                    scale,
+                    offset,
+                    limits,
+                } => scale.len() == p && offset.len() == p && [0, 2].contains(&limits.len()),
+                Stage::Local {
+                    starts,
+                    which,
+                    weights,
+                } => {
+                    let reach = |(start, k): (&usize, &usize)| {
+                        weights.get(*k).is_some_and(|w| start + w.len() <= p)
+                    };
+                    which.len() == starts.len() && starts.iter().zip(which).all(reach)
+                }
+                Stage::Spline {
+                    first,
+                    values,
+                    factor,
+                } => {
+                    let size = values.len() / p;
+                    let count = first.iter().max().map_or(0, |i| i + size);
+                    first.len() == p
+                        && size > 0
+                        && values.len() == p * size
+                        && !factor.is_empty()
+                        && factor.len().is_multiple_of(count)
+                }
+                Stage::Median { indices, window } => {
+                    window % 2 == 1
+                        && indices.len() == p + window - 1
+                        && indices.iter().all(|&i| i <= p)
+                }
+                Stage::Hampel { .. } | Stage::TopHat { .. } | Stage::Snip { .. } | Stage::Hull => {
+                    true
+                }
+                Stage::Sorted {
+                    weights,
+                    operator,
+                    terms,
+                    ..
+                } => {
+                    weights.len() == p
+                        && operator.len().is_multiple_of(p)
+                        && terms.len() == operator.len()
+                }
+                Stage::Inverse {
+                    reference,
+                    unique,
+                    basis,
+                    operator,
+                    terms,
+                } => {
+                    reference.len() == p
+                        && unique.len() == p
+                        && basis.len().is_multiple_of(p)
+                        && operator.len().is_multiple_of(p)
+                        && terms.len() == operator.len()
+                }
+                Stage::Bands {
+                    bands, measures, ..
+                } => {
+                    let inside =
+                        |b: &crate::preprocess::portable::BandPoint| b.low < p && b.high < p;
+                    !bands.is_empty()
+                        && !measures.is_empty()
+                        && bands.iter().all(|b| b.len() > 2 && b.iter().all(inside))
+                }
+                Stage::Divide(Divisor::Level(offset)) => *offset >= 0.0,
+                Stage::Divide(Divisor::Path(weights)) => weights.len() == p,
+                Stage::Clipped { terms, rounds, .. } => *terms > 0 && p > *terms && *rounds > 0,
+                Stage::Background {
+                    terms,
+                    rounds,
+                    spectrum,
+                    ..
+                } => p > terms + 1 && *rounds > 0 && (spectrum.is_empty() || spectrum.len() == p),
+                Stage::Wavelet { levels, low, .. } => {
+                    p > 1 && *levels > 0 && low.len() > 1 && low.len().is_multiple_of(2)
+                }
+                Stage::Divide(Divisor::Norm(order)) => *order >= 1.0,
+                Stage::Smooth { lambda, weights } => {
+                    *lambda >= 0.0 && weights.len() == p && weights.iter().all(|w| *w >= 0.0)
+                }
+                Stage::Baseline { lambda, rounds, .. } => *lambda >= 0.0 && *rounds > 0,
+                Stage::Divide(Divisor::Range { .. }) | Stage::Map(_) => true,
+                Stage::Divide(Divisor::Interval {
+                    columns, sample, ..
+                }) => columns.len() > usize::from(*sample) && columns.iter().all(|&j| j < p),
+                Stage::Divide(Divisor::Quotient { columns, reference }) => {
+                    !columns.is_empty()
+                        && columns.len() == reference.len()
+                        && columns.iter().all(|&j| j < p)
+                }
+                Stage::Divide(Divisor::Tail {
+                    percentile,
+                    epsilon,
+                }) => (0.0..=100.0).contains(percentile) && *epsilon >= 0.0,
+                Stage::Divide(Divisor::Factor {
+                    columns, weights, ..
+                }) => {
+                    !columns.is_empty()
+                        && columns.len() == weights.len()
+                        && columns.iter().all(|&j| j < p)
+                }
+                Stage::Linear { bias, gain, coef } => {
+                    !bias.is_empty() && gain.len() == bias.len() && coef.len() == bias.len() * p
+                }
+                Stage::Kernel {
+                    spec,
+                    centers,
+                    coef,
+                    bias,
+                    gain,
+                    mean,
+                } => {
+                    !bias.is_empty()
+                        && [gain, mean].iter().all(|v| v.len() == bias.len())
+                        && centers.len().is_multiple_of(p)
+                        && coef.len() == bias.len() * (centers.len() / p)
+                        && spec.degree > 0
+                }
+                Stage::Votes(classes) => *classes > 1 && p == classes * (classes - 1) / 2,
             };
             if !fits || p == 0 {
                 return Err(invalid(&format!("Stage {} does not fit its input.", k + 1)));
             }
-            if let Stage::Select(c) = stage {
-                p = c.len();
-            }
+            p = width_after(stage, p);
         }
-        if count < 2
-            || !matches!(stages[count - 1], Stage::Linear { .. })
-            || !matches!(stages[count - 2], Stage::Scale { .. })
+        let own = |stage: &Stage| matches!(stage, Stage::Kernel { .. } | Stage::Votes(_));
+        if model_of(&stages).is_none_or(|at| stages[..at].iter().any(own)) {
+            return Err(invalid("The last stages must be the model's."));
+        }
+        Ok(Program {
+            width,
+            stages,
+            schema: None,
+            scores: false,
+            classes: None,
+        })
+    }
+
+    /// The program of a PCA: its operation is `transform`.
+    pub fn of_scores(mut self) -> Program {
+        self.scores = true;
+        self
+    }
+
+    /// The program of a classifier with these classes: its operation is
+    /// `decision`, and `classify` gives the name of the largest value.
+    pub fn of_classes(mut self, names: Vec<String>) -> Result<Program> {
+        let distinct = |(k, name): (usize, &String)| !names[..k].contains(name);
+        if !matches!(self.stages.last(), Some(Stage::Votes(count)) if *count == names.len())
+            || !names.iter().enumerate().all(distinct)
         {
-            return Err(invalid("The last two stages must be the model's."));
+            return Err(invalid(
+                "Class labels must be distinct when written as text, one for each output.",
+            ));
         }
-        Ok(Program { width, stages })
+        self.classes = Some(names);
+        Ok(self)
+    }
+
+    fn operation(&self) -> &'static str {
+        if self.classes.is_some() {
+            "decision"
+        } else if self.scores {
+            "transform"
+        } else {
+            "predict"
+        }
+    }
+
+    /// Let the program check the axis of each row.
+    pub fn align(&mut self, schema: Schema) -> Result<()> {
+        if schema.axis.len() != self.width {
+            return Err(invalid("The axis does not fit the rows."));
+        }
+        self.schema = Some(schema);
+        Ok(())
     }
 
     /// Whether the pipeline starts with an imputer (NaN marks a gap).
@@ -673,7 +1235,8 @@ impl Program {
     /// How many outputs a row has: one for each response.
     pub fn outputs(&self) -> usize {
         match self.stages.last() {
-            Some(Stage::Linear { bias, .. }) => bias.len(),
+            Some(Stage::Linear { bias, .. } | Stage::Kernel { bias, .. }) => bias.len(),
+            Some(Stage::Votes(classes)) => *classes,
             _ => 0,
         }
     }
@@ -759,16 +1322,16 @@ impl Program {
         abs_tol: f64,
         rel_tol: f64,
     ) -> Result<()> {
-        let (_, model) = self.stages.split_at(self.stages.len() - 2);
-        let [Stage::Scale { .. }, Stage::Linear { bias, coef, .. }] = model else {
-            return Err(invalid("The last two stages must be the model's."));
+        let model = model_of(&self.stages).map(|at| &self.stages[at]);
+        let Some(Stage::Scale { center, .. }) = model else {
+            return Err(invalid("The last stages must be the model's."));
         };
-        let outputs = bias.len();
+        let outputs = self.outputs();
         let rows = engine.len() / outputs;
         if rows == 0
             || engine.len() != rows * outputs
             || (raw.rows, raw.cols) != (rows, self.width)
-            || (input.rows, input.cols) != (rows, coef.len() / outputs)
+            || (input.rows, input.cols) != (rows, center.len())
             || domain.is_some_and(|d| d.calibration.len() != rows)
         {
             return Err(invalid("The calibration rows do not fit the model."));
@@ -787,6 +1350,18 @@ impl Program {
         let metric_tolerance = [metric(0), metric(1), metric(2)];
         // At least 64 trials, so that the largest is near the extreme.
         let trials = 64usize.div_ceil(rows);
+        let mut plain = Vec::with_capacity(rows);
+        for i in 0..rows {
+            let out = self.run(raw.row(i));
+            let refused = out.is_none().then(|| self.refusal(raw.row(i))).flatten();
+            if let Some((step, why)) = refused {
+                return Err(Error::new(
+                    "patworks:io:UnsupportedExport",
+                    format!("The program would refuse calibration row {i} (0-based) at step {step}: {why}. Leave such rows out of the fit. Nothing was exported."),
+                ));
+            }
+            plain.push(out);
+        }
         let mut noise = Some(Noise(0x9e37_79b9_7f4a_7c15));
         for (i, expected) in engine.chunks(outputs).enumerate() {
             let refused = || vec![f64::NAN; outputs];
@@ -795,7 +1370,7 @@ impl Program {
                     Some((own, metrics)) => (own, Some((metrics, d.calibration[i]))),
                     None => (refused(), None),
                 },
-                None => (self.run(raw.row(i)).unwrap_or_else(refused), None),
+                None => (plain[i].take().unwrap_or_else(refused), None),
             };
             let mut roundings = vec![0.0f64; outputs];
             for _ in 0..trials {
@@ -810,15 +1385,22 @@ impl Program {
                 let error = (output - expected).abs();
                 if error.is_nan() || error > tolerance || rounding.is_nan() || rounding > tolerance
                 {
+                    let (kind, value) = if self.scores {
+                        ("component", "score")
+                    } else if self.classes.is_some() {
+                        ("class", "decision value")
+                    } else {
+                        ("response", "prediction")
+                    };
                     let which = if outputs == 1 {
                         String::new()
                     } else {
-                        format!(" and response {k} (0-based)")
+                        format!(" and {kind} {k} (0-based)")
                     };
                     return Err(Error::new(
                         "patworks:io:UnsupportedExport",
                         format!(
-                            "The model is too ill-conditioned to export: on calibration row {i} (0-based){which} the exported arithmetic gives {output} and the engine {expected}, and rounding alone can move such a prediction by about {rounding:.1e} (at most {tolerance:.1e} is accepted). {} Nothing was exported.",
+                            "The model is too ill-conditioned to export: on calibration row {i} (0-based){which} the exported arithmetic gives {output} and the engine {expected}, and rounding alone can move such a {value} by about {rounding:.1e} (at most {tolerance:.1e} is accepted). {} Nothing was exported.",
                             self.cause(raw.row(i), input.row(i), k, tolerance)
                         ),
                     ));
@@ -841,28 +1423,70 @@ impl Program {
         Ok(())
     }
 
+    /// The step (1-based) that refuses a row which the engine takes, and why;
+    /// `None` too where the reason is another one.
+    fn refusal(&self, row: &[f64]) -> Option<(usize, &'static str)> {
+        let mut x = self.accepted(row)?;
+        let mut step = 0;
+        for stage in &self.stages {
+            step += usize::from(begins(stage));
+            x = match apply_one(stage, &x, &mut false, &mut None) {
+                Some(out) => out,
+                None => {
+                    let why = rows::reason(stage, &x);
+                    return (!why.is_empty()).then_some((step, why));
+                }
+            };
+        }
+        None
+    }
+
     /// Where the rounding that [`Program::check`] refused in the output
     /// `which` comes from, and what to do about it.
     fn cause(&self, raw: &[f64], input: &[f64], which: usize, tolerance: f64) -> String {
         // A divisor that is itself rounding: the program against itself with
         // noise, up to each scaling.
-        let count = self.stages.len();
+        let Some(model) = model_of(&self.stages) else {
+            return String::new();
+        };
         let mut noise = Some(Noise(0x2545_f491_4f6c_dd1d));
         let mut columns: Vec<usize> = (0..self.width).collect();
         let mut clean = raw.to_vec();
         let mut moved = vec![clean.clone(); 8];
         // The number of the step: a Zero stage belongs to the step before it.
         let mut step = 0;
+        let mut same = true;
+        let mut made = "";
         for (k, stage) in self.stages.iter().enumerate() {
-            step += usize::from(!matches!(stage, Stage::Zero(_)));
+            step += usize::from(begins(stage));
             if let Stage::Select(kept) = stage {
-                columns = kept.iter().map(|&j| columns[j]).collect();
+                // (none is left after a PCA)
+                columns = kept
+                    .iter()
+                    .filter_map(|&j| columns.get(j))
+                    .copied()
+                    .collect();
             }
-            if let Stage::Scale { scale, .. } = stage {
+            if let Stage::Window {
+                indices, kernel, ..
+            } = stage
+            {
+                if indices.len() == clean.len() && !columns.is_empty() {
+                    // (no padding: the outputs are those of whole windows)
+                    let half = (kernel.len() - 1) / 2;
+                    columns = columns[half..columns.len() - half].to_vec();
+                }
+            }
+            let divisors = match stage {
+                Stage::Scale { scale, .. } => scale.clone(),
+                Stage::MinMax { scale, .. } => scale.iter().map(|s| 1.0 / s).collect(),
+                _ => vec![],
+            };
+            if !divisors.is_empty() {
                 let (mut worst, mut at) = (0.0, 0);
                 for row in &moved {
                     for (j, (v, c)) in row.iter().zip(&clean).enumerate() {
-                        let change = ((v - c) / scale[j]).abs();
+                        let change = ((v - c) / divisors[j]).abs();
                         if change > worst {
                             (worst, at) = (change, j);
                         }
@@ -870,60 +1494,179 @@ impl Program {
                 }
                 // In units of the fitted spread; an ordinary variable has 1e-10 or less.
                 if worst > 1e-6 {
-                    let place = if k + 2 == count {
+                    let place = if k == model {
                         "the scaling inside the model".to_string()
                     } else {
                         format!("step {step} (a scaler)")
                     };
+                    let variable = match columns.get(at) {
+                        Some(column) => {
+                            format!("variable {column} (0-based column of the spectrum)")
+                        }
+                        None => format!("{made} {at} (0-based)"),
+                    };
                     return format!(
-                        "The cause is variable {} (0-based column of the spectrum): after the steps before it, it is constant to rounding in the calibration rows, and {place} divides it by {:.1e}, which turns that rounding into a full-size variable. Remove the variable with a selector before the scaling, or avoid what makes it constant (a derivative where every spectrum is flat, for example).",
-                        columns[at], scale[at]
+                        "The cause is {variable}: after the steps before it, it is constant to rounding in the calibration rows, and {place} divides it by {:.1e}, which turns that rounding into a full-size variable. Remove the variable with a selector before the scaling, or avoid what makes it constant (a derivative where every spectrum is flat, for example).",
+                        divisors[at]
                     );
                 }
             }
-            let next = apply_one(stage, &clean, &mut None);
+            let next = apply_one(stage, &clean, &mut false, &mut None);
+            let start = same;
             let rows: Option<Vec<_>> = moved
                 .iter()
-                .map(|row| apply_one(stage, row, &mut noise))
+                .map(|row| {
+                    same = start;
+                    apply_one(stage, row, &mut same, &mut noise)
+                })
                 .collect();
             let (Some(next), Some(rows)) = (next, rows) else {
                 return format!(
                     "Step {step} refuses this row once its values are rounded: the row is flat to rounding."
                 );
             };
+            if let Stage::Votes(classes) = stage {
+                // The side of a machine's boundary, on which its vote depends.
+                let pairs = (0..*classes).flat_map(|i| (i + 1..*classes).map(move |j| (i, j)));
+                for (t, (first, second)) in pairs.enumerate() {
+                    if moved.iter().any(|row| (row[t] >= 0.0) != (clean[t] >= 0.0)) {
+                        return format!(
+                            "This spectrum lies on the boundary between class {first} and class {second} (0-based, in the order of fitted.classes), so that rounding decides the vote of that machine: another program may choose the other class. Two classes with the same spectrum, or with nothing that tells them apart, do this. Leave the spectrum out of the fit."
+                        );
+                    }
+                }
+            }
+            let differs = |by: f64| {
+                let own = rows.iter().flat_map(|row| row.iter().zip(&next));
+                let size = largest(clean.iter().copied());
+                largest(own.map(|(v, c)| v - c)) > by * size
+            };
+            if matches!(stage, Stage::Clipped { .. }) && differs(1e-9) {
+                return format!(
+                    "Step {step} finds the polynomial under a spectrum in rounds, and this one lies, to rounding, on the limit of what counts as a peak or of the rule that ends the rounds. Leave the spectrum out of the fit, or change the tolerance a little."
+                );
+            }
+            if matches!(
+                stage,
+                Stage::Hampel { .. } | Stage::Bands { .. } | Stage::Wavelet { .. }
+            ) && differs(1e-12)
+            {
+                return format!(
+                    "Step {step} decides value by value what it keeps, and here a value lies on the limit of its rule to rounding, which the steps before it decide. Put this step before those that compute new values."
+                );
+            }
+            if matches!(
+                stage,
+                Stage::Smooth { .. } | Stage::Baseline { .. } | Stage::Spline { .. }
+            ) {
+                // The digits a solved curve loses, which no other stage does.
+                let differences = rows
+                    .iter()
+                    .flat_map(|row| row.iter().zip(&next).map(|(v, c)| v - c));
+                let size = largest(clean.iter().copied());
+                if largest(differences) > 1e-12 * size {
+                    return format!(
+                        "Step {step} finds a smooth curve in what the steps before it computed: with a lambda of this size, or where the search for the curve stops just at its limit, their rounding moves it. Put this step before those that compute new values, or use a smaller lambda."
+                    );
+                }
+            }
             (clean, moved) = (next, rows);
+            if let Stage::Linear { .. } | Stage::Bands { .. } = stage {
+                // (the scores of a PCA, or the features of bands)
+                columns.clear();
+                made = match stage {
+                    Stage::Bands { .. } => "band feature",
+                    _ => "PCA component",
+                };
+            }
         }
         let top = largest(raw.iter().copied().filter(|v| v.is_finite()));
-        // One rounding per preprocessed value, through the coefficients.
-        let [Stage::Scale { center, scale }, Stage::Linear { gain, coef, .. }] =
-            &self.stages[count - 2..]
-        else {
-            return String::new();
+        let amplifies = format!(
+            "The preprocessing amplifies rounding: the spectrum has values up to {top:.1e}, and what varies in it is small beside them, so too few digits remain. Subtract the constant baseline from the spectra before fitting, or use fewer components."
+        );
+        let Stage::Scale { center, scale } = &self.stages[model] else {
+            return amplifies;
         };
-        let gain = gain[which];
-        let coef = &coef[which * input.len()..(which + 1) * input.len()];
-        let carried = input
-            .iter()
-            .zip(center)
-            .zip(scale.iter().zip(coef))
-            .map(|((v, c), (s, b))| (v.abs().max((v - c).abs()) / s * b * gain).powi(2))
-            .sum::<f64>()
-            .sqrt();
+        // The outputs of the model that count: those of every machine for a vote.
+        let machines = match self.stages.last() {
+            Some(Stage::Votes(classes)) => 0..classes * (classes - 1) / 2,
+            _ => which..which + 1,
+        };
+        // One rounding per kernel value or per preprocessed value, through the
+        // coefficients.
+        if let Stage::Kernel {
+            spec,
+            centers,
+            coef,
+            gain,
+            ..
+        } = &self.stages[model + 1]
+        {
+            let seen = input.iter().zip(center).zip(scale);
+            let z: Vec<f64> = seen.map(|((v, c), s)| (v - c) / s).collect();
+            let alike = kernel::alike(&z, spec, centers, &mut None);
+            let of = |k: usize| {
+                let own = coef[k * alike.len()..(k + 1) * alike.len()].iter();
+                own.map(move |c| c * gain[k])
+            };
+            let size = |k: usize| {
+                alike
+                    .iter()
+                    .zip(of(k))
+                    .map(|(a, c)| (a * c).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+            };
+            let machine = machines
+                .max_by(|a, b| size(*a).total_cmp(&size(*b)))
+                .unwrap_or(0);
+            if f64::EPSILON * size(machine) <= tolerance / 16.0 {
+                return amplifies;
+            }
+            return format!(
+                "The prediction is a small difference of large terms, one for each stored spectrum: their coefficients go up to {:.1e}. Use a smaller gamma (or boxConstraint), which keeps them small.",
+                largest(of(machine))
+            );
+        }
+        let Stage::Linear { gain, coef, .. } = &self.stages[model + 1] else {
+            return amplifies;
+        };
+        let of = |k: usize| (gain[k], &coef[k * input.len()..(k + 1) * input.len()]);
+        let size = |k: usize| {
+            let (gain, coef) = of(k);
+            input
+                .iter()
+                .zip(center)
+                .zip(scale.iter().zip(coef))
+                .map(|((v, c), (s, b))| (v.abs().max((v - c).abs()) / s * b * gain).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        let machine = machines
+            .max_by(|a, b| size(*a).total_cmp(&size(*b)))
+            .unwrap_or(0);
+        let (carried, (gain, coef)) = (size(machine), of(machine));
+        if f64::EPSILON * carried > tolerance && self.scores {
+            return format!(
+                "Component {which} (0-based) hardly varies beside the size of the spectra (values up to {top:.1e} before the preprocessing), and whitening divides it by its standard deviation, {:.1e}. Use fewer components, or whiten: false.",
+                1.0 / gain
+            );
+        }
         if f64::EPSILON * carried > tolerance {
             return format!(
-                "The largest coefficient is {:.1e}: after the preprocessing the variables are collinear, or vary too little beside their size (values up to {top:.1e} before it). With MLR use fewer variables, or PLS or PCR; with PLS or PCR use fewer components; subtract a large constant baseline before fitting.",
+                "The largest coefficient is {:.1e}: after the preprocessing the variables are collinear, or vary too little beside their size (values up to {top:.1e} before it). With MLR use fewer variables, or PLS or PCR; with PLS or PCR use fewer components; with a support vector machine a smaller gamma or boxConstraint; subtract a large constant baseline before fitting.",
                 largest(coef.iter().zip(scale).map(|(b, s)| b / s * gain))
             );
         }
-        format!(
-            "The preprocessing amplifies rounding: the spectrum has values up to {top:.1e}, and what varies in it is small beside them, so too few digits remain. Subtract the constant baseline from the spectra before fitting, or use fewer components."
-        )
+        amplifies
     }
 
     /// The standalone Python module (PATworks `emitPython`).
     pub fn python(&self, domain: Option<&Domain>) -> String {
         let has = |test: fn(&Stage) -> bool| self.stages.iter().any(test);
+        let aligned = usize::from(self.schema.is_some());
         let mut out = python::HEAD
+            .replace("@USE@", python::USE[aligned])
             .replace(
                 "@NOTE@",
                 if self.accepts_missing() {
@@ -936,10 +1679,20 @@ impl Program {
         let snv = has(|s| matches!(s, Stage::Snv));
         let scatter = has(|s| matches!(s, Stage::Scatter { .. }));
         let window = has(|s| matches!(s, Stage::Window { .. }));
-        if window || snv || scatter {
+        let divides = |test: fn(&Divisor) -> bool| {
+            let own = |s: &Stage| matches!(s, Stage::Divide(rule) if test(rule));
+            self.stages.iter().any(own)
+        };
+        let range = divides(|d| matches!(d, Divisor::Range { .. }));
+        let interval = divides(|d| matches!(d, Divisor::Interval { .. }));
+        let tail = divides(|d| matches!(d, Divisor::Tail { .. }));
+        let smooth = has(|s| matches!(s, Stage::Smooth { .. }));
+        let baseline = has(|s| matches!(s, Stage::Baseline { .. }));
+        let spline = has(|s| matches!(s, Stage::Spline { .. }));
+        if window || spline || snv || scatter || range || interval || tail {
             out += python::CONSTANT;
         }
-        if snv || scatter {
+        if snv || scatter || range || interval {
             out += python::FLAT;
         }
         if snv {
@@ -951,9 +1704,103 @@ impl Program {
         if scatter {
             out += python::SCATTER;
         }
+        if has(|s| matches!(s, Stage::Project { .. })) {
+            out += python::PROJECT;
+        }
+        if has(|s| matches!(s, Stage::Filter { .. })) {
+            out += python::FILTER;
+        }
+        if has(|s| matches!(s, Stage::Local { .. })) {
+            out += filters::LOCAL;
+        }
+        if spline {
+            out += filters::SPLINE;
+        }
+        for (used, text) in [
+            (
+                has(|s| matches!(s, Stage::Inverse { .. })),
+                corrections::INVERSE,
+            ),
+            (
+                has(|s| matches!(s, Stage::Bands { .. })),
+                corrections::BANDS,
+            ),
+        ] {
+            if used {
+                out += text;
+            }
+        }
+        let median = has(|s| matches!(s, Stage::Median { .. }));
+        let hampel = has(|s| matches!(s, Stage::Hampel { .. }));
+        let top_hat = has(|s| matches!(s, Stage::TopHat { .. }));
+        let snip = has(|s| matches!(s, Stage::Snip { .. }));
+        let hull = has(|s| matches!(s, Stage::Hull));
+        let wavelet = has(|s| matches!(s, Stage::Wavelet { .. }));
+        let clipped = has(|s| matches!(s, Stage::Clipped { .. }));
+        let background = has(|s| matches!(s, Stage::Background { .. }));
+        for (used, text) in [
+            (median || hampel || wavelet, filters::MEDIAN_OF),
+            (median, filters::MEDIAN),
+            (hampel, filters::HAMPEL),
+            (top_hat || snip || hull || clipped, filters::ABOVE),
+            (top_hat, filters::TOP_HAT),
+            (snip, filters::SNIP),
+            (hull, filters::HULL),
+            (wavelet, filters::WAVELET),
+            (clipped || background, polynomials::POLYNOMIALS),
+            (clipped, polynomials::CLIPPED),
+            (background, polynomials::BACKGROUND),
+        ] {
+            if used {
+                out += text;
+            }
+        }
+        if smooth || baseline {
+            out += python::WHITTAKER;
+        }
+        if smooth {
+            out += python::SMOOTH;
+        }
+        if baseline {
+            out += python::BASELINE;
+        }
+        let sorted = has(|s| matches!(s, Stage::Sorted { .. }));
+        if divides(|_| true) || sorted {
+            out += python::DIVIDE;
+        }
+        if sorted {
+            out += corrections::SORTED;
+        }
+        if has(|s| matches!(s, Stage::Kernel { .. })) {
+            out += python::KERNEL;
+        }
+        if has(|s| matches!(s, Stage::Votes(_))) {
+            out += python::VOTES;
+        }
+        for (used, text) in [
+            (divides(|d| matches!(d, Divisor::Norm(_))), python::NORM),
+            (range, python::RANGE),
+            (
+                divides(|d| matches!(d, Divisor::Factor { .. })),
+                python::FACTOR,
+            ),
+            (interval, python::INTERVAL),
+            (
+                divides(|d| matches!(d, Divisor::Quotient { .. })),
+                python::QUOTIENT,
+            ),
+            (tail, python::TAIL),
+            (divides(|d| matches!(d, Divisor::Level(_))), python::LEVEL),
+            (divides(|d| matches!(d, Divisor::Path(_))), python::PATH),
+        ] {
+            if used {
+                out += text;
+            }
+        }
         out.push('\n');
         // The lines of each stage; the model's two after the split.
         let mut run = Vec::with_capacity(self.stages.len());
+        let mut width = self.width;
         for (k, stage) in self.stages.iter().enumerate() {
             let tag = format!("_S{}", k + 1);
             let mut constant =
@@ -987,11 +1834,221 @@ impl Program {
                     constant("C", list(edges));
                     format!("    x = _window(x, {tag}_A, {tag}_B, {tag}_C)\n")
                 }
-                Stage::Scatter { weights, basis } => {
+                Stage::Scatter {
+                    weights,
+                    reference,
+                    basis,
+                } => {
                     constant("A", list(weights));
-                    constant("B", "0".into());
+                    constant("B", reference.to_string());
                     constant("C", list(basis));
                     format!("    x = _scatter(x, {tag}_A, {tag}_B, {tag}_C)\n")
+                }
+                Stage::Project { weights, loadings } => {
+                    constant("A", list(weights));
+                    constant("B", list(loadings));
+                    format!("    x = _project(x, {tag}_A, {tag}_B)\n")
+                }
+                Stage::Filter {
+                    mean,
+                    weights,
+                    loadings,
+                    sequential,
+                    restore,
+                } => {
+                    constant("A", list(mean));
+                    constant("B", list(weights));
+                    constant("C", list(loadings));
+                    let (sequential, restore) = (truth(*sequential), truth(*restore));
+                    format!("    x = _filter(x, {tag}_A, {tag}_B, {tag}_C, {sequential}, {restore})\n")
+                }
+                Stage::MinMax {
+                    scale,
+                    offset,
+                    limits,
+                } => {
+                    constant("SCALE", list(scale));
+                    constant("OFFSET", list(offset));
+                    let mut line = format!("    x = _checked([v*s+o for v,s,o in zip(x,{tag}_SCALE,{tag}_OFFSET)])\n");
+                    if let [low, high] = limits[..] {
+                        line += &format!("    x = [min({high:?}, max({low:?}, v)) for v in x]\n");
+                    }
+                    line
+                }
+                Stage::Divide(Divisor::Norm(order)) => format!("    x = _norm(x, {order:?})\n"),
+                Stage::Divide(Divisor::Range { from_min }) => {
+                    format!("    x = _range(x, {})\n", truth(*from_min))
+                }
+                Stage::Divide(Divisor::Factor {
+                    columns,
+                    weights,
+                    span,
+                }) => {
+                    constant("A", whole_list(columns));
+                    constant("B", list(weights));
+                    format!("    x = _factor(x, {tag}_A, {tag}_B, {span:?})\n")
+                }
+                Stage::Divide(Divisor::Interval {
+                    columns,
+                    sample,
+                    zero,
+                }) => {
+                    constant("A", whole_list(columns));
+                    let (sample, zero) = (truth(*sample), truth(*zero));
+                    format!("    x = _interval(x, {tag}_A, {sample}, {zero})\n")
+                }
+                Stage::Divide(Divisor::Quotient { columns, reference }) => {
+                    constant("A", whole_list(columns));
+                    constant("B", list(reference));
+                    format!("    x = _quotient(x, {tag}_A, {tag}_B)\n")
+                }
+                Stage::Divide(Divisor::Tail {
+                    percentile,
+                    epsilon,
+                }) => format!("    x = _tail(x, {percentile:?}, {epsilon:?})\n"),
+                Stage::Divide(Divisor::Level(offset)) => {
+                    format!("    x = _level(x, {offset:?})\n")
+                }
+                Stage::Divide(Divisor::Path(weights)) => {
+                    constant("A", list(weights));
+                    format!("    x = _path(x, {tag}_A)\n")
+                }
+                Stage::Sorted {
+                    weights,
+                    operator,
+                    terms,
+                    zero,
+                } => {
+                    constant("A", list(weights));
+                    constant("B", list(operator));
+                    constant("C", list(terms));
+                    let zero = truth(*zero);
+                    format!("    x = _sorted(x, {tag}_A, {tag}_B, {tag}_C, {zero})\n")
+                }
+                Stage::Inverse {
+                    reference,
+                    unique,
+                    basis,
+                    operator,
+                    terms,
+                } => {
+                    for (name, values) in ["A", "B", "C", "D", "E"]
+                        .iter()
+                        .zip([reference, unique, basis, operator, terms])
+                    {
+                        constant(name, list(values));
+                    }
+                    format!("    x = _inverse(x, {tag}_A, {tag}_B, {tag}_C, {tag}_D, {tag}_E)\n")
+                }
+                Stage::Bands {
+                    bands,
+                    measures,
+                    correct,
+                } => {
+                    let point = |b: &crate::preprocess::portable::BandPoint| {
+                        format!("({:?}, {}, {}, {:?})", b.at, b.low, b.high, b.part)
+                    };
+                    let band = |b: &Vec<_>| {
+                        let points: Vec<String> = b.iter().map(point).collect();
+                        format!("[{}]", points.join(", "))
+                    };
+                    let each: Vec<String> = bands.iter().map(band).collect();
+                    constant("A", format!("[\n    {},\n]", each.join(",\n    ")));
+                    let names: Vec<String> =
+                        measures.iter().map(|m| format!("'{}'", m.name())).collect();
+                    let (names, correct) = (names.join(", "), truth(*correct));
+                    format!("    x = _bands(x, {tag}_A, [{names}], {correct})\n")
+                }
+                Stage::Clipped {
+                    terms,
+                    rounds,
+                    tolerance,
+                } => format!("    x = _clipped(x, {terms}, {rounds}, {tolerance:?})\n"),
+                Stage::Background {
+                    terms,
+                    rounds,
+                    high,
+                    positive,
+                    keep,
+                    spectrum,
+                } => {
+                    constant("A", list(spectrum));
+                    let (positive, keep) = (truth(*positive), truth(*keep));
+                    format!("    x = _background(x, {terms}, {rounds}, {high:?}, {positive}, {keep}, {tag}_A)\n")
+                }
+                Stage::Wavelet {
+                    low,
+                    mirror,
+                    each,
+                    soft,
+                    fixed,
+                    ..
+                } => {
+                    let limits = filters::wavelet_limits(width, shrinkage(stage));
+                    constant("A", list(low));
+                    constant("B", rows_of(limits.iter().map(|l| &l[..])));
+                    let [mirror, each, soft, fixed] = [mirror, each, soft, fixed].map(|f| truth(*f));
+                    format!("    x = _wavelet(x, {tag}_A, {tag}_B, {mirror}, {each}, {soft}, {fixed})\n")
+                }
+                Stage::Map(map) => python::map(*map).to_string(),
+                Stage::Local {
+                    starts,
+                    which,
+                    weights,
+                } => {
+                    constant("A", whole_list(starts));
+                    constant("B", whole_list(which));
+                    constant("C", rows_of(weights.iter().map(|w| &w[..])));
+                    format!("    x = _local(x, {tag}_A, {tag}_B, {tag}_C)\n")
+                }
+                Stage::Spline {
+                    first,
+                    values,
+                    factor,
+                } => {
+                    let size = values.len() / first.len();
+                    let count = first.iter().max().map_or(0, |i| i + size);
+                    constant("A", whole_list(first));
+                    constant("B", rows_of(values.chunks(size)));
+                    constant("C", rows_of(factor.chunks(factor.len() / count)));
+                    format!("    x = _spline(x, {tag}_A, {tag}_B, {tag}_C)\n")
+                }
+                Stage::Median { indices, window } => {
+                    constant("A", whole_list(indices));
+                    format!("    x = _median_filter(x, {tag}_A, {window})\n")
+                }
+                Stage::Hampel {
+                    half,
+                    threshold,
+                    least,
+                } => format!("    x = _hampel(x, {half}, {threshold:?}, {least:?})\n"),
+                Stage::TopHat { half, smooth } => {
+                    format!("    x = _top_hat(x, {half}, {})\n", truth(*smooth))
+                }
+                Stage::Snip {
+                    half,
+                    decreasing,
+                    log,
+                } => {
+                    let (decreasing, log) = (truth(*decreasing), truth(*log));
+                    format!("    x = _snip(x, {half}, {decreasing}, {log})\n")
+                }
+                Stage::Hull => "    x = _hull(x)\n".to_string(),
+                Stage::Smooth { lambda, weights } => {
+                    constant("A", list(weights));
+                    format!("    x = _smooth(x, {lambda:?}, {tag}_A)\n")
+                }
+                Stage::Baseline {
+                    lambda,
+                    rounds,
+                    rule,
+                } => {
+                    let (rule, option) = match rule {
+                        Reweighting::AsLS { asymmetry } => ("AsLS", *asymmetry),
+                        Reweighting::AirPLS => ("AirPLS", 0.0),
+                        Reweighting::ArPLS { tolerance } => ("ArPLS", *tolerance),
+                    };
+                    format!("    x = _baseline(x, {lambda:?}, {rounds}, '{rule}', {option:?})\n")
                 }
                 Stage::Linear { bias, gain, coef } => {
                     let each: Vec<String> =
@@ -1003,13 +2060,41 @@ impl Program {
                         "    x = _checked([math.fsum(v*w for v,w in zip(x,col))*g+b\n                  for col,g,b in zip({tag}_COEF,{tag}_GAIN,{tag}_BIAS)])\n"
                     )
                 }
+                Stage::Kernel {
+                    spec,
+                    centers,
+                    coef,
+                    bias,
+                    gain,
+                    mean,
+                } => {
+                    let each = (0..bias.len()).map(|k| {
+                        let m = coef.len() / bias.len();
+                        list(&coef[k * m..(k + 1) * m])
+                    });
+                    let each: Vec<String> = each.collect();
+                    constant("CENTERS", list(centers));
+                    constant("COEF", format!("[\n    {},\n]", each.join(",\n    ")));
+                    constant("BIAS", list(bias));
+                    constant("GAIN", list(gain));
+                    constant("MEAN", list(mean));
+                    let (kind, scale) = (spec.kind.name(), spec.scale);
+                    let (degree, offset) = (spec.degree, spec.offset);
+                    format!(
+                        "    x = _checked([(v+b)*g+m for v,b,g,m in zip(\n        _kernel(x, '{kind}', {scale:?}, {degree}, {offset:?}, {tag}_CENTERS, {tag}_COEF),\n        {tag}_BIAS, {tag}_GAIN, {tag}_MEAN)])\n"
+                    )
+                }
+                Stage::Votes(classes) => format!("    x = _votes(x, {classes})\n"),
             });
+            width = width_after(stage, width);
         }
         let last = run.split_off(run.len() - 2);
-        let mut entry = "predict";
+        let operation = self.operation();
+        let outer = [operation, "_ordered"][aligned];
+        let mut entry = outer;
         if domain.is_some() {
             // The exact prefix once, for the output and the diagnostics.
-            out += python::FINISH;
+            out += &python::FINISH.replace("@OUTER@", outer);
             out += &last.concat();
             out += "    return x\n";
             entry = "_prepare";
@@ -1024,7 +2109,16 @@ impl Program {
         };
         out += &run.concat();
         out += "    return x\n";
-        out += python::MANY;
+        match &self.schema {
+            Some(schema) => out += &schema.python().replace("@OPERATION@", operation),
+            None => out += &python::MANY.replace("@OPERATION@", operation),
+        }
+        if let Some(classes) = &self.classes {
+            let names: Vec<String> = classes.iter().map(|c| format!("'{}'", digits(c))).collect();
+            out += &python::CLASSES
+                .replace("@NAMES@", &names.join(", "))
+                .replace("@ARGS@", ["", ", metadata"][aligned]);
+        }
         if let Some(d) = domain {
             let ([t2, q, h], rules) = (d.limits, d.limit_method.rules());
             out += &format!(
@@ -1043,7 +2137,11 @@ impl Program {
             ] {
                 out += &format!("_D{name} = {}\n", list(values));
             }
-            out += &python::ASSESS.replace("@N@", &d.rows.to_string());
+            let row = ["row", "_align(row, _feature_order(metadata))"][aligned];
+            out += &python::ASSESS
+                .replace("@N@", &d.rows.to_string())
+                .replace("@ARGS@", ["", ", metadata"][aligned])
+                .replace("@ROW@", row);
         }
         out
     }
@@ -1056,6 +2154,26 @@ fn list(values: &[f64]) -> String {
     format!("[{}]", items.join(", "))
 }
 
+/// A list of lists of numbers, one on each line.
+fn rows_of<'a>(rows: impl Iterator<Item = &'a [f64]>) -> String {
+    let each: Vec<String> = rows.map(list).collect();
+    format!("[\n    {},\n]", each.join(",\n    "))
+}
+
+/// A text of the user's as the hexadecimal digits of its UTF-8 bytes: data,
+/// never code.
+fn digits(text: &str) -> String {
+    text.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+fn truth(value: bool) -> &'static str {
+    if value {
+        "True"
+    } else {
+        "False"
+    }
+}
+
 fn whole_list(values: &[usize]) -> String {
     let items: Vec<String> = values.iter().map(usize::to_string).collect();
     format!("[{}]", items.join(", "))
@@ -1066,60 +2184,85 @@ fn whole_list(values: &[usize]) -> String {
 /// The error text of every nonfinite refusal of the generated source.
 pub const NONFINITE: &str = "Nonfinite input or intermediate result";
 
-/// A bundle's `verify.py` (PATworks `bundleVerifier`) for a model of
-/// `outputs` responses: `reference_rows` check rows, the refusal rows when the model accepts gaps, the limit rule
-/// of `domain`, and the tolerances, which live here and not in the manifest.
-pub fn verifier(
-    width: usize,
-    outputs: usize,
-    domain: Option<&Domain>,
-    gaps: bool,
-    reference_rows: usize,
-    abs_tol: f64,
-    rel_tol: f64,
-) -> Result<String> {
-    if ![abs_tol, rel_tol]
-        .iter()
-        .all(|v| v.is_finite() && *v >= 0.0)
-    {
-        return Err(Error::new(
-            "patworks:io:ExportTolerance",
-            "AbsTol and RelTol must be finite and nonnegative.",
-        ));
-    }
-    let mut others = "lambda: model.predict_many([row])".to_string();
-    let mut extra = "";
-    let mut outputs = outputs;
-    let mut checks = String::new();
-    if let Some(d) = domain {
-        // The source must carry the limit rule it was exported with.
-        checks = format!(
-            "    if model.LIMIT_METHOD != '{}' or model.CONFIDENCE != {:?}:\n        raise ValueError(\"Limit rule differs from the exported one\")\n",
-            d.limit_method.name(),
-            d.confidence
-        );
-        others += ", lambda: model.assess(row)";
-        outputs += VERIFICATION_COLUMNS.len();
-        extra = r#"            d = model.assess(row)
+impl Program {
+    /// A bundle's `verify.py` (PATworks `bundleVerifier`): `reference_rows`
+    /// check rows, those a wrong header or an infinite value makes it refuse,
+    /// the limit rule of `domain`, and the tolerances, which live here and not
+    /// in the manifest.
+    pub fn verifier(
+        &self,
+        domain: Option<&Domain>,
+        reference_rows: usize,
+        abs_tol: f64,
+        rel_tol: f64,
+    ) -> Result<String> {
+        if ![abs_tol, rel_tol]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.0)
+        {
+            return Err(Error::new(
+                "patworks:io:ExportTolerance",
+                "AbsTol and RelTol must be finite and nonnegative.",
+            ));
+        }
+        let gaps = self.accepts_missing();
+        let aligned = usize::from(self.schema.is_some());
+        let mut others = "lambda: model.@OPERATION@_many([row]@META@)".to_string();
+        let mut extra = "";
+        let mut outputs = self.outputs();
+        let mut checks = String::new();
+        if let Some(d) = domain {
+            // The source must carry the limit rule it was exported with.
+            checks = format!(
+                "    if model.LIMIT_METHOD != '{}' or model.CONFIDENCE != {:?}:\n        raise ValueError(\"Limit rule differs from the exported one\")\n",
+                d.limit_method.name(),
+                d.confidence
+            );
+            others += ", lambda: model.assess(row@META@)";
+            outputs += VERIFICATION_COLUMNS.len();
+            extra = r#"            d = model.assess(row@META@)
             if actual != d["output"]:
                 raise ValueError("assessment output differs from direct operation")
             actual = actual + [d[k] for k in ("t2", "q", "leverage", "t2_limit", "q_limit",
                 "leverage_limit", "t2_flag", "q_flag", "leverage_flag", "outside_domain")]
 "#;
+        }
+        if let Some(classes) = &self.classes {
+            // The names, too, are those it was exported with.
+            let names: Vec<String> = classes.iter().map(|c| format!("'{}'", digits(c))).collect();
+            checks = format!(
+                "    if model.CLASS_NAMES != tuple(bytes.fromhex(s).decode('utf-8') for s in [{}]):\n        raise ValueError(\"Class names differ from the exported ones\")\n",
+                names.join(", ")
+            );
+            others += ", lambda: model.classify(row@META@)";
+            extra = r#"            scores = values[P:]
+            if scores and model.classify(row@META@) != model.CLASS_NAMES[max(range(Q), key=scores.__getitem__)]:
+                raise ValueError("the class differs from WebAssembly's")
+"#;
+        }
+        let mut cases = vec![("reference.tsv", reference_rows, "")];
+        for (file, rejection) in self.schema.iter().flat_map(Schema::header_checks) {
+            cases.push((file, 1, rejection));
+        }
+        if gaps {
+            cases.push(("nonfinite.tsv", 3, NONFINITE));
+        }
+        for (file, rows, rejection) in cases {
+            checks += &format!("    verify(\"{file}\", {rows}, \"{rejection}\")\n");
+        }
+        Ok(python::VERIFY
+            .replace("@P@", &self.width.to_string())
+            .replace("@Q@", &outputs.to_string())
+            .replace("@ABS@", &format!("{abs_tol:?}"))
+            .replace("@REL@", &format!("{rel_tol:?}"))
+            .replace("@GAPS@", if gaps { "True" } else { "False" })
+            .replace("@HEADER@", python::HEADER[aligned])
+            .replace("@EXTRA@", extra)
+            .replace("@OTHERS@", &others)
+            .replace("@META@", ["", ", metadata"][aligned])
+            .replace("@OPERATION@", self.operation())
+            .replace("@CHECKS@", &checks))
     }
-    checks += &format!("    verify(\"reference.tsv\", {reference_rows}, \"\")\n");
-    if gaps {
-        checks += &format!("    verify(\"nonfinite.tsv\", 3, \"{NONFINITE}\")\n");
-    }
-    Ok(python::VERIFY
-        .replace("@P@", &width.to_string())
-        .replace("@Q@", &outputs.to_string())
-        .replace("@ABS@", &format!("{abs_tol:?}"))
-        .replace("@REL@", &format!("{rel_tol:?}"))
-        .replace("@GAPS@", if gaps { "True" } else { "False" })
-        .replace("@EXTRA@", extra)
-        .replace("@OTHERS@", &others)
-        .replace("@CHECKS@", &checks))
 }
 
 #[cfg(test)]

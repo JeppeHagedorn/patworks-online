@@ -4773,7 +4773,7 @@ steps, a regressor and a classifier) is registered in a copy of `web/` and
 runs in `fit`, `predict`, `crossValidate`, the searches, recipes and saved
 files, with its models refitted in every fold and freed after it.
 
-The third module is 1125 kB of WebAssembly (409 kB gzipped) and 236 kB of bindings (written here by `tools/build.sh`).
+The third module is 1143 kB of WebAssembly (414 kB gzipped) and 238 kB of bindings (written here by `tools/build.sh`).
 
 <!-- ---- envelope -->
 ### The predictor envelope
@@ -10173,8 +10173,8 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 <!-- wave 9 export: start -->
 ## A fitted model as Python source
 
-`pw.exportModel(fitted)` turns a fitted PLS, PCR or MLR pipeline into one
-Python file that predicts without this engine, and
+`pw.exportModel(fitted)` turns a fitted PLS, PCR, MLR, LS-SVM, SVR or SVMDA
+pipeline, or a fitted `pw.pca()`, into one Python file that predicts without this engine, and
 `pw.exportBundle(fitted, probes)` adds a manifest, the probes with their
 expected results and a verifier (PATworks 004e1f4's `patworks.io.exportModel`
 and `exportBundle`). Both return text; nothing is written or uploaded. The
@@ -10191,6 +10191,8 @@ const { source, report } = await pw.exportModel(fitted, { filename: "beer_model.
 const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: cal, modelID: "beer-2026-01" });
 // files: Calibration.py, verify.py, manifest.json, README.md, reference.tsv
 // (and nonfinite.tsv when the pipeline accepts missing values)
+const { source: checked } = await pw.exportModel(fitted, { alignment: "strict" });
+// predict(row, {"XAxis": [...], "XAxisUnits": "nm"}): refuses a row on another axis
 ```
 
 `import beer_model; beer_model.predict(row)` takes one raw spectrum on the
@@ -10205,28 +10207,93 @@ all.
 | --- | --- |
 | `filename` (exportModel) | `<identifier>.py`; names of the modules the source imports and Python keywords are refused |
 | `language` | `"python"`; `"java"` is refused as not ported |
-| `calibration` | the pipeline's own calibration rows, in order (after `missingY: "omit"` those with every reference, `cal.whereReferences()`): adds `assess(row)` with T², Q, leverage, their limits, three flags and `outside_domain` (any of the three). PLS and PCR only |
+| `calibration` | the pipeline's own calibration rows, in order (after `missingY: "omit"` those with every reference, `cal.whereReferences()`): adds `assess(row)` with T², Q, leverage, their limits, three flags and `outside_domain` (any of the three). PLS, PCR and PCA only |
 | `limitMethod` | the T² and Q limits of `assess`: `"parametric"` (default), those `fitted.diagnostics()` and the page apply to a new spectrum, or `"percentile"`, from the calibration rows' own distances. Needs `calibration` |
 | `confidence` | the confidence of the three limits (0.95). Needs `calibration` |
+| `alignment` | what the program asks about the axis of each row: `"positional"` (default, as PATworks without a FeatureSchema step) nothing, `"strict"` that it is the axis of the calibration, or `"reorder"` that it is once the channels are put in the order of the calibration. See *The axis of a row* |
+| `axisTolerance` | how far a coordinate may lie from that of the calibration, in units of the axis (0: not at all). Less than half the distance of two channels; needs `alignment` |
 | `modelID` (exportBundle) | text for the manifest |
 | `absTol`, `relTol` (exportBundle) | the tolerance written into `verify.py` |
-| `allowTrainingData` | PATworks' disclosure guard: without it a model that must carry training spectra (nonlinear LS-SVM) is refused as `TRAINING_DATA_EXPORT`. The port exports no such model yet, so with it the answer is `UNSUPPORTED_EXPORT` |
+| `allowTrainingData` | PATworks' disclosure guard: without it a model that must carry training spectra (LS-SVM, SVR or SVMDA with another kernel than the linear one) is refused as `TRAINING_DATA_EXPORT`. See *Support vector machines* |
 | `allowNonconvergedEM` | export a `pls()` whose `missingX: "em"` imputation did not converge; without it that is refused as `NONCONVERGED_EM` |
 
-**After an imputation.** A `pls()` fitted with `missingX: "em"` is exported as
+**The axis of a row.** A positional program takes 926 numbers and cannot know
+that they come from high to low, from an instrument with another axis, or in
+cm⁻¹: it answers with a number that means nothing. With `alignment: "strict"`
+its functions are `predict(row, metadata)`, `predict_many(rows, metadata)` and
+`assess(row, metadata)`, `metadata = {"XAxis": [...], "XAxisUnits": "nm"}`, and a
+row with another header is refused with PATworks' name first:
+`FeatureAxis` (another axis or order, a coordinate twice or missing),
+`FeatureUnits`, `MissingFeatureMetadata`. `"reorder"` accepts the channels in any
+order. The unit is asked for where the data had one, and compared letter by
+letter. In a bundle `invalid-header.tsv` and `reversed.tsv` let `verify.py` prove
+it, each tried here first with `pw.featureSchema()`; `metadata` is no option of
+`exportBundle`, as the header is the model's own axis. Nothing is interpolated:
+bring a spectrum on another axis onto the model's before the call. Neither can
+see values that were exchanged under an unchanged axis.
+
+**The scores of a PCA.** A fitted `pw.pca()`, and `pw.fitSteps([...])` that end
+in `pca()`, give `transform(row)` and `transform_many(rows)`, the scores of
+`fitted.transform()` (with `whiten: true` divided by their standard deviations), in the
+place of `predict`; `report.operation` says which. With `calibration`,
+`assess(row)` adds T², Q and leverage of the scores that are not whitened.
+Whitening of a component that hardly varies beside the size of the spectra is
+refused, with the advice to take fewer. Other steps without a model at their end
+are not exported.
+
+**Support vector machines.** `lssvm()`, `svr()` and `svmda()` with
+`kernel: "linear"` (the default of `svmda()` alone) are exported as one weight for
+each channel, or one for each channel and pair of classes, and hold no spectrum. With any other kernel a prediction
+is a sum over calibration spectra: **every one** with `lssvm()`, those that support a
+machine with the others. These (after the steps and
+autoscaled, from which the spectra can be computed back) are then in the file: it is
+refused (`TRAINING_DATA_EXPORT`) until you say `allowTrainingData: true`.
+`report.svm`, `SVM` in `manifest.json` and the bundle's README say which of the two
+was written. A machine whose solver stopped before it was done is refused
+(`NOT_CONVERGED`). The file has 19 bytes for each value: 0.7 MB for 40 beers of 926
+channels, 12 MB for 600 spectra of 1000. There are no limits for `assess()`, as in
+PATworks (`UNSUPPORTED_MODEL`). A model with a very large `gamma` can be a small
+difference of large terms and is then refused as ill-conditioned.
+
+A classifier, `svmda()`, gives `decision(row)`, the `decision` of
+`fitted.predict()` with a value for each class in the order of
+`report.svm.classes`, `decision_many(rows)`, and `classify(row)`, the name of the
+class with the largest. The names of the classes are in the source as hexadecimal
+digits, as the unit is, and in `manifest.json` as text. A model made with
+`probability: true` is exported without its probabilities, as in PATworks. A vote
+changes sides on the boundary between two classes, so a calibration spectrum that
+lies on it to rounding stops the export, and the message names the two classes.
+
+**After an imputation.** A `pls()` or a `pca()` fitted with `missingX: "em"` is exported as
 the model it is, and its code refuses NaN. If the imputation did not
 converge, the export is refused (`NONCONVERGED_EM`) unless
 `allowNonconvergedEM: true`; `report.em` and `EM` in `manifest.json` say how it
 went. `calibration` rows may keep NaN exactly where the fit imputed.
 
-**What can be exported.** `pls` (every algorithm), `pcr` and `mlr` after any
-of: SNV, MSC (mean or median, weights), Savitzky–Golay, Norris–Williams,
-MeanFilter, MeanCenter, StandardScaler, ParetoScaler, VastScaler,
+**What can be exported.** `pls` (every algorithm), `pcr`, `mlr`, `lssvm`, `svr` and `svmda` (every kernel) and `pca` after any
+of: SNV, MSC (mean or median, weights), EMSC (with every option), the polynomial
+(`detrend()`, with `indices`), linear, constant and reference baselines, the
+baselines fitted to each spectrum (AsLS, AirPLS, ArPLS, with the default solver),
+WhittakerFilter with one lambda for all spectra (a number, or `"gcv"`/`"cv"` with
+`lambdaScope: "calibration"`), PSplineSmoother with one lambda in the same way,
+GaussianSmoother, LOWESSSmoother without robust rounds, ModifiedSincFilter,
+SIMCADerivative, MedianFilter, HampelFilter, SplineBaseline, TopHatBaseline,
+SNIPBaseline, RubberbandBaseline, IModPolyBaseline, BackgroundFit (one
+background, with a polynomial or no baseline), WaveletDenoiser, EISC, OPLEC, VSN, PoissonScaler,
+SpectralBandFeatures (the names of the bands are not in the file), the
+orthogonal filters (EPO, GLSW, DirectOrthogonalization, OPLSFilter, OSC; those
+that learn from the reference values only before a model of one response), the
+norms and the range (VectorNormalizer, RangeNormalizer), a peak or a band
+(PeakNormalizer, BandNormalizer), SubsetSNV, CenteredVectorNormalizer, PQN, RNV,
+IntensityConverter, NonNegativeClip, MinMaxScaler,
+Savitzky–Golay, Norris–Williams,
+MeanFilter, `pca()` before the model, MeanCenter, StandardScaler, ParetoScaler, VastScaler,
 BlockScaler, GroupCenter in "centroid" mode, RangeSelector, IndexSelector,
 every fitted variable selector, and a FittedImputer as the first step.
-Any other step is refused by name and position (`UNSUPPORTED_EXPORT`, "Step 2
-(EMSC) cannot be exported. No steps have been skipped."), as are
-Savitzky–Golay across samples, GroupCenter within groups (it needs the
+Any other step, such as BEADS or FeatureModeScaler, is refused by name and position
+(`UNSUPPORTED_EXPORT`, "Step 2 (FeatureModeScaler) cannot be exported. No steps have
+been skipped."), as are
+Savitzky–Golay and ModifiedSincFilter across samples, GroupCenter within groups (it needs the
 batch's other rows) and an imputer that is not first. A model is exported
 whole or not at all.
 
@@ -10239,7 +10306,7 @@ Rows that agree are not enough where rounding is amplified, so every row is
 run once more (at least 64 runs) with a random rounding in each step, and
 that may not move a prediction further than the same quarter. A model that
 fails is refused: `UNSUPPORTED_EXPORT` ("too ill-conditioned to export", with
-the cause), or `UNSUPPORTED_MODEL` when only the distances fail. Three things
+the cause), or `UNSUPPORTED_MODEL` when only the distances fail. Five things
 cause it:
 
 - MLR on channels that SNV or MSC has made collinear: six beer channels, then
@@ -10253,10 +10320,34 @@ cause it:
   mirrored derivative are exactly 0, here and in the exported source.)
 - A small signal on a baseline of about 1e5 or more, before steps that round
   each variable on its own. Subtract the baseline before fitting.
+- A smooth curve (AsLS, AirPLS, ArPLS, WhittakerFilter, PSplineSmoother) with a lambda of some
+  thousands or more after a step that computes, such as SNV: solving for the
+  curve carries about lambda times the rounding of its input. Put it first.
+- A filter that decides value by value (HampelFilter, WaveletDenoiser, the peak of
+  a band) after a step that computes, where a calibration value lies on the limit of
+  its rule. With `thresholdRule: "hard"` and `threshold: "sure"` one always does, as
+  that threshold is one of the numbers it is compared with. Put it first.
+
+A smooth curve as the first step, or behind a selection or an imputer, is
+exported at any lambda, as the program then has the bits of the engine: it does
+the same operations in the same order, with an exponential of its own, since
+that of Python differs in the last digit from one computer to another. On the
+beers the corrected spectra are equal bit for bit up to a lambda of 1e8. A row
+that an earlier step has computed on may lie on the limit of the rule that ends
+the rounds; Python can then stop one round before or after the page, and only
+the rows that were tried are known not to. The filters that decide have the engine's
+bits in the same way. IModPolyBaseline and BackgroundFit have its numbers only. For
+BackgroundFit that is enough, as a channel that rounding could give another weight lies
+on its curve; a row on the limit of what IModPolyBaseline takes for a peak, or of its
+last round, can come out otherwise in Python, and the README of the bundle says so.
 
 The rows are those of the fit, which the fitted pipeline refers to (not a
 copy) until `dispose()`; if their values were edited in place since, the
-export is refused (`NOT_CALIBRATION`). This holds for MLR too. It is a test,
+export is refused (`NOT_CALIBRATION`) unless `calibration` brings them. The
+numbers of the steps come from those rows too: the module that starts the page
+does not know what a program needs of a step, so the export fits the steps once
+more in the extras module, which is the same code and gives the same bits, and
+the comparison above is with the model as it was fitted. This holds for MLR too. It is a test,
 not a proof: a new row far from the calibration rows, such as one whose MSC
 slope is nearly zero, can still round further apart, and only `exportBundle`
 checks the rows you give it. In 14,643 random pipelines of up to three steps
@@ -10265,7 +10356,21 @@ full tolerance on a new row, by a factor 1.3.
 
 **Rows it refuses.** As the engine: a wrong number of values, anything that
 is not a real number (text, `None`, `True`), NaN and ±Inf, an intermediate
-result that overflows, and a flat spectrum before SNV or MSC. When the
+result that overflows, and a flat spectrum before SNV, MSC or EMSC. One case
+more: of a flat scan, a baseline leaves only rounding, which the program sets to
+0, so that SNV after it refuses the scan. Here `detrend()` before `snv()` can
+answer with a number that means nothing (see *Flat spectra*), and so can `asls()`,
+`airpls()`, `arpls()`, `splineBaseline()`, `topHatBaseline()`, `snipBaseline()` or
+`rubberband()` or `imodpolyBaseline()`: of a straight line the program leaves exactly 0. A
+normalisation without a divisor (the norm of zeros, the range of a flat scan)
+refuses the row too, but for a peak or band that is only rounding: there the
+row stays as it is, in the program as here and in PATworks. The program is
+stricter than this engine with two rows whose prediction means nothing: a
+reflectance or transmittance of 0 or less (or a negative Kubelka-Munk value),
+as PATworks' program, and a row for RNV whose lowest values are all one number,
+unless its `epsilon` is large beside the rounding of that number. So it is with a row
+for EISC that is only a baseline and constituents, such as a flat scan. A calibration
+row of these kinds stops the export, which names it. When the
 pipeline starts with a FittedImputer, NaN marks a missing channel and
 passes; Inf never does, and `nonfinite.tsv` lets `verify.py` prove it.
 
@@ -10286,11 +10391,15 @@ Probes change neither the source nor the limits.
 **What leaves the device's memory.** Fitted numbers (coefficients, means,
 filter weights, the scatter reference, loadings, limits) and the probes you
 pass, whose values are written out in `reference.tsv`; use rows you may
-share. No calibration row, reference value, id, name (also of a response) or group is
-in any file. Names and units are data, never code: the Python is fixed text with
-numbers filled in, and only `manifest.json` carries text of yours
-(`modelID`, the axis unit), JSON-quoted. A mean or a loading can still tell
+share. But for a support vector machine with stored spectra that you allow, no calibration row, reference value, id, name (also of a response) or group is
+in any file; the names of the classes of a classifier are. Names and units are data, never code: the Python is fixed text with
+numbers filled in. `manifest.json` carries text of yours (`modelID`, the axis
+unit), JSON-quoted; with an `alignment` the axis is in the source and its unit
+too, as the hexadecimal digits of its UTF-8 bytes, as PATworks writes it. A mean or a loading can still tell
 something about the calibration set; for a set of one or two rows, a lot.
+MinMaxScaler's numbers give the lowest and the highest value of each channel,
+and a median (MSC, EMSC, EISC, PQN, FittedImputer) can be the value of one spectrum
+there. Spectra that you gave as options (a reference, constituents, a measured background) are in the source.
 
 **Limits.** By default the T² limit is the F prediction limit and the Q limit
 Jackson–Mudholkar's, the very numbers of `fitted.diagnostics()`, so the
@@ -10317,17 +10426,19 @@ limits written in it: percentiles. An export made again from the same model
 has the new T² and Q limits; `limitMethod: "percentile"` gives the old ones.
 `report.domain.method` is gone.
 
-The source has no axis check: it trusts that column j is the training column
+A positional source has no axis check: it trusts that column j is the training column
 j (`manifest.json` lists the axis).
 
-Checked by `tools/check_export.mjs` (490 checks), which executes the
+Checked by `tools/check_export.mjs` (2783 checks), which executes the
 generated Python: PATworks' analytical T², Q and leverage and its flags
-(AbsTol 1e-12, their test's; PATworks asserts them for a PCA, checked here
-on a PCR of the same matrix, which has the same scores), its executed
+(AbsTol 1e-12, their test's; for its PCA and for a PCR of the same matrix,
+which has the same scores), its executed
 pipelines and controls (a corrupted reference and an unguarded copy must
-fail), an independent NumPy/SciPy computation of 22 pipelines (predictions,
+fail), the steps of its catalogue of preprocessing that are exported, an independent
+NumPy/SciPy computation of 160 pipelines (predictions,
 T², Q, leverage and the limits of both methods within 1e-10 + 1e-10
-relative), PATworks' ExportLimitTest (both methods' flags on samples between
+relative; for 13 smooth curves, EISC, band features, wavelets and the polynomials fitted in rounds, by SciPy's banded solver, the corrected spectra and
+the predictions; an LS-SVM by one linear solve, SVR and SVMDA by libsvm, whose multipliers are then made exact), PATworks' ExportLimitTest (both methods' flags on samples between
 the two limits and on the 20 test beers, the closed form of the parametric
 limits, the refusals; the limits equal those of `fitted.diagnostics()` within
 1e-13), 72 MLR fits on few channels, 24 scaled derivatives of beer and 120 pipelines on baselines of
@@ -11197,7 +11308,7 @@ node tools/check_glucose.mjs
 | `doe` | `doe.modelMatrix`, `diagnostics`, `ResponseSurfaceModel`, `desirability`, `asca` | Model matrices from coded factors, OLS with Student-t intervals, rank, aliases and leverage, desirability, ASCA. `FactorSchema`, `optimizeCandidates`, `joinSpectra`, `planRunSheet`, `exportPlan` and `featureSchema` (`io.FeatureSchema`) are JavaScript. JS: `pw.doe`, `pw.featureSchema()`. |
 | `design`, `d_optimal`, `design_space` | `doe.design`, `doe.designSpaceMC` | Seven families of plans, replicates, blocks, whole plots and run orders on `mt19937ar`; the row exchange; Monte Carlo design space of joint or separate response surfaces. JS: `pw.doe.design()`, `pw.doe.designSpaceMC()`. |
 | `cosmic_rays`, `detector_noise` | `preprocessing.removeCosmicRays`, `estimateDetectorNoise` | One group of repeat scans at a time: robust line between the scans, limits from the counting noise, events, reasons and donors; read variance from darks, gain from a gamma model of variance against level. With `HampelFilter.despike` in JS: `pw.removeCosmicRays()`, `pw.estimateDetectorNoise()`, `pw.hampelDespike()`. |
-| `export_model`, `preprocess::portable` | `io.exportModel`, `io.exportBundle` | PLS, PCR and MLR pipelines as Python source, limits of the calibration rows, `verify.py`. JS: `pw.exportModel()`, `pw.exportBundle()`. |
+| `export_model`, `preprocess::portable` | `io.exportModel`, `io.exportBundle` | PLS, PCR, MLR and PCA pipelines as Python source, limits of the calibration rows, `verify.py`. JS: `pw.exportModel()`, `pw.exportBundle()`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
 inside every training fold, errors carrying the `patworks:<area>:<Reason>`
@@ -12337,8 +12448,9 @@ identifiers. Indices and fold numbers are 0-based.
 <!-- wave 8 models: end -->
 <!-- wave 9 export: start -->
 - `exportModel` / `exportBundle`:
-  - Python only, PLS, PCR and MLR only (several responses for PLS). Java, PCA, SVR, SVM,
-    LS-SVM, EMSC, EISC, PQN and the other row steps PATworks exports are
+  - Python only, PLS, PCR, MLR and PCA only (several responses for PLS; of steps
+    without a model those that end in a PCA). Java, SVR, SVM,
+    LS-SVM, EISC, the smoother with a lambda for each spectrum and the other row steps PATworks exports are
     refused by name.
   - The source is returned as text and the bundle as a map of file names to
     texts; PATworks writes files and refuses an existing destination
@@ -12347,9 +12459,25 @@ identifiers. Indices and fold numbers are 0-based.
   - `calibration` is the dataset the pipeline was fitted on, not
     preprocessed-model rows; other or reordered rows are refused
     (`NOT_CALIBRATION`) as in PATworks.
-  - No FeatureSchema step, so columns are always positional and `metadata`
-    is refused (`patworks:io:NoExportSchema`). `manifest.json` has `Axis` and
-    `AxisUnit` instead, and `Engine` where PATworks has `MATLABRelease`.
+  - The check of the axis is an option (`alignment`, `axisTolerance`) and not
+    a FeatureSchema step: a dataset has its axis, and `predict` always compares
+    it. It knows the coordinates and their unit; FeatureNames and FeatureUnits,
+    which a dataset has not, are not asked for and not read, so
+    `FeatureIdentity`, `DuplicateFeatures` and `FeatureOrder` do not arise. A
+    list of coordinates of another length is `FeatureAxis`, as the step says;
+    PATworks' Python says "Expected one XAxis per channel". `metadata` is
+    refused (`patworks:io:NoExportSchema`), as the header of the probes is the
+    model's axis. `manifest.json` has `Axis` and `AxisUnit` for a positional
+    model too, and `Engine` where PATworks has `MATLABRelease`.
+  - The polynomial, linear and constant baselines and a scaled reference are
+    `x - V (W' x)`: two numbers for each channel and term, where PATworks writes
+    a matrix of channels x channels for the polynomial. What is left of a row is
+    set to 0 when it is at most p x 2.2e-16 of the row. The orthogonal filters
+    are PATworks' operations "project" and "sequential".
+  - RNV refuses a row whose lowest values are all the same (and not 0), where
+    its spread is rounding: of about 1e-17 for values near 0.05, which beside the
+    default `epsilon` of 1e-10 already moves the prediction in the seventh digit.
+    PATworks' program answers.
   - The generated SNV and MSC refuse a spectrum that is flat by either of the
     engine's rules (see *Flat spectra*); PATworks' source has the rule for the
     range alone, so it can answer where this engine does not.

@@ -262,6 +262,7 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
           if (!omits) return fitted;
           // What the steps learned from, and the places of the gaps, are those of the rows given.
           fitted.trainIds = rows.ids.slice();
+          if (every.handle) keepRows(fitted, data, { X: Float64Array.from(rows.X), rows: rows.rows });
           recordCalibrationDigest(fitted, this.steps, rows);
           if (fitted.imputation) fitted.imputation = Object.freeze({ ...fitted.imputation, missingEntries: fitted.imputation.missingEntries.map((entry) => ({ ...entry, row: at[entry.row] })) });
           return fitted;

@@ -703,12 +703,16 @@ fn components_are_bounded_by_the_widest_output() {
     assert_eq!(wider.widest_output(6), 12);
     let r = cross_validate_chain(&small, &b.y, None, &wider, &b.folds, &PLS, 7).unwrap();
     assert_eq!(r.max_components, 7);
-    let portable = chain(&format!("[{SAVGOL},{{\"step\":\"PCA\"}}]"))
-        .fit_transform(&b.x, &b.y, None)
-        .unwrap()
-        .0
-        .portable_stages();
-    assert!(portable.is_err());
+    // An exported program has the scores of a PCA, but no composite.
+    let portable = |steps: &Chain| {
+        let fitted = steps.fit_transform(&small, &b.y, None).unwrap().0;
+        fitted.portable_stages()
+    };
+    let scores = chain(r#"[{"step":"SNV"},{"step":"PCA","NumComponents":2}]"#);
+    assert_eq!(portable(&scores).unwrap().len(), 3);
+    let refused = portable(&wider).unwrap_err();
+    assert_eq!(refused.id, "patworks:io:UnsupportedExport");
+    assert!(refused.message.starts_with("Step 1 (FeatureUnion)"));
 }
 
 /// A branch whose own steps widen its columns: the bound of the component

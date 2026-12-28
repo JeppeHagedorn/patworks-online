@@ -680,7 +680,9 @@ pub fn rowwise_steps(steps_json: &str) -> Result<Vec<u8>, JsError> {
 
 #[cfg(feature = "start")]
 /// A preprocessing chain fitted on calibration rows. Port of the transformer
-/// steps of `patworks.Pipeline`.
+/// steps of `patworks.Pipeline`. (The export of a model fits the steps again
+/// in the extras module, whose `SupervisedPreprocessor` tells its stages: the
+/// same code gives the same bits, and nothing of it is in this module.)
 #[wasm_bindgen]
 pub struct Preprocessor {
     fitted: core::pipeline::FittedPreprocessing,
@@ -714,13 +716,6 @@ impl Preprocessor {
     #[wasm_bindgen(getter)]
     pub fn transformed(&self) -> Vec<f64> {
         self.transformed.clone()
-    }
-
-    /// The steps as the stages of an exported model (see
-    /// `preprocess::portable`); a step that cannot be exported is refused.
-    pub fn portable(&self) -> Result<Vec<f64>, JsError> {
-        let stages = self.fitted.portable_stages(1).map_err(js_error)?;
-        Ok(core::preprocess::portable::encode(&stages))
     }
 
     /// Apply the fitted chain to new rows of the calibration width.

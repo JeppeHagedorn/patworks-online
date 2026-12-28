@@ -1,15 +1,15 @@
 //! Bindings of the model export (extras module): Python source, limits and
-//! verifier of a fitted PLS (of one response or several), PCR or MLR pipeline
-//! (`patworks_core::export_model`). The preprocessing arrives as the numbers
-//! of `Preprocessor.portable()` or `SupervisedPreprocessor.portable()`;
+//! verifier of a fitted PLS (of one response or several), PCR, MLR or PCA
+//! pipeline (`patworks_core::export_model`). The preprocessing arrives as the numbers
+//! of `SupervisedPreprocessor.portable()`;
 //! `web/patworks.js` checks the arguments and writes the manifest.
 
+use super::models::PcaEstimator;
 use super::{js_error, matrix_of, JsError, MlrModel, PcrModel, Pls2Model, PlsModel};
-use patworks_core::export_model::{model_stages, verifier, Domain, Final, LimitMethod, Program};
+use patworks_core::export_model::{model_stages, Domain, Final, LimitMethod, Program, Schema};
 use patworks_core::json::Value;
 use patworks_core::outliers::Latent;
 use patworks_core::preprocess::portable::decode;
-use patworks_core::Mat;
 use wasm_bindgen::prelude::*;
 
 /// An exportable calibration and, once `setDomain` has run, its limits.
@@ -21,7 +21,7 @@ pub struct ExportProgram {
 }
 
 macro_rules! export_methods {
-    ($model:ident, $variant:ident, $numbers:expr) => {
+    ($model:ident, $variant:ident, |$m:ident, $x:ident| $width:expr, $numbers:expr, $finish:expr) => {
         #[wasm_bindgen]
         impl $model {
             /// This model behind the fitted preprocessing `stages` (empty:
@@ -34,8 +34,9 @@ macro_rules! export_methods {
             ) -> Result<ExportProgram, JsError> {
                 let mut stages = decode(stages).map_err(js_error)?;
                 stages.extend(model_stages(Final::$variant(&self.0)).map_err(js_error)?);
+                let finish: fn(Program) -> Program = $finish;
                 Ok(ExportProgram {
-                    program: Program::new(width, stages).map_err(js_error)?,
+                    program: finish(Program::new(width, stages).map_err(js_error)?),
                     domain: None,
                     reference: vec![],
                 })
@@ -54,9 +55,10 @@ macro_rules! export_methods {
                 abs_tol: f64,
                 rel_tol: f64,
             ) -> Result<(), JsError> {
-                let input = matrix_of(input, rows, self.0.x_mean.len() as f64)?;
-                let numbers: fn(_) -> Vec<f64> = $numbers;
-                let engine = numbers(self.0.predict(&input).map_err(js_error)?);
+                let $m = &self.0;
+                let input = matrix_of(input, rows, $width as f64)?;
+                let $x = &input;
+                let engine: Vec<f64> = $numbers;
                 let inner = &program.program;
                 let raw = matrix_of(raw, rows, inner.width as f64)?;
                 let domain = program.domain.as_ref();
@@ -68,13 +70,44 @@ macro_rules! export_methods {
     };
 }
 
-export_methods!(PlsModel, Pls, |v| v);
-export_methods!(PcrModel, Pcr, |v| v);
-export_methods!(MlrModel, Mlr, |v| v);
-export_methods!(Pls2Model, Pls2, |m: Mat| m.data);
+export_methods!(
+    PlsModel,
+    Pls,
+    |m, x| m.x_mean.len(),
+    m.predict(x).map_err(js_error)?,
+    |p| p
+);
+export_methods!(
+    PcrModel,
+    Pcr,
+    |m, x| m.x_mean.len(),
+    m.predict(x).map_err(js_error)?,
+    |p| p
+);
+export_methods!(
+    MlrModel,
+    Mlr,
+    |m, x| m.x_mean.len(),
+    m.predict(x).map_err(js_error)?,
+    |p| p
+);
+export_methods!(
+    Pls2Model,
+    Pls2,
+    |m, x| m.x_mean.len(),
+    m.predict(x).map_err(js_error)?.data,
+    |p| p
+);
+export_methods!(
+    PcaEstimator,
+    Pca,
+    |m, x| m.pca.mean.len(),
+    m.transform(x, None).map_err(js_error)?.0.data,
+    Program::of_scores
+);
 
 macro_rules! domain_methods {
-    ($model:ident, $variant:ident) => {
+    ($model:ident, |$m:ident| $width:expr, $latent:expr) => {
         #[wasm_bindgen]
         impl $model {
             /// Give `program` the limits of the calibration rows `x` and
@@ -93,9 +126,10 @@ macro_rules! domain_methods {
                 probes: &[f64],
                 probe_rows: f64,
             ) -> Result<(), JsError> {
-                let width = self.0.x_mean.len() as f64;
+                let $m = &self.0;
+                let width = $width as f64;
                 let (domain, reference) = Domain::new(
-                    Latent::$variant(&self.0),
+                    $latent,
                     &matrix_of(x, rows, width)?,
                     confidence,
                     if percentile {
@@ -114,15 +148,74 @@ macro_rules! domain_methods {
     };
 }
 
-domain_methods!(PlsModel, Pls);
-domain_methods!(PcrModel, Pcr);
-domain_methods!(Pls2Model, Pls2);
+domain_methods!(PlsModel, |m| m.x_mean.len(), Latent::Pls(m));
+domain_methods!(PcrModel, |m| m.x_mean.len(), Latent::Pcr(m));
+domain_methods!(Pls2Model, |m| m.x_mean.len(), Latent::Pls2(m));
+domain_methods!(PcaEstimator, |m| m.pca.mean.len(), Latent::Pca(&m.pca));
 
 #[wasm_bindgen]
 impl ExportProgram {
+    /// A kernel model, `machine` its `portable()` (which may come from another
+    /// module), behind the fitted preprocessing `stages` on raw rows of `width`
+    /// values. `classes`: the labels of a classifier as a JSON list of texts,
+    /// else null.
+    #[wasm_bindgen(js_name = ofMachine)]
+    pub fn of_machine(
+        stages: &[f64],
+        width: usize,
+        machine: &[f64],
+        classes: &str,
+    ) -> Result<ExportProgram, JsError> {
+        let mut stages = decode(stages).map_err(js_error)?;
+        stages.extend(decode(machine).map_err(js_error)?);
+        let mut program = Program::new(width, stages).map_err(js_error)?;
+        if let Value::Array(names) = Value::parse(classes).map_err(js_error)? {
+            let names = names.iter().map(|v| v.as_str().unwrap_or("").to_string());
+            program = program.of_classes(names.collect()).map_err(js_error)?;
+        }
+        Ok(ExportProgram {
+            program,
+            domain: None,
+            reference: vec![],
+        })
+    }
+
+    /// As `exportCheck` of the other models, with what the engine said of the
+    /// calibration rows, `engine`, row by row.
+    pub fn check(
+        &self,
+        input: &[f64],
+        raw: &[f64],
+        rows: f64,
+        engine: &[f64],
+        abs_tol: f64,
+        rel_tol: f64,
+    ) -> Result<(), JsError> {
+        let input = matrix_of(input, rows, input.len() as f64 / rows)?;
+        let raw = matrix_of(raw, rows, self.program.width as f64)?;
+        self.program
+            .check(&raw, &input, engine, None, abs_tol, rel_tol)
+            .map_err(js_error)
+    }
+
     #[wasm_bindgen(getter, js_name = acceptsMissing)]
     pub fn accepts_missing(&self) -> bool {
         self.program.accepts_missing()
+    }
+
+    /// Let the program check the axis of each row: `axis` and its `unit` (none
+    /// without one) as the calibration had them, and whether other orders of
+    /// the channels are put right.
+    pub fn align(
+        &mut self,
+        axis: &[f64],
+        unit: Option<String>,
+        tolerance: f64,
+        reorder: bool,
+    ) -> Result<(), JsError> {
+        Schema::new(axis.to_vec(), unit, tolerance, reorder)
+            .and_then(|schema| self.program.align(schema))
+            .map_err(js_error)
     }
 
     /// The Python module's text.
@@ -171,15 +264,8 @@ impl ExportProgram {
 
     /// `verify.py` for `rows` reference rows.
     pub fn verifier(&self, rows: usize, abs_tol: f64, rel_tol: f64) -> Result<String, JsError> {
-        verifier(
-            self.program.width,
-            self.program.outputs(),
-            self.domain.as_ref(),
-            self.program.accepts_missing(),
-            rows,
-            abs_tol,
-            rel_tol,
-        )
-        .map_err(js_error)
+        self.program
+            .verifier(self.domain.as_ref(), rows, abs_tol, rel_tol)
+            .map_err(js_error)
     }
 }

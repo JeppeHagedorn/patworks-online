@@ -1845,7 +1845,7 @@ The beer model (SNV + 4 LV) as Python source with its applicability limits, and 
 <!-- expect: the page has the same T2 and Q limits: true -->
 <!-- expect: files: Calibration\.py, verify\.py, reference\.tsv, manifest\.json, README\.md -->
 <!-- expect: def predict\(row\): -->
-<!-- expect: refused: Step 1 \(EMSC\) cannot be exported -->
+<!-- expect: refused: Step 1 \(FeatureModeScaler\) cannot be exported -->
 
 ```js
 const pw = await import("./patworks.js"); await pw.load();
@@ -1864,9 +1864,9 @@ print("In Python: import Calibration; Calibration.assess(row)   Verify: python3 
 print(source.split("\n").filter((line) => line.startsWith("def ")).join("\n"));
 
 // A step without a Python form is refused by name, never skipped
-const emsc = await pw.pipeline(pw.emsc(), pw.pls({ components: 4 })).fit(cal);
-await pw.exportModel(emsc).catch((e) => print(`refused: ${e.message}`));
-fitted.dispose(); emsc.dispose();
+const other = await pw.pipeline(pw.featureModeScale({ mode: 1 }), pw.pls({ components: 4 })).fit(cal);
+await pw.exportModel(other).catch((e) => print(`refused: ${e.message}`));
+fitted.dispose(); other.dispose();
 ```
 
 ## Which predictions to trust

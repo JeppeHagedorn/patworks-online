@@ -139,10 +139,29 @@ impl SupervisedPreprocessor {
         self.transformed.clone()
     }
 
-    /// As `Preprocessor.portable`.
+    /// The steps as the stages of an exported model (see
+    /// `preprocess::portable`); a step that cannot be exported is refused.
     pub fn portable(&self) -> Result<Vec<f64>, JsError> {
         let stages = self.fitted.portable_stages().map_err(js_error)?;
         Ok(core::preprocess::portable::encode(&stages))
+    }
+
+    /// The PCA that these steps end in, as an exported model has it; undefined
+    /// where they end in another step.
+    #[wasm_bindgen(js_name = lastScores)]
+    pub fn last_scores(&self) -> Option<crate::models::PcaEstimator> {
+        let (_, model) = self.fitted.split_scores()?;
+        Some(crate::models::PcaEstimator(model))
+    }
+
+    /// The steps before that PCA, for `transform` and `portable`.
+    #[wasm_bindgen(js_name = beforeScores)]
+    pub fn before_scores(&self) -> Option<SupervisedPreprocessor> {
+        let (fitted, _) = self.fitted.split_scores()?;
+        Some(SupervisedPreprocessor {
+            fitted,
+            transformed: vec![],
+        })
     }
 
     pub fn transform(&self, x: &[f64], rows: f64) -> Result<Vec<f64>, JsError> {

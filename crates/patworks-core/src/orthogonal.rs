@@ -38,6 +38,7 @@ use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::{dot, norm, Mat};
 use crate::pca::{decompose, Route};
+use crate::preprocess::portable::Stage;
 use crate::svd::svd_econ;
 
 /// The filters' PATworks class names.
@@ -796,6 +797,35 @@ impl FittedFilter {
             }
         }
         Ok(out)
+    }
+
+    /// The filter as one stage of an exported model.
+    pub fn portable_stage(&self) -> Result<Stage> {
+        let joined = |columns: &[Vec<f64>]| columns.concat();
+        let (mean, loadings, sequential, restore) = match &self.apply {
+            Apply::Sequential => (self.mean_x.clone(), joined(&self.loadings), true, true),
+            Apply::Simultaneous => (self.mean_x.clone(), joined(&self.loadings), false, true),
+            Apply::Shrink { apply_mean } => {
+                let mean = if *apply_mean {
+                    self.offset.clone()
+                } else {
+                    vec![0.0; self.columns]
+                };
+                let taken = self.weights.iter().zip(&self.attenuations);
+                let loadings = taken
+                    .flat_map(|(b, a)| b.iter().map(move |v| v * (1.0 - a)))
+                    .collect();
+                (mean, loadings, false, false)
+            }
+        };
+        Stage::Filter {
+            mean,
+            weights: joined(&self.weights),
+            loadings,
+            sequential,
+            restore,
+        }
+        .checked()
     }
 
     /// `RemovedVarianceRatio`.

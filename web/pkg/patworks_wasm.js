@@ -2640,7 +2640,9 @@ const PreprocessorFinalization = (typeof FinalizationRegistry === 'undefined')
     : new FinalizationRegistry(ptr => wasm.__wbg_preprocessor_free(ptr >>> 0, 1));
 /**
  * A preprocessing chain fitted on calibration rows. Port of the transformer
- * steps of `patworks.Pipeline`.
+ * steps of `patworks.Pipeline`. (The export of a model fits the steps again
+ * in the extras module, whose `SupervisedPreprocessor` tells its stages: the
+ * same code gives the same bits, and nothing of it is in this module.)
  */
 export class Preprocessor {
 
@@ -2747,29 +2749,6 @@ export class Preprocessor {
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var v1 = getArrayU32FromWasm0(r0, r1).slice();
             wasm.__wbindgen_export_0(r0, r1 * 4, 4);
-            return v1;
-        } finally {
-            wasm.__wbindgen_add_to_stack_pointer(16);
-        }
-    }
-    /**
-     * The steps as the stages of an exported model (see
-     * `preprocess::portable`); a step that cannot be exported is refused.
-     * @returns {Float64Array}
-     */
-    portable() {
-        try {
-            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-            wasm.preprocessor_portable(retptr, this.__wbg_ptr);
-            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
-            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
-            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
-            if (r3) {
-                throw takeObject(r2);
-            }
-            var v1 = getArrayF64FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
             return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);

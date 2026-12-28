@@ -10,6 +10,7 @@ use patworks_core::json::Value;
 use patworks_core::pipeline::Preprocessing;
 use patworks_core::regressors::di_pls::DiPls;
 use patworks_core::regressors::huber_pls::{HuberPls, HuberPlsOptions};
+use patworks_core::preprocess::portable::encode;
 use patworks_core::regressors::kernel::KernelKind;
 use patworks_core::regressors::kernel_pls::{KernelPls, KernelPlsOptions};
 use patworks_core::regressors::lssvm::{Lssvm, LssvmOptions};
@@ -372,6 +373,19 @@ impl RegressorModel {
             Inner::Sport(model) => model.predict(&m).map(|(v, _)| v),
             Inner::Sbc(model) => model.predict(&m),
             Inner::DiPls(model) => model.predict(&m, true),
+        }
+        .map_err(js_error)
+    }
+
+    /// LSSVM: the model as the stages of an exported program, for
+    /// `ExportProgram.ofMachine`.
+    pub fn portable(&self) -> Result<Vec<f64>, JsError> {
+        match &self.0 {
+            Inner::Lssvm(model) => model.portable().map(|stages| encode(&stages)),
+            _ => Err(Error::new(
+                "patworks:io:UnsupportedExport",
+                "This model cannot be exported.",
+            )),
         }
         .map_err(js_error)
     }

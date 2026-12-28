@@ -369,6 +369,12 @@ fn project(weights: &[f64], design: &[Vec<f64>]) -> Result<Vec<Vec<f64>>> {
 }
 
 impl FittedVsn {
+    /// The weighted projection of a row on the terms of its baseline, and the
+    /// terms.
+    pub(crate) fn map(&self) -> (&[Vec<f64>], &[Vec<f64>]) {
+        (&self.projection, &self.design)
+    }
+
     /// `applyVariableSorting` without a policy for flat spectra.
     pub fn apply(&self, x: &Mat) -> Corrected {
         let p = x.cols;

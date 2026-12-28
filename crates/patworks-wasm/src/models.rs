@@ -159,7 +159,7 @@ pub(crate) fn number_of(v: &Value, key: &str) -> Option<f64> {
 
 /// `patworks.decomposition.PCA`, fitted.
 #[wasm_bindgen]
-pub struct PcaEstimator(CorePca);
+pub struct PcaEstimator(pub(crate) CorePca);
 
 #[wasm_bindgen]
 impl PcaEstimator {
@@ -199,6 +199,11 @@ impl PcaEstimator {
             options.tolerance = t;
         }
         CorePca::fit(&x, &options).map(PcaEstimator).map_err(js_error)
+    }
+
+    /// This model once more, for an export that outlives `free()`.
+    pub fn copy(&self) -> PcaEstimator {
+        PcaEstimator(self.0.clone())
     }
 
     /// JSON of the fitted properties (PATworks' names in camelCase).

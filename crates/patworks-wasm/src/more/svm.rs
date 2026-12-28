@@ -4,6 +4,7 @@ use super::{num, numbers, object, rows_of_x};
 use crate::{js_error, matrix_of, whole, JsError};
 use patworks_core::class_metrics::Labels;
 use patworks_core::json::Value;
+use patworks_core::preprocess::portable::encode;
 use patworks_core::regressors::kernel::KernelKind;
 use patworks_core::svm::one_class::{OneClass, OneClassOptions};
 use patworks_core::svm::svmda::{ClassWeights, Penalty, SolverChoice, Svmda, SvmdaOptions};
@@ -144,6 +145,14 @@ impl SvrModel {
 
     pub fn predict(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
         self.0.predict(&rows_of_x(x, rows)?).map_err(js_error)
+    }
+
+    /// The model for `ExportProgram.ofMachine` of the extras module.
+    pub fn portable(&self) -> Result<Vec<f64>, JsError> {
+        self.0
+            .portable()
+            .map(|stages| encode(&stages))
+            .map_err(js_error)
     }
 
     /// The fitted properties as JSON (PATworks' names, camelCase).
@@ -297,6 +306,14 @@ impl SvmdaModel {
     #[wasm_bindgen(getter)]
     pub fn classes(&self) -> String {
         self.0.classes.to_json().to_json()
+    }
+
+    /// The model for `ExportProgram.ofMachine` of the extras module.
+    pub fn portable(&self) -> Result<Vec<f64>, JsError> {
+        self.0
+            .portable()
+            .map(|stages| encode(&stages))
+            .map_err(js_error)
     }
 
     /// What the machines say of rows, one list after the other, each row by
