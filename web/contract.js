@@ -388,7 +388,7 @@ export const MODELS = {
   simca: classifier,
   knn: classifier,
   discriminantAnalysis: classifier,
-  knnRegression: manyModel,
+  knnRegression: { ...extraModel, responses: "several" },
   cls: { ...mixture, besides: "fitCLS()" },
   pacls: { ...mixture, besides: "fitPACLS()" },
   HuberPLS: extraModel,

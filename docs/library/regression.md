@@ -237,13 +237,13 @@ for (const [name, scale] of [["automatic width", "auto"], ["10 times as wide", 1
 - Title: k-NN regression
 - Stage: model
 - Purpose: Predicts the mean response of the nearest spectra.
-- Use it when: You want a baseline without a formula, or have a large library that covers what you will measure closely. It follows any curve, and you can show the samples a value comes from: neighbors(dataset) of the fitted pipeline names them. A PLS model that does not beat it needs another look.
+- Use it when: You want a baseline without a formula, or have a large library that covers what you will measure closely. It follows any curve, and you can show the samples a value comes from: neighbors(dataset) of the fitted pipeline names them. It gives several responses at once, from the same neighbours. A PLS model that does not beat it needs another look.
 - Not when: You have tens of samples: the mean of the nearest few is coarse, and PLS usually predicts better. A prediction never leaves the range of the calibration references, so high contents come out too low and low ones too high. What varies most in the spectra decides who is near, which may be water or scatter, not the analyte. If other scans of the same sample or batch are among the neighbours, the error is too good: keep them in one fold.
-- Also called: nearest neighbour, nearest neighbor, knn, library, local, similarity
+- Also called: nearest neighbour, nearest neighbor, knn, library, local, similarity, several responses
 - Needs: response
 - Script name: knnRegression
 - Compare with: LocallyWeightedPLS, PLS
-- Evidence: classifiers_reference.json#knnRegression[beer SNV extract, k 3]
+- Evidence: classifiers_reference.json#knnRegression[beer SNV extract, k 3]; responses_reference.json#separate.knn
 - Time: 6 s
 
 | Option | What it does | Unit | Start with |

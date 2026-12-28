@@ -37,7 +37,7 @@
 //       NumPy, and for a response given three times the numbers of one.
 //       check_diagnostics.mjs has them for two responses of beer.
 //    The other functions take such a model, or say that they do not yet.
-//    And pcr(), mlr() and lssvm(), of which every method,
+//    And pcr(), mlr(), lssvm() and knnRegression(), whose every method,
 //    cross-validation and search give of each response what a model of it alone
 //    gives, to the last bit; the same NumPy to 1e-12, and PATworks' tests with
 //    two responses (NativeCooksDistanceTest, NativeMixturesTest, LSSVMTest).
@@ -440,7 +440,7 @@ const SPECTRA = {
 /** What needs the references, and takes one response here so far (or in PATworks too). */
 const REFUSES = {
   // ---- models
-  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), knnRegression: () => pw.knnRegression({ neighbors: 3 }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
+  ...Object.fromEntries(Object.entries({ "pls (simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls (dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
   // ---- steps that learn them
   ...Object.fromEntries(Object.entries({ eisc: () => pw.eisc(), oplec: () => pw.oplec(), osc: () => pw.osc(), oplsFilter: () => pw.oplsFilter(), directOrthogonalization: () => pw.directOrthogonalization(), foldPLSSelector: () => pw.foldPLSSelector(), intervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), mcuveSelector: () => pw.mcuveSelector({ numResamples: 20 }), covSelSelector: () => pw.covSelSelector({ topK: 6 }), recursivePLSSelector: () => pw.recursivePLSSelector() })
@@ -507,7 +507,7 @@ const ofOutput = (result, name) => Object.fromEntries(Object.entries({ ...result
 const named = (d, name) => (d.responseNames.length > 1 ? {} : { responseNames: [name] });
 
 /** The models that learn each response by itself: a call that fits one, behind SNV and on some of the channels. */
-const EACH = { pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm() };
+const EACH = { pcr: () => pw.pcr({ components: 3 }), mlr: () => pw.mlr(), lssvm: () => pw.lssvm(), knnRegression: () => pw.knnRegression({ neighbors: 3, distanceWeight: "inverse" }) };
 const eachOf = (model) => [async ({ cal, test }) => (await P(pw.snv(), pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(filled(cal))).predict(test), (predictions, name) => predictions.response(name)];
 
 /** What takes several: a call (with the name of the response that is looked at), and how to find that one in what it gives (a dataset: its response of that name). */
@@ -1334,6 +1334,8 @@ console.log("\nModels that learn each response by itself\n");
     "mlr() on more channels than rows": [[pw.mlr({ scale: true })], []],
     "lssvm()": [[pw.snv(), pw.lssvm()], []],
     "lssvm() with the linear kernel": [[pw.lssvm({ kernel: "linear", gamma: 50 })], []],
+    "knnRegression()": [[pw.snv(), pw.knnRegression({ neighbors: 4, distanceWeight: "inverse" })], ["neighbors"]],
+    "knnRegression() by Mahalanobis distances": [[pw.knnRegression({ neighbors: 40, distance: "mahalanobis", distanceWeight: "squaredinverse" })], ["neighbors"]],
   };
   const both = new pw.Dataset({ ...cal3, X: Float64Array.from([...cal3.X, ...test3.X]), Y: Float64Array.from([...cal3.Y, ...test3.Y]), ids: [...cal3.ids, ...test3.ids], roles: [...cal3.ids.map(() => "calibration"), ...test3.ids.map(() => "test")], sourceRows: [...cal3.sourceRows, ...test3.sourceRows] });
   const average = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -1491,6 +1493,11 @@ console.log("\nModels that learn each response by itself\n");
       numpy(`lssvm ${k}, its predictions by the coefficients (linearKernelGivesOriginalUnitCoefficients)`, "lssvm()", byCoef, c.predictions);
     }
     if (!(c.fittedKernelScale === null ? fittedKernelScale === null : Math.abs(fittedKernelScale / c.fittedKernelScale - 1) < 1e-13)) far.push(`lssvm ${k}: kernel scale ${fittedKernelScale}`);
+  }
+  for (const [k, c] of numbers.separate.knn.entries()) {
+    const model = await P(pw.knnRegression({ neighbors: c.neighbors, distance: c.distance, distanceWeight: c.distanceWeight, scale: c.scale })).fit(cal3);
+    numpy(`knn ${k}`, "knnRegression()", (await model.predict(test3)).values, c.predictions);
+    if (!same((await model.neighbors(test3)).neighbors, c.nearest.map((row) => row.map((i) => cal3.ids[i])))) far.push(`knn ${k}: other neighbours`);
   }
   check(`NumPy: ${Object.entries(largest).map(([kind, off]) => `${kind} ${off.toExponential(1)}`).join(", ")} of the largest value`, !far.length, far.join("\n         "));
 
@@ -2118,7 +2125,7 @@ console.log("\nWhat the contract says of three responses\n");
   }
   check(`the ${counted} steps and models that learn numbers say which function it is, and whether PATworks takes several (${ofPatworks} do not there either)`, counted > 20 && !wrong.length, wrong.join("\n         "));
 
-  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", and these each by itself", same(together.sort(), ["LSSVM", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
+  check("pls() learns several together, by \"ikpls1\" and \"ikpls2\", and these each by itself", same(together.sort(), ["LSSVM", "knnRegression", "mlr", "pcr", "pls1"]) && contract.responsesRefusal(contract.planOf({ steps: [{ op: "SNV" }, { op: "pls1", algorithm: "ikpls2" }] }, "fit", { responses: NAMES }), NAMES) === null, together.join(", "));
   check("... and by the other two one so far, which are named as they are written", ["simpls", "dspls"].every((algorithm) => contract.responsesRefusal(contract.planOf({ steps: [{ op: "pls1", algorithm }] }, "fit", { responses: NAMES }), NAMES)?.message === `pls({ algorithm: "${algorithm}" }), unlike pls(), works with one response so far, and ${HAS}: give it data.response("Moisture"). PATworks takes several.`));
 
   // By name, as PATworks' help and source say it (the engine's models and steps, and the first of a later family).

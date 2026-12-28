@@ -943,7 +943,7 @@ const sr = await fitted.selectivityRatio();   // { threshold: 1, center: true }
 vip.selected.axis;  // wavelengths with VIP > 1; vip.selected.columns indexes the raw spectra
 ```
 
-`pcr()` ports `patworks.regression.PCR` (one response): components above
+`pcr()` ports `patworks.regression.PCR` (one response, or [several](#several-responses)): components above
 the numerical rank of the calibration rows are refused
 (`COMPONENTS_UNAVAILABLE`, naming the count and the rank; in a
 cross-validation the lowest rank over all training folds and what that fold
@@ -954,7 +954,7 @@ nested, so the RMSECV curve costs one fit per fold, as for PLS.
 spectra it regresses on; with `fitIntercept: false` it is refused
 (`UNSUPPORTED_MODEL`), because uncentred scores have no variance for the T²
 limits to assume. `mlr()` ports
-`patworks.regression.MLR` (one response): least squares, minimum-norm on the
+`patworks.regression.MLR` (one response, or several): least squares, minimum-norm on the
 numerical rank; once the rank (plus the intercept) reaches the number of
 calibration rows it reproduces the calibration references exactly and
 `fitted.warnings` says so, as do `crossValidate`'s warnings (`fitted.rank`
@@ -7575,6 +7575,37 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   responses of beer, 1e-9 with refits), against PATworks' own tests with two
   responses (it has none for `sampleDiagnostics()`), and by a response given three times, which has the numbers of
   its own model.
+- **Models of each response by itself.** `pcr()`, `mlr()`, `lssvm()` and
+  `knnRegression()` take such a dataset too, and give every response what a
+  model of it alone gives, to the last bit: none learns from another. One fit
+  is less to write, and all numbers come together:
+
+  ```js
+  const pcr = await pw.pipeline(pw.snv(), pw.pcr({ components: 6 })).fit(complete.role("calibration"));
+  (await pcr.predict(complete.role("test"))).response("Fat");
+  const each = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pcr({ components: 6 })), complete, { folds: 5, scoring: "r2" });
+  each.bestComponentsPerResponse;                             // PCR and PLS have one for each, and each.bestComponents for all
+  const curved = await pw.pipeline(pw.lssvm({ gamma: 100 })).fit(complete.role("calibration"));
+  curved.details.perResponse[1].rmseLoo;                      // what is Protein's own; the kernel's width is beside it
+  ```
+
+  One number of components serves all responses of a `pcr()`, and one `gamma`
+  and width all of an `lssvm()`: where they need others, fit them apart. The
+  fitted pipeline is that of one response with `responseNames` in place of
+  `responseName`; of `pcr()` and `mlr()` it has the methods named above for
+  `pls()` (`latentVariables()` with `scoreCoefficients` components × responses,
+  and `latentDiagnostics()` and `modelContributions()`, which read the spectra
+  alone), and what a model of one refuses is refused in the same words.
+  Cross-validation, searches, nested validation, permutation tests and recipes
+  take all four. They need every reference (`whereReferences()`), as in
+  PATworks, and `exportModel()` takes `pls()` alone of several so far.
+  PATworks decomposes the spectra once for all responses, here it is done for
+  each: three responses take three times as long in PCR, MLR and LS-SVM.
+  Checked, beside the comparison with one response, against NumPy written from
+  the definitions (1e-12; coefficients of a linear LS-SVM 1e-11), and by
+  PATworks' own tests with two responses: `NativeCooksDistanceTest`,
+  `NativeMixturesTest`, and in `LSSVMTest` the leave-one-out residuals against
+  a fit without each row.
 - **Rows without a reference.** A calibration row that lacks a value is refused
   (`NON_FINITE`, with its id), unless `pls()` is told to leave it out, with one
   response too (PATworks' `MissingY`):
@@ -7709,7 +7740,7 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   components, under their names (with `pureSpectra` in the order of that library:
   `data.response([...])` puts them so); `cls()` and `pacls()` in a pipeline take one.
   All else says
-  `SEVERAL_RESPONSES` and what to write: `pcr() works with one response so far,
+  `SEVERAL_RESPONSES` and what to write: `kernelPls() works with one response so far,
   and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
   data.response("Moisture"). PATworks takes several.` Methods that take one
   response in PATworks too (`huberPls`, `sport`, `predictorEnvelope`, `oplec`,
@@ -10612,7 +10643,9 @@ node tools/check_glucose.mjs
   until it is put in one of the lists. Last it fits `pls()` on several: every
   case of PATworks' `ModelsReferenceTest` with that test's tolerances, the
   assertions of `PLSModelTest`, and a NumPy PLS2 with gaps in new rows
-  (`tools/make_responses_reference.py`) to 1e-12. Then rows without a reference:
+  (`tools/make_responses_reference.py`) to 1e-12; and `pcr()`, `mlr()`, `lssvm()`
+  and `knnRegression()`, whose every method, cross-validation and search give of
+  each response what a model of it alone gives. Then rows without a reference:
   PATworks' tests of `MissingY`, NumPy with a scaler before the model that sees
   all rows, and what reads such a model (the report on its steps, detection
   limits, influence, export, a recipe). Then their cross-validation: PATworks'
@@ -11151,8 +11184,8 @@ node tools/check_glucose.mjs
 | `topsvd` | (none: a faster route to the same PCA) | Leading singular triplets: cross-product, tridiagonalisation, bisection, inverse iteration, Rayleigh–Ritz on the data. |
 | `splits` | `modelSelection.makeSplits` | Venetian blinds, contiguous blocks, leave-one-out and shuffled k-fold, row-wise. |
 | `cv` | `modelSelection.plsPathSearch` | One recipe, pooled RMSECV, lowest RMSECV selects. One fold loop for PLS1, PCR (nested components) and MLR (one value). |
-| `pcr` | `regression.PCR` | One response, `FitIntercept`, `Scale`, refuses components above the numerical rank; predictions and coefficients for every leading component count. JS: `pw.pcr()`. |
-| `mlr` | `regression.MLR`, `linearSolve.m` | One response, `FitIntercept`, `Scale`, minimum-norm least squares on the numerical rank. JS: `pw.mlr()`. |
+| `pcr` | `regression.PCR` | One response (JS: one model for each of several), `FitIntercept`, `Scale`, refuses components above the numerical rank; predictions and coefficients for every leading component count. JS: `pw.pcr()`. |
+| `mlr` | `regression.MLR`, `linearSolve.m` | One response (JS: one model for each of several), `FitIntercept`, `Scale`, minimum-norm least squares on the numerical rank. JS: `pw.mlr()`. |
 | `linear` | `regression.internal.LinearRegressor` | Centring, scaling and prediction shared by PCR and MLR. |
 | `feature_selection` | `featureSelection.VIPSelector`, `SRSelector` | VIP and selectivity ratio of a PLS1 model, strictly-above-threshold selection. JS: `fitted.vip()`, `fitted.selectivityRatio()`. |
 | `json`, `lstsq` | (infrastructure) | A dependency-free JSON reader and writer for step specifications and fixtures; Householder least squares for the steps that fit. |
@@ -11611,8 +11644,7 @@ identifiers. Indices and fold numbers are 0-based.
   `Metadata`, `score` method (`pw.evaluate` gives the accuracy, and R² for
   k-NN regression) or `diagnostics()` of k-NN (`neighbors()` gives
   `findNeighbors`; k-NN regression's `diagnostics()` is `pw.evaluate`).
-  k-NN regression takes one response in JavaScript (any number in Rust and
-  the `KnnRegressorModel` binding). SIMCA's T² limit takes `1 - z` by
+  SIMCA's T² limit takes `1 - z` by
   subtraction and k-NN expands the squared distance, as PATworks does, so
   rounding, not exact arithmetic, orders neighbours at equal distance there
   too (the rounding itself is the port's, not MATLAB's BLAS); the shrinkage ladder's condition test reads the diagonal of the
@@ -11876,7 +11908,7 @@ identifiers. Indices and fold numbers are 0-based.
   `numFailed` and leaves the intervals.
 - **More regressors** (HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM,
   SPORT, SBC, DomainInvariantPLS, MultiBlockRegressor, PredictionEnsemble):
-  one response each (PATworks' KernelPLS, LSSVM, LocallyWeightedPLS,
+  one response each but for LSSVM (PATworks' KernelPLS, LocallyWeightedPLS,
   MultiBlockRegressor and PredictionEnsemble also take a response matrix); no `NJobs`, `Metadata`, persistence or fitted
   templates, and no `score`/`diagnostics` methods (`pw.evaluate` scores the
   predictions). SBC's `fit(noise)` takes no responses, so PATworks'
@@ -12363,7 +12395,7 @@ identifiers. Indices and fold numbers are 0-based.
 <!-- wave 8 models: end -->
 <!-- wave 9 export: start -->
 - `exportModel` / `exportBundle`:
-  - Python only, PLS, PCR and MLR only (several responses for PLS). Java, PCA, SVR, SVM,
+  - Python only, PLS, PCR and MLR only (several responses for PLS; a PCR or an MLR of several is refused). Java, PCA, SVR, SVM,
     LS-SVM, EMSC, EISC, PQN and the other row steps PATworks exports are
     refused by name.
   - The source is returned as text and the bundle as a map of file names to

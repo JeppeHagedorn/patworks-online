@@ -2316,7 +2316,7 @@
     "simca": "3040de91 4a7adfa3 d0a1d257 3ff5a64a 908332be 902d95f1 !4f208271 !4b03ce15 !4b03ce15",
     "knn": "6bc6fa7e 02d8de03 4d73afa5 77cb90da d989ed7a 3af1689a !4f208271 !4b03ce15 !4b03ce15",
     "discriminantAnalysis": "46b3df91 8adc92d7 5b052467 12957c48 0025b14e e9a40de1 !4f208271 !4b03ce15 !4b03ce15",
-    "knnRegression": "!99c15238 !99c15238 !99c15238 !99c15238 !99c15238 !fee7803e !040b5d99 !c93c756c !c93c756c",
+    "knnRegression": "b207a05f 125a4431 e8791e6a c508c50a e4fb1793 b750430a !040b5d99 !c93c756c !c93c756c",
     "cls": "!dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !dcd0dc44 !14b07482 !040b5d99 !c93c756c !c93c756c",
     "pacls": "!54e5661a !54e5661a !54e5661a !54e5661a !54e5661a !b5928bc8 !040b5d99 !c93c756c !c93c756c",
     "cls(library)": "5ee429ae !3c18da73 !3c18da73 !3c18da73 !3c18da73 !93e98b1f !3c18da73 !c93c756c !c93c756c",
@@ -4043,11 +4043,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: cls() with pureSpectra cannot follow pca(): the pure spectra stand at the wavelengths of the data, and pca() gives computed features. Leave pureSpectra out (the library is then learned from the references), or the step. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "99c15238": {
-   "code": "SEVERAL_RESPONSES",
-   "id": null,
-   "message": "knnRegression() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several."
-  },
   "9a1dcf5a": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -4917,11 +4912,6 @@
    "code": "AXIS_MISMATCH",
    "id": "patworks:estimator:FeatureMismatch",
    "message": "Split 1 of 5: Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\",\"split\":0}"
-  },
-  "fee7803e": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [SEVERAL_RESPONSES]: knnRegression() works with one response so far, and this dataset has 2 (\"first\", \"second\"): give it data.response(\"first\"). PATworks takes several. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "ff22d849": {
    "code": "FLAT_SPECTRUM",
