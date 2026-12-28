@@ -384,7 +384,7 @@ print(recommendation[0].decision);
 - Needs: response, new spectra
 - Model: pls, pcr
 - Compare with: compareChallenges, propagateSpectralUncertainty, HotellingT2, QResiduals
-- Evidence: validation_patworks.json#challenge.cases[silent shift failure]; validation_reference.json#challenge.studies[shift]
+- Evidence: validation_patworks.json#challenge.cases[silent shift failure]; validation_reference.json#challenge.studies[shift]; check_wrapped_responses.mjs[challengeModel() of several responses] several responses, averages and corrected models
 - Time: 36 s
 
 | Option | What it does | Unit | Default | Start with |
@@ -392,7 +392,7 @@ print(recommendation[0].decision);
 | limit | How far a prediction may move ("MaxAbsChange"), or the highest RMSEP ("MaxRMSEP") | response | must be given | what the use of the result allows |
 | criterion | "MaxAbsChange" looks at the prediction that moves most, and needs no reference values; "MaxRMSEP" at the RMSEP | | "MaxAbsChange" | "MaxAbsChange" |
 | y | Reference values, for RMSEP and bias; left out, those of the spectra, if they have any | response | none | leave out |
-| response | Always 1: a model of several responses is not taken here | | 1 | leave out |
+| response | Which response is judged, where the model predicts several: its name, or its place counted from 1 | | 1 | its name |
 | axis | Axis values, if the spectra carry none | axis units | none | leave out |
 | axisUnits | The unit of the axis, for the record | | none | leave out |
 | requiredChannels | Channels that the model uses, by number from 0; the others may be lost in a shift. That the model does not use them is checked | | none | the channels inside the ends, with a shift |

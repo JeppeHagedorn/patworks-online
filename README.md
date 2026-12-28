@@ -3315,7 +3315,8 @@ options (camelCase), defaults, rules and error identifiers:
 
 - **challengeModel** applies each size of the disturbance to the raw
   spectra (sizes sorted, 0 added), predicts every copy with the unchanged
-  model (any fitted pipeline or bias correction: anything with `predict`)
+  model (any fitted pipeline, ensemble, conformal model or bias correction:
+  anything that predicts the rows of a dataset)
   and judges each size: it fails when its criterion (`MaxAbsChange`, the
   largest |change| from the original prediction, or `MaxRMSEP` against the
   references) exceeds `limit`, its coverage is below `minCoverage`, or a
@@ -3330,7 +3331,10 @@ options (camelCase), defaults, rules and error identifiers:
   alarm caught are "silent". The passing range ends at the first size on
   each side that does not pass. `numRepeats` draws the noise again and
   judges a quantile of the repeats. References default to the dataset's
-  (`y: null` for none). **compareChallenges** disqualifies a procedure that
+  (`y: null` for none). Of a model of several responses one is judged,
+  `response`: its name, or its place counted from 1 as in PATworks (the first
+  when not given), with its own references; a channel that is not required must
+  move none of them. **compareChallenges** disqualifies a procedure that
   fails any size in the mandatory range, then orders the qualified ones by
   nominal RMSEP.
 - **spectralDistance** keeps PATworks' scaling safeguards (norms scaled by

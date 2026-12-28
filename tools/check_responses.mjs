@@ -1088,12 +1088,6 @@ const q3 = numbers.responseNames.length;
   const said = await pw.assessSpectralPrecision(cal3, materials, { model: pair, numSimulations: 0, responseNames: ["a", "b", "c"], responseUnits: "g" });
   check("... unless others are given", same([said.responseNames, said.responseUnits], [["a", "b", "c"], "g"]));
 
-  // ... those that take one of one response so far
-  const words = (what, name = "Moisture") => `${what} works with a model of one response so far, and this one has 3 ("Moisture", "Protein", "Fat"): give it one fitted on data.response("${name}"). PATworks takes several.`;
-  const given = { ...three, model };
-  for (const [what, run] of Object.entries({
-    "challengeModel()": () => REFUSES.challengeModel(given),
-  })) await refused(`${what} says which models it takes`, run, "SEVERAL_RESPONSES", words(what));
 }
 
 // ------------------------------------------------------------ what a model of several says of rows with references

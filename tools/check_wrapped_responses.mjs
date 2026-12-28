@@ -479,5 +479,64 @@ console.log("\nsummarizeWorkflow() of combined and corrected models\n");
   await refused("a model of several blocks", () => pw.summarizeWorkflow(blocks, cal), "INVALID_OPTION", "predicts named blocks (low, high)", "patworks:diagnostics:NotFitted");
 }
 
+console.log("\nchallengeModel() of several responses\n");
+{
+  const grid = [-0.02, 0, 0.03];
+  const scaled = (d, s) => new pw.Dataset({ ...d, X: d.X.map((v) => v * (1 + s)) });
+  for (const [name, model] of Object.entries(MODELS)) {
+    const nominal = await model.predict(test);
+    const swept = await Promise.all(grid.map((s) => model.predict(scaled(test, s))));
+    let largest = 0;
+    let right = true;
+    for (const [j, response] of NAMES.entries()) {
+      const r = await pw.challengeModel(model, test, "gain", grid, { limit: 1e6, response });
+      const [original, truth] = [ofColumn(nominal.values, j), ofColumn(test.Y, j)];
+      const size = Math.max(...original.map(Math.abs));
+      right &&= same(list(r.originalPrediction), original) && same([r.design.response, r.design.responseName], [j + 1, response]) && same(list(r.design.references), truth) && same(list((await pw.challengeModel(model, test, "gain", grid, { limit: 1e6, response: j + 1 })).change[2][0]), list(r.change[2][0]));
+      for (const [k, { values }] of swept.entries()) {
+        const own = ofColumn(values, j);
+        const errors = own.map((v, i) => v - truth[i]);
+        for (const [got, wanted] of [[r.summary[k].maxAbsChange, Math.max(...own.map((v, i) => Math.abs(v - original[i])))], [r.summary[k].rmsep, Math.sqrt(mean(errors.map((e) => e * e)))], [r.summary[k].bias, mean(errors)]]) largest = Math.max(largest, Math.abs(got - wanted) / size);
+      }
+    }
+    check(`${name}: each response by its name and by its place, against spectra scaled by hand (${largest.toExponential(1)}, limit 1e-12)`, right && largest <= 1e-12);
+  }
+  const ensemble = MODELS["predictionEnsemble()"];
+  check("the first response when none is named", (await pw.challengeModel(ensemble, test, "offset", [0.01], { limit: 1 })).design.responseName === NAMES[0]);
+  check("the references are found by name", same((await pw.challengeModel(ensemble, turned(test), "gain", grid, { limit: 1, response: "Lactate" })).summary, (await pw.challengeModel(ensemble, test, "gain", grid, { limit: 1, response: "Lactate" })).summary));
+
+  // pcr() learns each response by itself: the study of one is that of a model of it alone, T² and Q too.
+  const pcr = P(pw.pcr({ components: 2 }));
+  const [together, alone] = await Promise.all([cal, cal.response("Cells")].map((d) => pcr.fit(d)));
+  const studies = await Promise.all([[together, cal, test], [alone, cal.response("Cells"), test.response("Cells")]].map(([model, calibration, d]) => pw.challengeModel(model, d, "noise", [0.001, 0.01], { limit: 1, response: d === test ? "Cells" : 1, calibration, numRepeats: 3 })));
+  const parts = ({ summary, boundaries, t2, q, alarm, limits, originalPrediction, repeatCriterion }) => JSON.stringify([summary, boundaries, t2, q, alarm, limits, originalPrediction, repeatCriterion].map((part) => part), (_, v) => (ArrayBuffer.isView(v) ? list(v) : v));
+  check("a response of a pcr() of three, with noise, repeats, T² and Q: the study of its own pcr(), to the last bit", studies[0].diagnosticsAvailable && parts(studies[0]) === parts(studies[1]));
+  const d = await joint.diagnostics(scaled(test, 0.03));
+  const watched = await pw.challengeModel(joint, test, "gain", [0.03], { limit: 1e-6, response: "Lactate", calibration: cal });
+  check("a pls() of three: T² and Q of diagnostics(), and its limits", same(list(watched.t2[1][0]), d.rows.map((row) => row.t2)) && same(list(watched.q[1][0]), d.rows.map((row) => row.q)) && watched.limits.t2 === d.limits.t2 && watched.limits.q === d.limits.q);
+
+  // A channel that moves another response than the one judged is one the procedure uses (rawOriginal of challengeModel.m has all columns).
+  const first = P(pw.selectRange({ start: 1000, end: 1000 + 10 * (channels - 3) }), pw.pls({ components: 2 }));
+  const used = [...Array(channels - 2).keys()];
+  check("channels that the model leaves out may be declared so", (await pw.challengeModel(await first.fit(cal), test, "shift", [5], { limit: 1e9, requiredChannels: used })).summary.length === 2);
+  await refused("... those it uses may not, whichever response is judged", () => pw.challengeModel(ensemble, test, "gain", grid, { limit: 1, response: 3, requiredChannels: used }), "REQUIRED_CHANNELS_INFLUENCE", "The predictions change when channels outside requiredChannels change", "patworks:validation:RequiredChannelsInfluence");
+
+  // A spectrum that a step cannot take gives no prediction of any response, and the others keep theirs.
+  const X = test.X.slice();
+  X.fill(0.5, 2 * channels, 3 * channels);
+  const flat = await pw.challengeModel(joint, new pw.Dataset({ ...test, X }), "gain", [0.03], { limit: 1e9, response: "Lactate" });
+  check("a flat spectrum before snv() is a failed sample, the others are predicted", same(flat.failedSample[1][0], test.ids.map((_, i) => i === 2)) && flat.summary[1].numNonFinite === 1 && same(list(flat.challengedPrediction[1][0]).filter((v) => v !== "NaN"), ofColumn((await joint.predict(scaled(test, 0.03))).values, 1).filter((_, i) => i !== 2)));
+
+  const go = (options, model = ensemble, d2 = test) => () => pw.challengeModel(model, d2, "gain", grid, { limit: 1, ...options });
+  await refused("a response that is not there", go({ response: 4 }), "INVALID_OPTION", `The model predicts 3 responses (${NAMES.join(", ")}); response 4 is not available`, "patworks:validation:InvalidResponse");
+  await refused("... by name", go({ response: "Fat" }), "UNKNOWN_RESPONSE", 'No response is called "Fat"');
+  await refused("a place counted from 0", go({ response: 0 }), "INVALID_OPTION", "at least 1 (they count from 1)");
+  await refused("references of another response", go({ response: "Cells" }, ensemble, test.response("Lactate")), "UNKNOWN_RESPONSE", 'data has no reference values of "Cells", the response that is judged (it has Lactate): give y, or y: null for none');
+  check("... none asked for", (await go({ response: "Cells", y: null }, ensemble, test.response("Lactate"))()).summary.every((row) => row.numWithReference === 0));
+  await refused("T² and Q of an ensemble", go({ calibration: cal }), "UNSUPPORTED_MODEL", "T² and Q limits need a fitted pls() or pcr() pipeline", "patworks:validation:DiagnosticsUnavailable");
+  await refused("... and of a corrected pls()", go({ calibration: cal }, MODELS["biasCorrected() of a pls()"]), "UNSUPPORTED_MODEL", "T² and Q limits need", "patworks:validation:DiagnosticsUnavailable");
+  await refused("a model of several blocks", go({}, blocks), "UNSUPPORTED_MODEL", "predicts named blocks (low, high)");
+}
+
 console.log(failures ? `\n${failures} failed` : "\nAll checks of combined and corrected models of several responses passed");
 process.exit(failures ? 1 : 0);

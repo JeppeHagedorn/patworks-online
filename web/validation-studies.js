@@ -13,7 +13,7 @@
 // starts with (codes, refusals, JSON for the engine) is there.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, oneResponseModel, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
+export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, checkReferences, checkedSplits, core, engineJSON, extras, filledAnew, fitChain, FittedMultiBlock, frozenCopy, isPipelineTemplate, isSeveral, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, responsePositions, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }) {
   // ---- challengeModel and compareChallenges
 
   const CHALLENGE_KINDS = ["shift", "gain", "offset", "tilt", "broadening", "noise", "combined"];
@@ -57,19 +57,19 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
     }
   }
 
-  // Predict a block of rows; rows whose preprocessing fails (a flat spectrum
-  // before SNV, a non-finite step output) give NaN, as a NaN prediction does
-  // in PATworks.
-  async function challengePredict(model, dataset) {
+  // Predict a block of rows, `q` responses wide; rows whose preprocessing fails
+  // (a flat spectrum before SNV, a non-finite step output) give NaN, as a NaN
+  // prediction does in PATworks.
+  async function challengePredict(model, dataset, q) {
     try {
       return Float64Array.from((await model.predict(dataset)).values);
     } catch (error) {
       if (!(error instanceof PatworksError) || !["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(error.code) || dataset.rows === 1) {
-        if (dataset.rows === 1 && error instanceof PatworksError && ["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(error.code)) return Float64Array.of(NaN);
+        if (dataset.rows === 1 && error instanceof PatworksError && ["FLAT_SPECTRUM", "NON_FINITE_OUTPUT"].includes(error.code)) return new Float64Array(q).fill(NaN);
         throw error;
       }
-      const out = new Float64Array(dataset.rows);
-      for (let i = 0; i < dataset.rows; i++) out[i] = (await challengePredict(model, dataset.take([i])))[0];
+      const out = new Float64Array(dataset.rows * q);
+      for (let i = 0; i < dataset.rows; i++) out.set(await challengePredict(model, dataset.take([i]), q), i * q);
       return out;
     }
   }
@@ -110,19 +110,24 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
    *
    * Options (PATworks' names in camelCase): criterion "MaxAbsChange"
    * (default) or "MaxRMSEP"; y (references, one per row, NaN = none; default
-   * the dataset's reference values, null for none); response (1); axis
+   * the dataset's reference values, null for none); response (of a model of
+   * several: which one is judged, its name or its place counted from 1, as
+   * PATworks counts it; 1); axis
    * (default the dataset's axis); axisUnits (default the dataset's);
    * requiredChannels (0-based columns or a boolean mask; checked: changing
    * any other channel must not move a prediction); edgePolicy "abstain"
    * (default) or "error"; mandatoryRange [low, high]; minCoverage (1);
    * calibration (the model's own calibration rows: T² and Q alarms against
    * the model's limits at `confidence`, default 0.95; pls() and pcr() with
-   * intercept); noiseSD (detector noise at every size, one seeded draw);
+   * intercept, of several responses too); noiseSD (detector noise at every size, one seeded draw);
    * seed (2300); numRepeats (1) and repeatQuantile (0.95).
    *
    * The random draws come from MATLAB's mt19937ar stream, not PATworks'
    * mrg32k3a substreams (see the README): the same draws at every severity,
    * repeat 1 equal to the single-repeat study, but other numbers than PATworks.
+   * `model` is any fitted regression: a pipeline, a predictionEnsemble(), a
+   * splitConformal(), a biasCorrected() of one of these. A channel that is not
+   * required must move no prediction of any response.
    *
    * Returns { summary (one row per severity: severity, status "pass" /
    * "fail" / "unevaluated", failureReason, numPredicted, numAbstained,
@@ -142,11 +147,13 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       if (options.limit === undefined || typeof options.limit !== "number" || !Number.isFinite(options.limit) || !(options.limit > 0)) {
         throw vfail("patworks:validation:InvalidLimit", "Give the prespecified criterion limit as limit, a positive finite number.");
       }
-      if (!model || typeof model.predict !== "function" || ("model" in model && !model.model) || ("handle" in model && !model.handle)) {
+      if (!model || typeof model.predict !== "function" || ("model" in model && !model.model) || ("handle" in model && !model.handle) || model.disposed) {
         throw vfail("patworks:validation:UnfittedModel", "Supply a fitted pipeline (or bias-corrected model) with a predict method.");
       }
       refuseClassifierModel(model, "challengeModel()");
-      oneResponseModel(model, "challengeModel()");
+      if (model instanceof FittedMultiBlock) throw new PatworksError("UNSUPPORTED_MODEL", `challengeModel() disturbs the spectra of one dataset, and a multiBlockRegressor() model predicts named blocks (${model.blockNames.join(", ")}): it cannot be challenged, in PATworks neither.`);
+      const names = model.responseNames ?? [model.responseName];
+      const width = names.length; // (how many responses it predicts)
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "challengeModel() needs a dataset of raw held-out spectra.");
       requireFinite(dataset);
       if (!CHALLENGE_KINDS.includes(disturbance)) throw vfail("MATLAB:validators:mustBeMember", `disturbance must be one of ${CHALLENGE_KINDS.join(", ")}; got ${shown(disturbance)}.`);
@@ -154,7 +161,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       if (!grid.length || !grid.every((s) => typeof s === "number" && Number.isFinite(s))) throw vfail("MATLAB:validators:mustBeFinite", "severity must be one or more finite numbers.");
       const {
         criterion = "MaxAbsChange",
-        response = 1,
+        response: asked = 1,
         edgePolicy = "abstain",
         minCoverage = 1,
         confidence = 0.95,
@@ -165,7 +172,9 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       } = options;
       if (criterion !== "MaxAbsChange" && criterion !== "MaxRMSEP") throw vfail("MATLAB:validators:mustBeMember", `criterion must be "MaxAbsChange" or "MaxRMSEP"; got ${shown(criterion)}.`);
       if (edgePolicy !== "abstain" && edgePolicy !== "error") throw vfail("MATLAB:validators:mustBeMember", `edgePolicy must be "abstain" or "error"; got ${shown(edgePolicy)}.`);
-      if (!Number.isInteger(response) || response < 1) throw vfail("MATLAB:validators:mustBePositive", "response must be a whole number of at least 1.");
+      const response = typeof asked === "string" ? responsePositions({ responseNames: names }, asked)[0] + 1 : asked;
+      if (!Number.isInteger(response) || response < 1) throw vfail("MATLAB:validators:mustBePositive", `response must be a whole number of at least 1${width > 1 ? ` (they count from 1), or the name of a response (${names.join(", ")})` : ""}.`);
+      if (width > 1 && response > width) throw vfail("patworks:validation:InvalidResponse", `The model predicts ${width} responses (${names.join(", ")}); response ${response} is not available.`);
       checkConfidence(confidence);
       for (const [name, value, ok] of [
         ["minCoverage", minCoverage, typeof minCoverage === "number" && minCoverage >= 0 && minCoverage <= 1],
@@ -182,7 +191,13 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       if (axis.length !== p) throw vfail("patworks:validation:AxisMismatch", `Axis length (${axis.length}) must match spectral width (${p}).`);
       const axisUnits = options.axisUnits ?? dataset.axisUnit ?? "";
       let y = null;
-      if (options.y === undefined) {
+      if (options.y === undefined && width > 1) {
+        // Those of the response that is judged; none where the dataset has no references at all.
+        const own = names[response - 1];
+        const there = dataset.responseNames.filter(Boolean);
+        if (there.length && !there.some((name) => name.normalize("NFC") === own.normalize("NFC"))) throw new PatworksError("UNKNOWN_RESPONSE", `data has no reference values of ${JSON.stringify(own)}, the response that is judged (it has ${there.join(", ")}): give y, or y: null for none.`, { id: "patworks:data:UnknownResponse", responses: there });
+        y = there.length ? Float64Array.from(dataset.response(own).y) : new Float64Array(n).fill(NaN);
+      } else if (options.y === undefined) {
         checkReferences(model, dataset, "data", false);
         y = Float64Array.from(dataset.y);
       }
@@ -233,16 +248,19 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
       try {
         const withX = (X) => new Dataset({ ...dataset, X });
         // Original predictions of the undisturbed spectra.
-        const original = await challengePredict(model, dataset);
-        if (original.length !== n || response > 1) {
-          throw vfail("patworks:validation:InvalidResponse", `MODEL returned ${original.length}-by-1 predictions for ${n} rows; response ${response} is not available.`);
+        const all = await challengePredict(model, dataset, width);
+        if (all.length !== n * width || response > width) {
+          throw vfail("patworks:validation:InvalidResponse", `MODEL returned ${all.length / width}-by-${width} predictions for ${n} rows; response ${response} is not available.`);
         }
+        /** The values of the response that is judged. */
+        const judgedOnly = (values) => (width === 1 ? values : values.filter((_, k) => k % width === response - 1));
+        const original = judgedOnly(all);
         // A channel declared not required must not move any prediction.
         const probe = plan.probe();
         if (probe.length) {
-          const probed = await challengePredict(model, withX(probe));
-          const tolerance = 1e-9 * Math.max(1, core.greatest(Array.from(original, Math.abs).filter(Number.isFinite)));
-          if (probed.length !== n || probed.some((v, i) => !(Math.abs(v - original[i]) <= tolerance) && !(Number.isNaN(v) && Number.isNaN(original[i])))) {
+          const probed = await challengePredict(model, withX(probe), width);
+          const tolerance = 1e-9 * Math.max(1, core.greatest(Array.from(all, Math.abs).filter(Number.isFinite)));
+          if (probed.length !== all.length || probed.some((v, i) => !(Math.abs(v - all[i]) <= tolerance) && !(Number.isNaN(v) && Number.isNaN(all[i])))) {
             throw vfail("patworks:validation:RequiredChannelsInfluence", "The predictions change when channels outside requiredChannels change: the procedure uses them. Declare every channel it uses as required.");
           }
         }
@@ -252,7 +270,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
         if (options.calibration !== undefined && options.calibration !== null) {
           const cal = options.calibration;
           if (!(cal instanceof Dataset) || cal.cols !== p) throw vfail("patworks:validation:CalibrationMismatch", `calibration must be a dataset with ${p} channels, the width of X.`);
-          if (!(model instanceof FittedPipeline) || model.modelType === "mlr" || (model.modelType === "pcr" && !model.steps[model.steps.length - 1].fitIntercept)) {
+          if (!(model instanceof FittedPipeline || isSeveral(model)) || !["pls1", "pcr"].includes(model.modelType) || (model.modelType === "pcr" && !model.steps[model.steps.length - 1].fitIntercept)) {
             throw vfail("patworks:validation:DiagnosticsUnavailable", "T² and Q limits need a fitted pls() or pcr() pipeline (with intercept) and its calibration rows.");
           }
           let own;
@@ -278,7 +296,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           for (let k = 0; k < S; k++) {
             if (plan.abstains(k)) continue;
             const disturbed = withX(validationCall("CHALLENGE_FAILED", () => plan.disturbed(k, r)));
-            challenged.set(await challengePredict(model, disturbed), (k * R + r - 1) * n);
+            challenged.set(judgedOnly(await challengePredict(model, disturbed, width)), (k * R + r - 1) * n);
             if (diagnostics) {
               const d = await challengeDiagnostics(model, disturbed, confidence);
               t2.set(d.t2, (k * R + r - 1) * n);
@@ -327,6 +345,7 @@ export function functions({ Dataset, FittedPipeline, MODELS, PatworksError, STEP
           mandatoryRange: Array.from(plan.mandatory),
           minCoverage,
           response,
+          ...(width > 1 ? { responseName: names[response - 1] } : {}),
           noiseSD,
           seed,
           numRepeats: R,
