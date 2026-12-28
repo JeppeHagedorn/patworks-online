@@ -739,6 +739,9 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    */
   function resultOf(name, given) {
     if (given === null || typeof given !== "object" || isList(given) || isPredictions(given) || typeof given.predict === "function" || typeof given.fit === "function") return null;
+    // (What else the library gives, whose name says what is meant.)
+    if (typeof given.model?.predict === "function" && isObject(given.statistics)) throw refuse("INVALID_OPTION", `${name} got what correctBias() gives: give its model, as in (await pw.correctBias(fitted, cal)).model.`, "patworks:plot:Prediction");
+    if (isList(given.nominalPrediction) || isList(given.queryPrediction?.nominal)) throw refuse("INVALID_OPTION", `${name} got what ${isList(given.nominalPrediction) ? "propagateSpectralUncertainty()" : "bootstrapPLS()"} gives: its predictions are those of the model, which can be given in its place, and plots.intervals() draws them with their intervals.`, "patworks:plot:Prediction");
     const { predictions, testCounts } = given;
     const validated = ["foldIds", "foldScores", "testCounts"].some((key) => key in given) && given;
     if (validated && isPredictions(predictions)) return { by: predictions, validated };
@@ -5170,9 +5173,12 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    * whose interval misses that value, the share that is covered and the mean
    * width (patworks.plot.intervals). `model`: a fitted one with
    * predictInterval() (splitConformal(), gaussianProcess()), or what that
-   * gave; or any of predicted(), one set, with `lower` and `upper`, one number
-   * per sample. `coverage`: passed to predictInterval(), else only written
-   * beside what was reached. A sample without a reference value, a prediction
+   * gave; what bootstrapPLS() with queryX or propagateSpectralUncertainty()
+   * gave of these samples; or any of predicted(), one set, with `lower` and
+   * `upper`, one number per sample. Those of propagateSpectralUncertainty() hold
+   * what the errors given for the spectra do alone, and have no share to reach.
+   * `coverage`: passed to predictInterval(), else only written beside what was
+   * reached. A sample without a reference value, a prediction
    * or an interval is left out; an interval without an end covers everything
    * on that side, and has no part in the mean width. `response` as in
    * residuals().
@@ -5192,6 +5198,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     let limits;
     let nominal = coverage ?? NaN;
     let from = "explicit";
+    const aside = []; // what kind of interval it is, where that is not plain
     if (given[0]) {
       limits = [lower, upper].map((limit, k) => {
         const what = ["lower", "upper"][k];
@@ -5200,8 +5207,21 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
         return Float64Array.from(limit, (value) => value ?? NaN);
       });
     } else {
-      let found = model;
-      if (typeof model?.predictInterval === "function") {
+      // (A bootstrap and the noise of the spectra have the numbers under names of their own.)
+      const { responseNames: theirs, responseName: its } = model ?? {};
+      const names = { responseNames: theirs, responseName: its ?? (theirs?.length === 1 ? theirs[0] : undefined) };
+      const made = isList(model?.nominalPrediction) && isList(model.intervalLower)
+        ? { ids: model.ids, ...Object.fromEntries(Object.entries({ values: model.nominalPrediction, lower: model.intervalLower, upper: model.intervalUpper }).map(([field, list]) => [field, isList(list[0]) ? joined(...list) : list])), ...names }
+        : isList(model?.queryPrediction?.nominal) || (isList(model?.nominal) && isList(model.lower))
+          ? (({ nominal: values, lower: low, upper: high, ids, confidence, responseNames, responseName }) => ({ ids, values, lower: low, upper: high, coverage: confidence, responseNames, responseName }))({ ...names, ...(model.queryPrediction ?? model) })
+          : null;
+      if (made) from = made.coverage === undefined ? "spectra" : "bootstrap";
+      else if (isObject(model?.oobPrediction)) throw refuse("INVALID_OPTION", `This bootstrap has predicted no new samples: give bootstrapPLS() these as queryX, as in { queryX: test }.`, "patworks:plot:Intervals");
+      if (made && coverage !== undefined && coverage !== made.coverage) throw invalid(`These intervals were made before: coverage is not an option here. ${from === "spectra" ? "propagateSpectralUncertainty()" : "bootstrapPLS()"} takes a confidence.`);
+      let found = made ?? model;
+      if (made) {
+        if (from === "spectra") aside.push(`These ${percent(model.confidence)} intervals are what the errors given for the spectra do to a prediction. That of the model is not in them, so they need not hold the reference value.`);
+      } else if (typeof model?.predictInterval === "function") {
         found = await model.predictInterval(whole, coverage === undefined ? {} : { coverage });
         from = "model";
       } else if (!isPredictions(model) || !isList(model.lower) || !isList(model.upper)) {
@@ -5222,6 +5242,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     }
     const pairs = await pairsOf(name, source, whole, which);
     const { dataset, notes } = pairs;
+    notes.push(...aside);
     if (pairs.rows.some((i) => limits[0][i] > limits[1][i])) {
       const i = pairs.rows.find((row) => limits[0][row] > limits[1][row]);
       throw invalid(`lower must not lie above upper: it does for ${dataset.ids[i]}, ${limits[0][i]} and ${limits[1][i]}.`);
@@ -5243,7 +5264,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (finite.length < n) notes.push(`${n - finite.length === n ? "No interval has" : n - finite.length === 1 ? "1 interval does not have" : `${n - finite.length} intervals do not have`} two ends${given[0] ? "" : ": there are too few calibration samples for this coverage"}. ${finite.length ? "The mean width is of the others." : ""}`.trim());
     // (The subtitle of a model's own predictions: what the model is.)
     const described = given[0] ? "" : describePredictor(model);
-    const { title, subtitle } = headings(name, options, { title: "Prediction intervals", subtitle: [...(described ? [described] : []), pairs.subtitle].join("  ·  ") });
+    const { title, subtitle } = headings(name, options, { title: from === "spectra" ? "Predictions and the errors of the spectra" : "Prediction intervals", subtitle: [...(from === "bootstrap" ? ["Bootstrap of a PLS"] : []), ...(described ? [described] : []), pairs.subtitle].join("  ·  ") });
 
     const domain = roomy(rangeOf(reference, predictions, low, high));
     const { rows } = pointsAt({ x: reference, y: predictions, ids, colour: { kind: "none", groups: [] } }).points;
@@ -5276,7 +5297,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
         ],
       }],
       legend: [...(missed ? [...styles].map(([label, look]) => ({ label: `${label} (${label === "Covered" ? n - missed : missed})`, ...look })) : [{ label: `Covered (${n})`, colour: 1, shape: "circle" }]), { label: "Predicted = reference", colour: "reference", shape: "line" }],
-      card: [`Coverage ${numberText(100 * reached)} %${Number.isFinite(nominal) ? ` (nominal ${numberText(100 * nominal)} %)` : ""}`, `Mean width ${numberText(meanWidth, unit)}  ·  n = ${n}`],
+      card: [`${from === "spectra" ? "Hold the reference value" : "Coverage"} ${numberText(100 * reached)} %${Number.isFinite(nominal) ? ` (nominal ${numberText(100 * nominal)} %)` : ""}`, `Mean width ${numberText(meanWidth, unit)}  ·  n = ${n}`],
       ...withNote(notes),
       says: `The predictions of ${sampleCount(n)} with their intervals against the reference values of ${response}: ${numberText(100 * reached)} % of the intervals hold the reference value${Number.isFinite(nominal) ? `, where ${numberText(100 * nominal)} % should` : ""}; ${names.length ? `not that of ${someOf(names)}` : "none misses it"}.`,
       tables: [{ name: "Intervals", columns: [{ name: "Sample", values: ids }, { name: "Reference", values: reference }, { name: "Predicted", values: predictions }, { name: "Lower", values: low }, { name: "Upper", values: high }, { name: "Width", values: width }, { name: "Covered", values: covered }] }],

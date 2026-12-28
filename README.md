@@ -6666,7 +6666,10 @@ share that holds it beside what was asked for, and the mean width of those with
 two ends. What PATworks' tests state holds, and which intervals hold their value
 is NumPy's on beer. What differs: a sample without an interval is left out, where
 PATworks counts it as missed, and the note says how many; the result of
-`predictInterval()` may stand in place of the model.
+`predictInterval()` may stand in place of the model, and so may that of
+`bootstrapPLS()` with `queryX`, and that of `propagateSpectralUncertainty()`, whose
+intervals hold the errors given for the spectra alone: the note says so, and no
+share is named that they should reach.
 
 `plot.innerRelation` and `plotting.InnerRelationsPlot`: the X score t against the
 Y score u of `plsInnerRelations()`, for one component or a panel for each of

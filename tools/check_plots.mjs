@@ -4312,6 +4312,29 @@ console.log("\nThe same samples in another order, and what a figure does not say
     is("... and of what predictInterval() gave", JSON.stringify((await pw.plots.intervals(of, both, { response: "Water" })).tables), JSON.stringify(figure.tables));
     await told("... without a name it asks", () => pw.plots.intervals(conformal, both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
   }
+  {
+    // What a bootstrap and the noise of the spectra say of new samples
+    const [lower, upper] = [["lower", "intervalLower"], ["upper", "intervalUpper"]];
+    const drawn = (figure) => ["Predicted", "Lower", "Upper"].map((name) => Array.from(column(figure.tables[0], name)));
+    const place = (figure) => figure.tables[0].columns[0].values.map((id) => both.ids.indexOf(id));
+    const boot = await pw.bootstrapPLS(2, both, { numBootstraps: 50, queryX: both, confidence: 0.9 });
+    const bands = await pw.plots.intervals(boot, both, { response: "Water" });
+    sound("the prediction intervals of a bootstrap of several responses", bands);
+    is("... are those of the one that is named, with its confidence", [drawn(bands), bands.info.nominalCoverage, bands.info.source], [["nominal", lower[0], upper[0]].map((field) => place(bands).map((i) => boot.queryPrediction[field][2 * i + 1])), 0.9, "bootstrap"]);
+    is("... also of its queryPrediction alone, and of data of that response", new Set([bands, await pw.plots.intervals(boot.queryPrediction, both, { response: "Water" }), await pw.plots.intervals(boot, one)].map(({ tables }) => JSON.stringify(tables))).size, 1);
+    const noisy = await pw.propagateSpectralUncertainty(model, both, { noiseSD: 0.01, numSimulations: 40 });
+    const noise = await pw.plots.intervals(noisy, both, { response: "Water" });
+    sound("the noise of the spectra in the predictions", noise);
+    is("... has its own numbers", drawn(noise), ["nominalPrediction", lower[1], upper[1]].map((field) => place(noise).map((i) => noisy[field][i][1])));
+    check("... and is not said to be a prediction interval, nor to have a coverage to reach", noise.title === "Predictions and the errors of the spectra" && noise.card[0].startsWith("Hold the reference value ") && Number.isNaN(noise.info.nominalCoverage) && /^These 95 % intervals are what the errors given for the spectra do to a prediction\./.test(noise.note), `${noise.title} | ${noise.card[0]} | ${noise.note}`);
+    const single = await pw.propagateSpectralUncertainty(ofOne, one, { noiseSD: 0.01, numSimulations: 40 });
+    is("... of a model of one too", drawn(await pw.plots.intervals(single, one))[1].slice().sort(), Array.from(single.intervalLower.map(Number)).sort());
+    await told("... neither says for which response", () => pw.plots.intervals(boot, both), /^SEVERAL_RESPONSES.*\{ response: "Fat" \}/);
+    await told("a coverage that was not asked for then", () => pw.plots.intervals(noisy, both, { response: "Water", coverage: 0.8 }), /^INVALID_OPTION: These intervals were made before.*takes a confidence/);
+    await told("a bootstrap without new samples", async () => pw.plots.intervals(await pw.bootstrapPLS(2, one, { numBootstraps: 50 }), one), /^INVALID_OPTION: This bootstrap has predicted no new samples.*queryX/);
+    const corrected = await pw.correctBias(model, both);
+    for (const [what, given, wanted] of [["a bootstrap", boot, /got what bootstrapPLS\(\) gives.*plots\.intervals\(\)/], ["the noise of the spectra", noisy, /got what propagateSpectralUncertainty\(\) gives.*plots\.intervals\(\)/], ["a correction with its statistics", corrected, /got what correctBias\(\) gives: give its model/]]) for (const name of ["predicted", "residuals"]) await told(`${what} in plots.${name}() says what to give`, () => pw.plots[name](given, both, { response: "Water" }), wanted);
+  }
   await told("plots.innerRelation() of a model of a response that is not among several", () => pw.plots.innerRelation(ofTests, both), /^SEVERAL_RESPONSES.*data\.response\(\.\.\.\)/);
   await same("the inner relation of a model of one, found by its name", async (d) => ({ ...(await pw.plots.innerRelation(ofOne, d)), subtitle: "" }));
   {
