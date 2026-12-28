@@ -5198,7 +5198,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     let limits;
     let nominal = coverage ?? NaN;
     let from = "explicit";
-    const aside = []; // what kind of interval it is, where that is not plain
+    let aside = ""; // what kind of interval it is, where that is not plain
     if (given[0]) {
       limits = [lower, upper].map((limit, k) => {
         const what = ["lower", "upper"][k];
@@ -5211,7 +5211,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       const { responseNames: theirs, responseName: its } = model ?? {};
       const names = { responseNames: theirs, responseName: its ?? (theirs?.length === 1 ? theirs[0] : undefined) };
       const made = isList(model?.nominalPrediction) && isList(model.intervalLower)
-        ? { ids: model.ids, ...Object.fromEntries(Object.entries({ values: model.nominalPrediction, lower: model.intervalLower, upper: model.intervalUpper }).map(([field, list]) => [field, isList(list[0]) ? joined(...list) : list])), ...names }
+        ? { ids: model.ids, ...Object.fromEntries(Object.entries({ values: model.nominalPrediction, lower: model.intervalLower, upper: model.intervalUpper }).map(([field, list]) => [field, isList(list[0]) ? Float64Array.from(Array.from(list, (row) => Array.from(row)).flat()) : list])), ...names }
         : isList(model?.queryPrediction?.nominal) || (isList(model?.nominal) && isList(model.lower))
           ? (({ nominal: values, lower: low, upper: high, ids, confidence, responseNames, responseName }) => ({ ids, values, lower: low, upper: high, coverage: confidence, responseNames, responseName }))({ ...names, ...(model.queryPrediction ?? model) })
           : null;
@@ -5220,7 +5220,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
       if (made && coverage !== undefined && coverage !== made.coverage) throw invalid(`These intervals were made before: coverage is not an option here. ${from === "spectra" ? "propagateSpectralUncertainty()" : "bootstrapPLS()"} takes a confidence.`);
       let found = made ?? model;
       if (made) {
-        if (from === "spectra") aside.push(`These ${percent(model.confidence)} intervals are what the errors given for the spectra do to a prediction. That of the model is not in them, so they need not hold the reference value.`);
+        if (from === "spectra") aside = `These ${percent(model.confidence)} intervals are what the errors given for the spectra do to a prediction. That of the model is not in them, so they need not hold the reference value.`;
       } else if (typeof model?.predictInterval === "function") {
         found = await model.predictInterval(whole, coverage === undefined ? {} : { coverage });
         from = "model";
@@ -5242,7 +5242,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     }
     const pairs = await pairsOf(name, source, whole, which);
     const { dataset, notes } = pairs;
-    notes.push(...aside);
+    if (aside) notes.push(aside);
     if (pairs.rows.some((i) => limits[0][i] > limits[1][i])) {
       const i = pairs.rows.find((row) => limits[0][row] > limits[1][row]);
       throw invalid(`lower must not lie above upper: it does for ${dataset.ids[i]}, ${limits[0][i]} and ${limits[1][i]}.`);

@@ -134,6 +134,7 @@ await runs("plots.methodPerformance: 150,000 results at a level each", () => pw.
   await runs("plots.qq: 150,000 samples with the band", () => pw.plots.qq(early, many, { addConfidenceBand: true }), ({ info, tables }) => info.n === n && tables[0].columns.length === 6);
   await runs("plots.residualDistribution: 150,000 samples", () => pw.plots.residualDistribution(early, many), ({ info }) => info.n === n);
   await runs("plots.intervals: 150,000 samples", () => pw.plots.intervals(early, many, { lower: y.map((v) => v - 1), upper: y.map((v) => v + 1) }), ({ info }) => info.n === n && info.coverage === 1);
+  await runs("plots.intervals: what propagateSpectralUncertainty() gives of 150,000 samples, a row each", () => { const each = (by) => Array.from(y, (v) => Float64Array.of(v + by)); return pw.plots.intervals({ ids: many.ids, nominalPrediction: each(0), intervalLower: each(-1), intervalUpper: each(1), confidence: 0.95, responseNames: [many.responseName] }, many); }, ({ info }) => info.n === n && info.coverage === 1);
   await runs("plots.innerRelation: 150,000 samples", () => pw.plots.innerRelation(early, many, { colorBy: "id" }), ({ info }) => info.numSamples === n);
   const own = all.map((i) => (i < 1000 ? "calibration" : "test"));
   const study = rows(X, y, p, { roles: own });
