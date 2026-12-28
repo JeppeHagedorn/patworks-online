@@ -11936,6 +11936,10 @@ identifiers. Indices and fold numbers are 0-based.
   `RangeSelector` with axis positions keeps the inclusive interval, as
   PATworks does. An index axis read from the data is `0..p-1` here where
   PATworks' is `1:p`; on it positions keep index rules in both.
+- **`data.window(from, to)` takes the nearest channel** for a limit that lies
+  between two, inside the range or outside it; PATworks' `window` keeps those
+  inside only. A range that holds no channel is refused by both
+  (`EMPTY_WINDOW`, `patworks:data:EmptyWindow`).
 - **`NJobs` is checked and ignored** (one thread). `MaxIterationsAfterWarmStart` is accepted and ignored, as in
   PATworks since 1.0. The baseline and Raman steps refuse NaN and infinite
   input (`MATLAB:validators:mustBeFinite`), as PATworks does; a pipeline

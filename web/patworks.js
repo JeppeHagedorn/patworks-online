@@ -879,10 +879,11 @@ export class Dataset {
     return [...new Set(this.groups)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }) || (a < b ? -1 : a > b ? 1 : 0));
   }
 
-  /** The rows of one role, e.g. "calibration" or "test". */
+  /** The rows of one role, e.g. "calibration" or "test", or of any of a list; upper or lower case. */
   role(name) {
     const positions = [];
-    this.roles.forEach((role, i) => role === name && positions.push(i));
+    const wanted = [name].flat().map((one) => String(one).toLowerCase());
+    this.roles.forEach((role, i) => wanted.includes(role.toLowerCase()) && positions.push(i));
     if (!positions.length) throw new PatworksError("UNKNOWN_ROLE", `No rows have the role "${name}".`);
     return this.take(positions);
   }
@@ -898,8 +899,16 @@ export class Dataset {
     );
   }
 
-  /** Variables from `from` to `to` (axis units, inclusive, nearest points). */
+  /**
+   * Variables from `from` to `to` (axis units, inclusive). A limit between two
+   * places of the axis takes the nearest one, inside the range or outside it;
+   * a range that holds no place of the axis is refused (EMPTY_WINDOW).
+   */
   window(from, to) {
+    if (!Number.isFinite(from) || !Number.isFinite(to)) throw new PatworksError("INVALID_OPTION", `window() needs two finite numbers, places on the axis; got ${shown(from)} and ${shown(to)}.`);
+    if (!this.axis.some((v) => v >= Math.min(from, to) && v <= Math.max(from, to))) {
+      throw new PatworksError("EMPTY_WINDOW", `No axis values lie between ${from} and ${to}: the spectra have ${describeAxis(this.axis, this.axisUnit)}.`, { id: "patworks:data:EmptyWindow" });
+    }
     const nearest = (value) => {
       let best = 0;
       for (let j = 1; j < this.axis.length; j++) {

@@ -1,0 +1,471 @@
+{
+ "commit": "004e1f4",
+ "warnings": [
+  {
+   "source": {
+    "file": "tests/RemainingNormalizationTest.m",
+    "test": "robustMinimumPercentileWarnsForZeroSpread",
+    "lines": [
+     34,
+     36,
+     37
+    ],
+    "matlab": [
+     "RNV(Percentile=0)",
+     "model.fitTransform([1 2 3])",
+     "'patworks:preprocessing:ZeroRobustSpread'"
+    ]
+   },
+   "step": {
+    "op": "RNV",
+    "Percentile": 0
+   },
+   "X": [
+    [
+     1,
+     2,
+     3
+    ]
+   ],
+   "id": "patworks:preprocessing:ZeroRobustSpread",
+   "rows": [
+    0
+   ]
+  },
+  {
+   "source": {
+    "file": "tests/RemainingNormalizationTest.m",
+    "test": "zeroBandFactorsWarnInsteadOfScaling",
+    "lines": [
+     130,
+     132,
+     133
+    ],
+    "matlab": [
+     "BandNormalizer(End=-1)",
+     "model.fitTransform([0 0 10])",
+     "'patworks:preprocessing:ZeroBandFactor'"
+    ]
+   },
+   "step": {
+    "op": "BandNormalizer",
+    "End": -1,
+    "PositionUnits": "index"
+   },
+   "X": [
+    [
+     0,
+     0,
+     10
+    ]
+   ],
+   "id": "patworks:preprocessing:ZeroBandFactor",
+   "rows": [
+    0
+   ]
+  },
+  {
+   "source": {
+    "file": "tests/AxisAndBugFixesTest.m",
+    "test": "zeroPeakLeavesTheSpectrumUnscaled",
+    "lines": [
+     97,
+     98,
+     100,
+     101
+    ],
+    "matlab": [
+     "X = [1 0 3; 2 4 6];",
+     "PeakNormalizer(Point=2)",
+     "'patworks:preprocessing:ZeroPeakFactor'",
+     "[1 0 3; 0.5 1 1.5], AbsTol=1e-14"
+    ]
+   },
+   "step": {
+    "op": "PeakNormalizer",
+    "Point": 1,
+    "PositionUnits": "index"
+   },
+   "X": [
+    [
+     1,
+     0,
+     3
+    ],
+    [
+     2,
+     4,
+     6
+    ]
+   ],
+   "id": "patworks:preprocessing:ZeroPeakFactor",
+   "rows": [
+    0
+   ],
+   "expected": [
+    [
+     1,
+     0,
+     3
+    ],
+    [
+     0.5,
+     1,
+     1.5
+    ]
+   ],
+   "absTol": 1e-14
+  },
+  {
+   "source": {
+    "file": "tests/ScalingTest.m",
+    "test": "paretoWarnsForConstantFeatures",
+    "lines": [
+     60,
+     62,
+     63
+    ],
+    "matlab": [
+     "ParetoScaler()",
+     "model.fit([1 2; 1 4])",
+     "'patworks:preprocessing:ConstantFeatures'"
+    ]
+   },
+   "step": {
+    "op": "ParetoScaler"
+   },
+   "X": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     4
+    ]
+   ],
+   "id": "patworks:preprocessing:ConstantFeatures",
+   "rows": []
+  },
+  {
+   "source": {
+    "file": "tests/PhysicsTest.m",
+    "test": "negativeKubelkaMunkFollowsRealNumpyFormula",
+    "lines": [
+     51,
+     54,
+     55
+    ],
+    "matlab": [
+     "InputUnit=\"kubelka_munk\",OutputUnit=\"reflectance\"",
+     "step.fitTransform([-3 -1 0])",
+     "[-2-sqrt(3) NaN 1],AbsTol=1e-13"
+    ]
+   },
+   "step": {
+    "op": "IntensityConverter",
+    "InputUnit": "kubelka_munk",
+    "OutputUnit": "reflectance"
+   },
+   "X": [
+    [
+     -3,
+     0
+    ]
+   ],
+   "id": "patworks:preprocessing:NonPhysicalInput",
+   "rows": [
+    0
+   ],
+   "expected": [
+    [
+     -3.732050807568877,
+     1
+    ]
+   ],
+   "absTol": 1e-13
+  }
+ ],
+ "refused": [
+  {
+   "source": {
+    "file": "tests/PhysicsTest.m",
+    "test": "invalidLogsStayReal",
+    "lines": [
+     41,
+     44,
+     45
+    ],
+    "matlab": [
+     "InputUnit=\"transmittance\",OutputUnit=\"absorbance\"",
+     "step.fitTransform([0 -1 1])",
+     "[Inf NaN 0],AbsTol=1e-14"
+    ]
+   },
+   "step": {
+    "op": "IntensityConverter",
+    "InputUnit": "transmittance",
+    "OutputUnit": "absorbance"
+   },
+   "X": [
+    [
+     0,
+     -1,
+     1
+    ]
+   ],
+   "at": 0,
+   "value": 0
+  },
+  {
+   "source": {
+    "file": "tests/PhysicsTest.m",
+    "test": "negativeKubelkaMunkFollowsRealNumpyFormula",
+    "lines": [
+     54,
+     55
+    ],
+    "matlab": [
+     "step.fitTransform([-3 -1 0])",
+     "[-2-sqrt(3) NaN 1],AbsTol=1e-13"
+    ]
+   },
+   "step": {
+    "op": "IntensityConverter",
+    "InputUnit": "kubelka_munk",
+    "OutputUnit": "reflectance"
+   },
+   "X": [
+    [
+     -3,
+     -1,
+     0
+    ]
+   ],
+   "at": 1,
+   "value": -1
+  }
+ ],
+ "quiet": [
+  {
+   "source": {
+    "file": "tests/AxisAndBugFixesTest.m",
+    "test": "smallScaleDataIsNormalizedNotSkipped",
+    "lines": [
+     86,
+     87,
+     88
+    ],
+    "matlab": [
+     "X = 1e-6 * (1 + rand(",
+     "BandNormalizer(Start=2, End=6)",
+     "verifyWarningFree(@() fitTransform(band, X))"
+    ]
+   },
+   "step": {
+    "op": "BandNormalizer",
+    "Start": 1,
+    "End": 5,
+    "PositionUnits": "index"
+   },
+   "scale": 1e-06
+  }
+ ],
+ "window": {
+  "source": {
+   "file": "tests/SpectralDataTest.m",
+   "test": "rowAndColumnSubsetsStayAligned",
+   "lines": [
+    48,
+    49,
+    50,
+    55
+   ],
+   "matlab": [
+    "win = d.window(1100, 1300);",
+    "verifyEqual(win.Axis, [1100 1200 1300])",
+    "verifyEqual(win.X, d.X(:,2:4))",
+    "verifyError(@() d.window(5000, 6000), 'patworks:data:EmptyWindow')"
+   ]
+  },
+  "axis": [
+   1000,
+   1100,
+   1200,
+   1300,
+   1400
+  ],
+  "from": 1100,
+  "to": 1300,
+  "columns": [
+   1,
+   2,
+   3
+  ],
+  "empty": [
+   5000,
+   6000
+  ],
+  "id": "patworks:data:EmptyWindow"
+ },
+ "whittaker": {
+  "fixed": {
+   "source": {
+    "file": "tests/SmoothingExtensionsTest.m",
+    "test": "numericLambdaMatchesClosedForm",
+    "lines": [
+     16,
+     20,
+     22,
+     23
+    ],
+    "matlab": [
+     "WhittakerFilter(Lambda=100)",
+     "verifyEqual(fitted.FittedLambda, 100)",
+     "verifyEqual(lambdas, [100; 100])",
+     "verifyEmpty(criteria)"
+    ]
+   },
+   "lambda": 100,
+   "lambdas": [
+    100,
+    100
+   ]
+  },
+  "own": {
+   "source": {
+    "file": "tests/SmoothingExtensionsTest.m",
+    "test": "autoLambdaOutputsUseChosenLambda",
+    "lines": [
+     66,
+     71,
+     74,
+     76
+    ],
+    "matlab": [
+     "verifyTrue(isnan(perSpectrum.FittedLambda))",
+     "transform(fixed, X(row, :)), AbsTol=1e-10",
+     "verifyTrue(ismember(shared.FittedLambda, shared.LambdaGrid))",
+     "verifyEqual(transform(shared, X), transform(fixed, X))"
+    ]
+   },
+   "absTol": 1e-10
+  },
+  "noisier": {
+   "source": {
+    "file": "tests/SmoothingExtensionsTest.m",
+    "test": "gcvChoosesLargerLambdaForNoisierData",
+    "lines": [
+     40,
+     41,
+     45,
+     48
+    ],
+    "matlab": [
+     "noisySignals(0.01, 1, 300)",
+     "noisySignals(0.1, 1, 300)",
+     "verifyGreaterThan(lambdas(2), lambdas(1))",
+     "verifySize(criteria, [1 numel(fitted.LambdaGrid)])"
+    ]
+   },
+   "noise": [
+    0.01,
+    0.1
+   ]
+  }
+ },
+ "inverse": {
+  "source": {
+   "file": "tests/ScalingTest.m",
+   "test": "paretoInvertsTransformation",
+   "lines": [
+    50,
+    51,
+    56
+   ],
+   "matlab": [
+    "X = [1 2; 3 6; 4 8];",
+    "ParetoScaler(P=0.3)",
+    "verifyEqual(restored, X, AbsTol=1e-13)"
+   ]
+  },
+  "step": {
+   "op": "ParetoScaler",
+   "P": 0.3
+  },
+  "X": [
+   [
+    1,
+    2
+   ],
+   [
+    3,
+    6
+   ],
+   [
+    4,
+    8
+   ]
+  ],
+  "absTol": 1e-13
+ },
+ "fitted": {
+  "source": {
+   "file": "tests/ScalingTest.m",
+   "test": "paretoUsesPopulationDeviation",
+   "lines": [
+    14,
+    19,
+    20
+   ],
+   "matlab": [
+    "X = [1 2; 3 6];",
+    "verifyEqual(model.Mean, [2 4], AbsTol=1e-14)",
+    "verifyEqual(model.Scale, [1 sqrt(2)], AbsTol=1e-14)"
+   ]
+  },
+  "step": {
+   "op": "ParetoScaler"
+  },
+  "X": [
+   [
+    1,
+    2
+   ],
+   [
+    3,
+    6
+   ]
+  ],
+  "mean": [
+   2,
+   4
+  ],
+  "scale": [
+   1,
+   1.4142135623730951
+  ],
+  "absTol": 1e-14
+ },
+ "through": {
+  "source": {
+   "file": "tests/CoreRefactorParityTest.m",
+   "test": "pipelineAndCompositionEndToEndParity",
+   "lines": [
+    880,
+    881,
+    882,
+    883,
+    902
+   ],
+   "matlab": [
+    "patworks.preprocessing.MSC()",
+    "SavGol(Window=7, PolyOrder=2, Derivative=1)",
+    "patworks.preprocessing.StandardScaler()",
+    "PLS(NumComponents=3, Scale=false)",
+    "fittedReg.transformThrough(Xtest, 3)"
+   ]
+  },
+  "components": 3
+ }
+}
