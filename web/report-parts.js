@@ -220,6 +220,8 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
 
   /** The regression vector for the response that the report is of, in the preprocessed space (coefficients.m). */
   function coefficientsOf(fitted, chosen) {
+    const each = fitted.details?.perResponse; // (of an lssvm() of several, by themselves)
+    if (each) return coefficientsOf({ coef: each[placeOf(fitted.responseNames, chosen)].coef }, chosen);
     const own = fitted.coef ?? fitted.details?.coef;
     const q = fitted.responseNames?.length ?? 1;
     if (!own?.length || own.length % q || typeof own[0] !== "number") throw missing("this model has no regression vector");

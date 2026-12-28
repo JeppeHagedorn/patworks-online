@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""An independent reference (NumPy) for PLS with several responses.
+"""An independent reference (NumPy) for the models of several responses.
 
     python3 -I tools/make_responses_reference.py
 
@@ -55,6 +55,13 @@ the training rows, by the RMSE or the R² of all their held-out predictions, the
 mean over the responses, and the best predicts the outer rows. And a permutation
 test: that RMSE and R² in five folds for whole rows of references in four given
 orders.
+
+And the models that take each response by itself, and the neighbours, for the
+test rows: PCR with 1 to 6 components, from the singular vectors of Z and a
+regression on the scores; MLR by the pseudo-inverse, on five channels and on
+all of them, which outnumber the rows; LS-SVM from its bordered system
+(Suykens & Vandewalle 1999), its leave-one-out residuals from the same system
+without each row; and the weighted means of the four nearest rows.
 """
 import json
 import pathlib
@@ -298,6 +305,71 @@ def permutations(X, Y):
     }
 
 
+def bordered(K, KT, Y, ridge):
+    """The LS-SVM system [0 1'; 1 K+ridge I][b; alpha] = [0; Y] as one: alpha, b, and the predictions by the rows KT."""
+    n = len(K)
+    H = np.block([[np.zeros((1, 1)), np.ones((1, n))], [np.ones((n, 1)), K + ridge * np.eye(n)]])
+    solution = np.linalg.solve(H, np.vstack([np.zeros(Y.shape[1]), Y]))
+    return solution[1:], solution[0], KT @ solution[1:] + solution[0]
+
+
+def separate(X, Y, XT):
+    """The models that take each response by itself, and the neighbours, from their definitions."""
+    flat = lambda M: np.ravel(M).tolist()
+    out = {"pcr": [], "mlr": [], "lssvm": [], "knn": []}
+    for intercept, scale in ((True, False), (True, True), (False, True)):
+        # The components are right singular vectors of Z, the responses are regressed on the scores.
+        m, ym = (X.mean(0), Y.mean(0)) if intercept else (np.zeros(X.shape[1]), np.zeros(Y.shape[1]))
+        s = X.std(0, ddof=1) if scale else np.ones(X.shape[1])
+        Z, ZT = (X - m) / s, (XT - m) / s
+        _, sizes, Vt = np.linalg.svd(Z, full_matrices=False)
+        values, V = sizes**2, Vt[:COMPONENTS].T
+        T = Z @ V
+        paths = [np.linalg.lstsq(T[:, :a], Y - ym, rcond=None)[0] for a in range(1, COMPONENTS + 1)]
+        B = V @ paths[-1] / s[:, None]
+        out["pcr"].append({
+            "fitIntercept": intercept, "scale": scale, "path": [flat(ZT @ V[:, : len(Q)] @ Q + ym) for Q in paths],
+            "coefficients": flat(B.T), "intercept": flat(ym - m @ B), "explainedVarianceRatio": flat(values[:COMPONENTS] / values.sum()),
+        })
+    for channels, intercept, scale in (([2, 9, 17, 24, 30], True, False), ([2, 9, 17, 24, 30], False, True), (list(range(X.shape[1])), True, False)):
+        # Least squares, of least length where the channels outnumber the rows.
+        few, fewT = X[:, channels], XT[:, channels]
+        m, ym = (few.mean(0), Y.mean(0)) if intercept else (np.zeros(len(channels)), np.zeros(Y.shape[1]))
+        s = few.std(0, ddof=1) if scale else np.ones(len(channels))
+        B = np.linalg.pinv((few - m) / s) @ (Y - ym) / s[:, None]
+        rank = int(np.linalg.matrix_rank(few - m))
+        out["mlr"].append({"channels": channels, "fitIntercept": intercept, "scale": scale, "rank": rank, "coefficients": flat(B.T), "intercept": flat(ym - m @ B), "predictions": flat((fewT - m) @ B + ym)})
+    m, s = X.mean(0), X.std(0, ddof=1)
+    apart = lambda A, B: np.sqrt(((A[:, None] - B[None]) ** 2).sum(2))
+    for kernel, gamma, width, scale in (("rbf", 10, "auto", True), ("rbf", 3, 1.1, False), ("polynomial", 2, 6, True), ("linear", 50, "auto", True)):
+        Z, ZT = ((X - m) / s, (XT - m) / s) if scale else (X, XT)
+        # "auto": the median distance between two rows over the square root of 2.
+        size = float(np.median(apart(Z, Z)[np.triu_indices(len(Z), 1)]) / np.sqrt(2)) if width == "auto" else width
+        k = {"rbf": lambda A, B: np.exp(-apart(A, B) ** 2 / (2 * size**2)), "polynomial": lambda A, B: (A @ B.T / size**2 + 1) ** 2, "linear": lambda A, B: A @ B.T}[kernel]
+        K, KT = k(Z, Z), k(ZT, Z)
+        alpha, bias, predicted = bordered(K, KT, Y, 1 / gamma)
+        # The residual of a row from the model that never saw it (its scaling did).
+        left = []
+        for i in range(len(Z)):
+            keep = np.arange(len(Z)) != i
+            left.append(Y[i] - bordered(K[np.ix_(keep, keep)], K[i : i + 1, keep], Y[keep], 1 / gamma)[2][0])
+        case = {"kernel": kernel, "gamma": gamma, "kernelScale": width, "scale": scale, "degree": 2, "fittedKernelScale": None if kernel == "linear" else size, "alpha": flat(alpha), "bias": flat(bias), "predictions": flat(predicted), "looResiduals": flat(left)}
+        if kernel == "linear":
+            # The same model as a ridge regression with a free intercept, which needs no alpha.
+            C = Z - Z.mean(0)
+            B = np.linalg.solve(C.T @ C + np.eye(C.shape[1]) / gamma, C.T @ (Y - Y.mean(0))) / s[:, None]
+            case["coefficients"] = flat(B.T)
+        out["lssvm"].append(case)
+    for distance, weight, scale in (("euclidean", "equal", False), ("euclidean", "inverse", True), ("cosine", "squaredinverse", False)):
+        Z, ZT = (X / s, XT / s) if scale else (X, XT)
+        unit = lambda A: A / np.linalg.norm(A, axis=1, keepdims=True)
+        D = 1 - unit(ZT) @ unit(Z).T if distance == "cosine" else apart(ZT, Z)
+        near = np.argsort(D, axis=1, kind="stable")[:, :4]
+        W = {"equal": np.ones_like, "inverse": np.reciprocal, "squaredinverse": lambda d: d**-2.0}[weight](np.take_along_axis(D, near, 1))
+        out["knn"].append({"distance": distance, "distanceWeight": weight, "scale": scale, "neighbors": 4, "nearest": near.tolist(), "predictions": flat((W[:, :, None] * Y[near]).sum(1) / W.sum(1)[:, None])})
+    return out
+
+
 def main():
     rng = np.random.default_rng(20261226)
     X, Y = draw(rng, 26, 34)
@@ -356,6 +428,7 @@ def main():
         "crossValidation": cross_validation(X, Y, missing),
         "nested": {name: nested(X, Y, name) for name in ("rmse", "r2")},
         "permutations": permutations(X, Y),
+        "separate": separate(X, Y, XT),
     }
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"wrote {OUT.name}: {len(cases)} models of {len(NAMES)} responses, {len(gaps)} gaps; a scaler of the complete rows alone would give predictions other by {other:.1e}")

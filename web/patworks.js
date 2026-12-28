@@ -3268,7 +3268,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -3799,6 +3799,14 @@ class FittedPipeline {
   }
 }
 
+/** Whether responses.js fits `template` on `dataset`: on several responses, or without the rows that lack one. */
+function fitsSeveral(template, dataset) {
+  const { responseNames: responses, Y } = dataset ?? {};
+  if (!(responses?.length > 1 || template.steps[template.steps.length - 1].missingY)) return false;
+  const { several, omits, refusal } = planOf(template, "fit", { responses, missingResponses: Y?.some(Number.isNaN) });
+  return (several || omits) && !refusal;
+}
+
 /** What a workflow argument is, for a refusal ("a fitted pipeline", "a classifier pipeline (simca())", a value). */
 function describeWorkflow(value) {
   const last = Array.isArray(value?.steps) ? value.steps[value.steps.length - 1] : null;
@@ -3870,9 +3878,7 @@ class Pipeline {
   /** Fit on the rows of `dataset` alone and return a new fitted pipeline (of several responses: the class of responses.js, with their names). */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
-    const { responseNames: responses, Y } = args[0] ?? {};
-    const omits = this.steps[this.steps.length - 1].missingY && Y?.some(Number.isNaN);
-    if ((omits || responses?.length > 1) && !responsesRefusal(plan, responses)) return viaPart(severalPart, "fit", [this, ...args], false);
+    if (fitsSeveral(this, args[0])) return viaPart(severalPart, "fit", [this, ...args], false);
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
@@ -4346,6 +4352,14 @@ function pooledRMSE(y, predicted) {
   return Math.sqrt(sum / y.length);
 }
 
+/** The warning of an mlr() that interpolates, with as many variables as rows: its RMSEC is zero. */
+function interpolation(y, rmsec) {
+  const mean = y.reduce((t, v) => t + v, 0) / y.length;
+  const spread = Math.sqrt(y.reduce((t, v) => t + (v - mean) ** 2, 0) / y.length);
+  if (!(rmsec <= 1e-8 * spread)) return [];
+  return ["MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls()."];
+}
+
 /** A pipeline template of any kind (regression, classifier, mixture, neighbours). */
 const isPipelineTemplate = (t) =>
   t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline || t instanceof RegressorPipeline || t instanceof EnsembleTemplate;
@@ -4422,7 +4436,8 @@ function refittedTemplate(given, what) {
  * Several responses are cross-validated together: `rmse`, `rmsecv` and `rmsec`
  * are their means, rmsePerResponse, rmsecvPerResponse, rmsecPerResponse and
  * bestComponentsPerResponse those of each; a scoring function gets lists of
- * rows. With pls({ missingY: "omit" }) rows may lack references: they are
+ * rows. Without components (mlr(), lssvm(), knnRegression()) there is no best
+ * count. With pls({ missingY: "omit" }) rows may lack references: they are
  * predicted, not scored, and unscoredIds names them.
  */
 export function crossValidate(...args) {
@@ -4489,14 +4504,7 @@ export function crossValidate(...args) {
     // several folds (optimistic for new groups); groups whose names differ
     // only in case or leading zeros may be one batch written two ways.
     const warnings = leakWarnings(dataset, { split, foldIds, names }, template);
-    // MLR with as many variables as rows interpolates: RMSEC is zero.
-    if (last.op === "mlr") {
-      const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
-      const spread = Math.sqrt(dataset.y.reduce((t, v) => t + (v - mean) ** 2, 0) / dataset.rows);
-      if (out.rmsec[0] <= 1e-8 * spread) {
-        warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
-      }
-    }
+    if (last.op === "mlr") warnings.push(...interpolation(dataset.y, out.rmsec[0]));
     warnings.push(...groupSpellingWarnings(dataset, names));
     const result = {
       ...split,
@@ -11774,6 +11782,7 @@ class NeighborRegressionPipeline {
   /** Fit on the rows of `dataset` (its spectra and reference values y). */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
+    if (fitsSeveral(this, args[0])) return viaPart(severalPart, "fit", [this, ...args], false);
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
@@ -11829,7 +11838,7 @@ class FittedNeighborRegression {
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = preparedRows(this, dataset);
     const values = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)));
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit, rowWarnings(this.preprocessor));
+    return predictionsOf(dataset.ids.slice(), values, this, rowWarnings(this.preprocessor));
   }
 
   /** The nearest calibration rows (see the knn() pipeline's neighbors()). */
@@ -15314,7 +15323,7 @@ class FittedRegressor {
     const X = regressorRows(this, dataset);
     const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows)) : []);
     if (LATER[this.modelType]) familiesPart.now.requirePredicted(this.modelType, values, dataset, Number.isFinite);
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit, rowWarnings(this.preprocessor));
+    return predictionsOf(dataset.ids.slice(), values, this, rowWarnings(this.preprocessor));
   }
 
   /** Scores of `dataset` (HuberPLS, KernelPLS): { ids, scores (rows x columns, row-major), columns }. */
@@ -15377,6 +15386,7 @@ class RegressorPipeline {
   /** Fit on the rows of `dataset` alone and return a fitted model. */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
+    if (fitsSeveral(this, args[0])) return viaPart(severalPart, "fit", [this, ...args], false);
     const run = async function (dataset, options) {
       checkDataset(dataset, "fit()");
       const last = this.steps[this.steps.length - 1];

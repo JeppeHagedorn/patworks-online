@@ -120,13 +120,13 @@ else {
 - Title: PCR
 - Stage: model
 - Purpose: Least squares on principal component scores.
-- Use it when: You want the components to depend on the spectra alone: the scores are those of a PCA, the same for every response, and only the last step looks at the reference values. It is also a check of PLS: at their best numbers of components the two usually predict about equally well.
+- Use it when: You want the components to depend on the spectra alone: the scores are those of a PCA, the same for every response, and only the last step looks at the reference values. So several responses in one model get the values they get alone. It is also a check of PLS: at their best numbers of components the two usually predict about equally well.
 - Not when: You want few components. They come in the order of the variation in the spectra, not of their use: water, scatter or temperature first, a small content late, and PCR often needs more components than PLS. A component in between may add nothing, so do not stop at the first rise of RMSECV. Curved relations and wrong reference values trouble it as they do PLS.
-- Also called: principal component regression, pca, scores
+- Also called: principal component regression, pca, scores, several responses
 - Needs: response
 - On the page: model
 - Compare with: PLS, PCA, MLR
-- Evidence: selection_reference.json#pcr; model_api_reference.json#pcr.snv
+- Evidence: selection_reference.json#pcr; model_api_reference.json#pcr.snv; responses_reference.json#separate.pcr
 
 ## HuberPLS
 

@@ -382,7 +382,7 @@ const mixture = { ...manyModel, response: (m) => (m.pureSpectra ? "none" : "nume
 
 export const MODELS = {
   pls1: { kind: "regression", module: (m) => (m.algorithm || m.storeCovariance || imputes(m) ? "extra" : "start"), response: "numeric", responses: (m) => (["simpls", "dspls"].includes(m.algorithm) ? SO_FAR : "several"), script: (m) => `pls({ algorithm: "${m.algorithm}" }), unlike pls(),`, ...imputing("pls") },
-  pcr: { kind: "regression", module: "start", response: "numeric", responses: SO_FAR, path: "components", engine: "pcr" },
+  pcr: { kind: "regression", module: "start", response: "numeric", responses: "several", path: "components", engine: "pcr" },
   mlr: { kind: "regression", module: "start", response: "numeric", responses: SO_FAR, engine: "mlr" },
   plsda: { ...classifier, ...imputing("plsda") },
   simca: classifier,
