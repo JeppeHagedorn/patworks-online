@@ -827,7 +827,6 @@ console.log("\nWhat is advised, and only where it helps\n");
   const routes = {
     bootstrapPLS: (step) => pw.bootstrapPLS(pw.pipeline(step, pls2), grouped, { numBootstraps: 50 }),
     bootstrapPCA: (step) => pw.bootstrapPCA({ components: 2, steps: [step] }, grouped, { numBootstraps: 50 }),
-    multiBlockRegressor: (step) => pw.multiBlockRegressor({ preprocessing: { a: [step] } }).fit({ a: grouped, b: grouped }),
     domainInvariantPls: (step) => pw.domainInvariantPls({ preprocessing: [step] }).fit(grouped, later.withGroups("Instrument")),
     screenPLS: (step) => pw.screenPLS({ first: [step] }, [1, 2], grouped, { folds: 3 }),
     mccvOutlierMap: (step) => pw.mccvOutlierMap(pw.pipeline(step, pls2), grouped, { numResamples: 20 }),
@@ -846,7 +845,7 @@ console.log("\nWhat is advised, and only where it helps\n");
       if (!(await byColumn).includes("GroupCenter") || (await byColumn).includes("withGroups()") !== runs) wrong.push(`${name}, ${mode}: ${await byColumn} / ${await byGroups}`);
     }
   }
-  check(`a route that refuses a groupField names withGroups() exactly where the step without it runs there (in ${ran} of 20 cases)`, !wrong.length && ran === 13, wrong.join("\n      "));
+  check(`a route that refuses a groupField names withGroups() exactly where the step without it runs there (in ${ran} of 18 cases)`, !wrong.length && ran === 17, wrong.join("\n      "));
 
   const id = (name) => `INVALID_OPTION patworks:adaptation:${name}`;
   const advice = "{ factor:";

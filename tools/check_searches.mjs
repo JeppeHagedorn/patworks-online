@@ -156,6 +156,8 @@ function textOf(value, seen = new Set()) {
     seen.delete(value);
   }
 }
+/** A result as it was held: since pairedModelComparison() pairs repeats, a list of splits keeps the repeat and fold that makeSplits() gave each. */
+const asHeld = (r) => (r.splits?.some((split) => "repeat" in split) ? { ...r, splits: r.splits.map(({ repeat: _, fold: __, ...split }) => split) } : r);
 /** What decides in a result: its best or only score, or the p-value and the statistic. */
 const decides = (r) => Object.fromEntries(["bestScore", "score", "rmse", "pValue", "observedStatistic", "bestIndex"].filter((key) => typeof r[key] === "number").map((key) => [key, [hexOf(r[key]), r[key]]]));
 
@@ -168,7 +170,7 @@ console.log("\nWhat the searches gave before they took splits\n");
   }
   for (const [name, run] of Object.entries(HELD)) {
     const result = await run();
-    const now = { ...decides(result), sha256: createHash("sha256").update(textOf(result)).digest("hex") };
+    const now = { ...decides(result), sha256: createHash("sha256").update(textOf(asHeld(result))).digest("hex") };
     if (!file.results[name] && write) file.results[name] = now;
     const held = file.results[name];
     check(name, JSON.stringify(now) === JSON.stringify(held), `${JSON.stringify(now)}\n         held: ${JSON.stringify(held)}`);
@@ -1114,7 +1116,9 @@ const freed = (nested) => nested.outerFolds.forEach(({ search }) => search.bestE
   const only = (a, b) => all.filter((i) => a.predictions.labels[i] === study.classes[i] && b.predictions.labels[i] !== study.classes[i]).length;
   check("pairedClassifierComparison() takes it beside a cross-validation on the same folds", mcnemar.summary.onlyACorrect === only(plain, byFold) && mcnemar.summary.onlyBCorrect === only(byFold, plain), JSON.stringify(mcnemar.summary));
   const again = await pw.nestedValidate(inner(), study, { splits: DESIGNS.repeats });
-  for (const [name, run] of Object.entries({ "pairedModelComparison()": () => pw.pairedModelComparison(study, again, again), "a figure": () => pw.plots.predicted(again, study) })) {
+  const twiceOver = await pw.pairedModelComparison(study, again, again);
+  check("repeats: pairedModelComparison() pairs every appearance, and says that these are not as many samples", twiceOver.summary[0].pairs === again.pooledSampleIndices.length && twiceOver.summary[0].deltaRMSE === 0 && twiceOver.warnings.join().includes("tested more than once"));
+  for (const [name, run] of Object.entries({ "a figure": () => pw.plots.predicted(again, study) })) {
     const said = await refusal(run);
     check(`repeats: ${name} says that a row has several predictions`, /does not test every row once|more than once/.test(said), said);
   }

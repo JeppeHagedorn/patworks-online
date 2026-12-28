@@ -5,18 +5,18 @@
 - Title: Prediction intervals
 - Stage: validate
 - Purpose: Puts an interval around every prediction that holds the true value with the share you ask for.
-- Use it when: A single number is not enough and you do not want to assume a normal error.
+- Use it when: A single number is not enough and you do not want to assume a normal error. It goes around the model you use, an average of several models (predictionEnsemble) too: write that in place of the model in the example.
 - Not when: The new samples come from other conditions than the calibration; the promise then fails. All intervals have the same width. With few samples use a lower coverage: 95 % needs at least 19 samples set aside.
 - Also called: conformal, uncertainty, confidence interval, error bar, coverage, prediction uncertainty
 - Needs: response, new spectra
 - Script name: splitConformal
-- Compare with: bootstrapPLS
-- Evidence: uncertainty_patworks.json#conformal; uncertainty_reference.json#conformal
+- Compare with: bootstrapPLS, PredictionEnsemble
+- Evidence: uncertainty_patworks.json#conformal; uncertainty_reference.json#conformal; wrapped_responses_reference.json#conformal
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | coverage | Share of new samples whose true value should lie inside | | 0.95 |
-| method | "joint" counts for several responses; the same as "marginal" for one | | "marginal" |
+| method | Of several responses "marginal" covers each by itself, "joint" all of a sample together, as a rule with wider intervals; the same for one | | "marginal" |
 | calibrationFraction | Share of the calibration samples set aside to set the width | | 0.25; more with few samples |
 | seed | Which samples are set aside | | 2300 |
 | groups | Keeps the scans of a batch together: true for the batches of the data, or the name of another column of the samples | | true when samples were scanned more than once |
@@ -101,7 +101,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Also called: confidence interval, prediction interval, coefficients, regression vector, vip, uncertainty, resampling, jackknife, out of bag
 - Needs: response
 - Compare with: SplitConformalRegressor, VIPSelector, selectionStability, bootstrapPCA
-- Evidence: uncertainty_reference.json#bootstrapPLS; uncertainty_patworks.json#bootstrap[groupsRemainWholeAndJackknifeDeletesGroups]; uncertainty_patworks.json#bootstrap[jackknifePlusRanksAreTheExactOrderStatistics]
+- Evidence: uncertainty_reference.json#bootstrapPLS; uncertainty_patworks.json#bootstrap[groupsRemainWholeAndJackknifeDeletesGroups]; uncertainty_patworks.json#bootstrap[jackknifePlusRanksAreTheExactOrderStatistics]; uncert2_reference.json#bootstrapGroups; uncert2_reference.json#bootstrapGaps; wrapped_responses_reference.json#bootstrap
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -109,10 +109,10 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 | confidence | Level of the intervals | | 0.95 | 0.95 |
 | method | How an interval comes from the refits: "percentile" takes their quantiles, "basic" mirrors them, "bc" corrects their bias, "bca" also their skewness | | "bca" | "bca" |
 | resample | What is drawn: "samples", whole "groups", or a "moving-block" of consecutive spectra, for a series in time. "wild-rademacher" and "wild-mammen" keep the spectra and change the residuals instead: for reference errors that differ in size | | "samples" | "groups" when samples were scanned more than once |
-| groups | true for the batches of the data, the name of another column of the samples, or one label for each. It counts with resample: "groups" and with the two wild ones | | none | true with resample: "groups" |
+| groups | true for the batches of the data, the name of another column of the samples, or one label for each. It counts with resample: "groups" and with the two wild ones. A model that centres within batches (GroupCenter) then needs unseenGroup: "centroid": most draws lack a batch | | none | true with resample: "groups" |
 | blockLength (only with resample: "moving-block") | Samples in a block; left out, the cube root of their number | samples | none | as long as neighbours resemble each other |
 | queryX | New spectra: each gets a prediction with an interval for its reference value, in queryPrediction. At 95 % it takes 19 calibration spectra; with fewer it has no end. It counts scans, not batches: with 5 or 10 batches the interval is too narrow for a new one, also with resample: "groups". Not with the wild ones | | none | your new spectra |
-| quantities | What gets intervals: "reg" are the coefficients; hold "vip" against 1, not against zero; "scores" can be added | | ["loadings", "weights", "reg", "vip"] | ["reg", "vip"] |
+| quantities | What gets intervals: "reg" are the coefficients; hold "vip" against 1, not against zero; "scores" can be added. Of several responses "reg" and "vip" have a column for each | | ["loadings", "weights", "reg", "vip"] | ["reg", "vip"] |
 | alignment | How the components of a refit are matched to the original: "correlation" by sign and order, "procrustes" by a rotation. Coefficients and VIP do not depend on it | | "correlation" | "correlation" |
 | procrustesMode (only with alignment: "procrustes") | What the rotation fits: the "scores", the "loadings" or "both" | | "both" | "both" |
 | allowReflection (only with alignment: "procrustes") | Whether that rotation may also mirror | | true | true |
@@ -841,13 +841,13 @@ if (!byBatch && new Set(cal.groups).size > 1) print(`The samples count one by on
 - Title: Compare two models
 - Stage: validate
 - Purpose: Gives the difference in RMSE, MAE and bias between two models on the same samples, with an interval.
-- Use it when: A new preprocessing or model has a lower RMSECV, and you ask whether other samples of the same kind would agree. Both are cross-validated on the same folds, so that each sample is its own comparison. A negative deltaRMSE favours the second. Resample what is independent: whole batches, or specimens when scans were repeated. The interval says how large the gain may be, which a p-value does not.
+- Use it when: A new preprocessing or model has a lower RMSECV, and you ask whether other samples of the same kind would agree. Both are cross-validated on the same folds, or splits of makeSplits (repeats, time windows), so that each sample is its own comparison. A negative deltaRMSE favours the second. Resample what is independent: whole batches, or specimens when scans were repeated. The interval says how large the gain may be, which a p-value does not.
 - Not when: The second model is the best of many you tried: it was chosen because it did well on these samples, so its gain is too large and the interval does not know it. Judge the search with nestedValidate, or on new samples. The interval keeps both models as they were fitted and only draws other samples to judge them. With few batches it is too narrow: 5 are few. An interval that holds 0 does not prove that the models are equal.
 - Also called: better, significance, difference, paired, bootstrap, which model
 - Needs: response
 - Model: crossValidate
 - Compare with: randomizationTest, nestedValidate, compareChallenges, writePairedModelReport
-- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_reference.json#paired; check_responses.mjs[externalDataMatchByScanAndUseBothPredictions] two responses in PATworks' test
+- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_patworks.json#paired.splits; uncertainty_reference.json#paired; check_responses.mjs[externalDataMatchByScanAndUseBothPredictions] two responses in PATworks' test
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

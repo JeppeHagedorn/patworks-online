@@ -468,6 +468,104 @@ console.log("\npairedModelComparison: independent NumPy reference on beer");
   within("leave-one-out-shaped folds pair the same rows", [loo.summary[0].rmseA, loo.summary[0].rmseB], [r.summary[0].rmseA, r.summary[0].rmseB], 1e-12);
 }
 
+console.log("\npairedModelComparison: repeats, hold-outs, time windows");
+{
+  const { splits: t } = upstream.paired;
+  const counted = (rows, n) => rows.reduce((counts, row) => ((counts[row] += 1), counts), new Array(n).fill(0));
+  /** A finished run made by hand (fakeCV of PATworks' test). */
+  const run = (data, splits, predicted) => {
+    const rows = splits.flatMap((split) => split.testIndices);
+    return { method: "splits", splits, testCounts: counted(rows, data.rows), foldIds: null, predictions: null, pooledSampleIndices: rows, pooledPredictions: { ids: rows.map((row) => data.ids[row]), values: Float64Array.from(predicted) } };
+  };
+  const made = ({ rows, observed }) => dataset(Array.from({ length: rows }, () => [0]), observed, { ids: observed.map((v) => `scan${v}`) });
+  {
+    const data = made(t);
+    const [a, b] = [run(data, t.a.splits, t.a.predicted), run(data, t.b.splits, t.b.predicted)];
+    const { expect: x } = t;
+    const r = await pw.pairedModelComparison(data, a, b);
+    same("PATworks matchingRepeatAndPartialCoverage: rows tested 0, 1 and 2 times", r.coverage.map((row) => row.testAppearances), x.testAppearances);
+    same("PATworks ... each appearance: row, split, B's split, B's prediction", [r.appearances.map((e) => e.rowA), r.appearances.map((e) => e.split), r.appearances.map((e) => e.candidateSplit), r.appearances.map((e) => e.predictionB)], [x.rowA, x.split, x.candidateSplit, x.predictionB]);
+    same("PATworks ... pairs, samples", [r.summary[0].pairs, r.summary[0].uniqueSamples], [x.pairs, x.uniqueSamples]);
+    within("PATworks ... RMSE_B = sqrt(28/4)", [r.summary[0].rmseB], [x.rmseB], x.absTol);
+    check("a sample tested twice: said, and not beside intervals", /1 of the 6 samples were tested more than once: the 4 pairs are of 3 samples/.test(r.warnings.join()) && !(await pw.pairedModelComparison(data, a, b, { specimenIds: data.ids, bootstrapUnit: "specimen", numBootstraps: 5 })).warnings, r.warnings.join());
+    for (const { split, set } of t.conflicts.splits) await fails(`PATworks retainedMembership: other ${Object.keys(set)[0]} of a split`, () => pw.pairedModelComparison(data, a, { ...b, splits: b.splits.map((s, k) => (k === split ? { ...s, ...set } : s)) }), { id: t.conflicts.error });
+    await fails("PATworks ... pooled rows in another order", () => pw.pairedModelComparison(data, { ...a, pooledSampleIndices: [...a.pooledSampleIndices].reverse() }, a), { id: t.conflicts.misordered });
+    await fails("... with their ids", () => pw.pairedModelComparison(data, { ...a, pooledSampleIndices: [...a.pooledSampleIndices].reverse(), pooledPredictions: { ...a.pooledPredictions, ids: [...a.pooledPredictions.ids].reverse() } }, a), { id: t.conflicts.misordered });
+    await fails("a run on another dataset", () => pw.pairedModelComparison(data.take([5, 4, 3, 2, 1, 0]), a, b), { id: "patworks:metrics:PairAlignment" });
+  }
+  {
+    const { identical: c } = t;
+    const data = made(c);
+    const [a, b] = [run(data, c.splits, c.a), run(data, [...c.splits].reverse(), c.bFlipped)];
+    const r = await pw.pairedModelComparison(data, a, b);
+    same("PATworks explicitRepeatIDs: repeats of one split pair by their numbers", [r.appearances.map((e) => e.candidateSplit), r.appearances.map((e) => e.repeat), r.appearances.map((e) => e.predictionA)], [c.expect.candidateSplit, c.expect.repeat, r.appearances.map((e) => e.predictionB)]);
+    const bare = run(data, c.splits.map(({ trainIndices, testIndices }) => ({ trainIndices, testIndices })), c.a);
+    await fails("PATworks ... and not without them", () => pw.pairedModelComparison(data, bare, bare), { id: c.error });
+    await fails("numbers in one run alone", () => pw.pairedModelComparison(data, a, bare), { id: c.error });
+  }
+
+  const [three, four] = [pw.pipeline(pw.pls({ components: 3 })), pw.pipeline(pw.snv(), pw.pls({ components: 4 }))];
+  const both = async (splits, o = {}) => Promise.all([three, four].map((template) => pw.crossValidate(template, cal, { splits, ...o })));
+  const stripped = (r) => JSON.stringify(r);
+  // Repeats of one and the same split keep their numbers through crossValidate.
+  const repeats = await pw.makeSplits(cal, { numFolds: 5, numRepeats: 3 });
+  const [ra, rb] = await both(repeats);
+  same("crossValidate keeps repeat and fold of the splits", ra.splits.map(({ repeat, fold }) => [repeat, fold]), repeats.splits.map(({ repeat, fold }) => [repeat, fold]));
+  const r = await pw.pairedModelComparison(cal, ra, rb, { specimenIds: cal.ids, bootstrapUnit: "specimen", numBootstraps: 200 });
+  within("three repeats of five folds: RMSE_A and RMSE_B are the pooled scores of the runs", [r.summary[0].rmseA, r.summary[0].rmseB], [ra.pooledScore, rb.pooledScore], 1e-12);
+  same("... 120 pairs of 40 samples, three each", [r.summary[0].pairs, r.summary[0].uniqueSamples, new Set(r.coverage.map((c) => c.testAppearances)).size, r.coverage[0].testAppearances], [120, 40, 1, 3]);
+  same("... with the repeat and fold of each", r.appearances.map((e) => [e.repeat, e.foldInRepeat]), repeats.splits.flatMap((s) => s.testIndices.map(() => [s.repeat, s.fold])));
+  // One multiplicity for a sample and all its predictions: the interval is that of the mean of its losses.
+  const means = cal.ids.map((id) => r.appearances.filter((e) => e.id === id));
+  within("... Delta bias by hand from the mean of each sample", [r.intervals.find((i) => i.metric === "DeltaBias").estimate], [means.reduce((sum, list) => sum + list.reduce((s, e) => s + (e.predictionB - e.predictionA) / 3, 0), 0) / 40], 1e-12);
+  const self = await pw.pairedModelComparison(cal, ra, ra);
+  same("a run with itself: every difference is 0", [self.summary[0].deltaRMSE, self.summary[0].deltaMAE, self.summary[0].deltaBias, self.summary[0].deltaSEP, self.summary[0].deltaSyx], [0, 0, 0, 0, 0]);
+  const report = pw.writePairedModelReport(r);
+  check("the report's tables have Repeat, FoldInRepeat and TestAppearances", report.files["paired-predictions.csv"].split("\n")[0].includes("Split,CandidateSplit,Repeat,FoldInRepeat,Response") && report.files["sample-coverage.csv"].split("\n")[0].endsWith("TestAppearances"), report.files["paired-predictions.csv"].split("\n")[0]);
+
+  for (const [name, options] of Object.entries({ "a hold-out": { method: "holdout", testFraction: 0.3 }, "time windows with a gap": { method: "time", numFolds: 3, initialTrainSize: 20, testSize: 5, gap: 2 } })) {
+    const design = await pw.makeSplits(cal, options);
+    const [ha, hb] = await both(design);
+    const h = await pw.pairedModelComparison(cal, ha, hb);
+    const tested = counted(design.splits.flatMap((s) => s.testIndices), cal.rows);
+    check(`${name}: the scores of the runs, and 0 for the rows never tested`, Math.abs(h.summary[0].rmseA - ha.pooledScore) < 1e-12 && Math.abs(h.summary[0].rmseB - hb.pooledScore) < 1e-12 && h.coverage.every((c, i) => c.testAppearances === tested[i]) && tested.includes(0), JSON.stringify(h.summary[0]));
+    const nested = await pw.nestedValidate((train, inner) => pw.gridSearch(() => three, [{}], train, inner), cal, { splits: design });
+    within(`${name}: a nested validation of the same setting`, [(await pw.pairedModelComparison(cal, ha, nested)).summary[0].deltaRMSE], [0], 1e-12);
+  }
+
+  // One partition by its folds, and by its splits alone: the same to the bit, also one of each.
+  const venetian = await pw.makeSplits(cal, { method: "venetian", numFolds: 5 });
+  const [pa, pb] = await both(venetian, { scoring: "rmse" });
+  const [sa, sb] = [pa, pb].map(({ foldIds: _, ...rest }) => rest);
+  const o = { specimenIds: cal.ids, bootstrapUnit: "specimen", numBootstraps: 50 };
+  // By splits the coverage and the pairs come in the order of the dataset and of the splits, as by folds here.
+  const byFolds = stripped(await pw.pairedModelComparison(cal, pa, pb, o));
+  same("a partition by its splits = by its folds, to the bit", stripped(await pw.pairedModelComparison(cal, sa, sb, o)), byFolds);
+  same("... one by folds, one by splits", [stripped(await pw.pairedModelComparison(cal, pa, sb, o)), stripped(await pw.pairedModelComparison(cal, sa, pb, o))], [byFolds, byFolds]);
+  await fails("the same test rows, trained on fewer", async () => pw.pairedModelComparison(cal, pa, await pw.crossValidate(three, cal, { splits: venetian.splits.map(({ trainIndices, testIndices }) => ({ trainIndices: trainIndices.slice(2), testIndices })) })), { id: "patworks:metrics:PairSplits" });
+  const moved = { ...pa, predictions: { ...pa.predictions, values: Float64Array.from(pa.predictions.values, (v, i) => v + Number(i === 0)) } };
+  await fails("PATworks currentCVAndNested: predictions by row that are not the pooled ones", () => pw.pairedModelComparison(cal, moved, pb), { id: t.outOfFold.error });
+  await fails("folds against repeats", () => pw.pairedModelComparison(cal, pa, ra), { id: "patworks:metrics:PairSplits" });
+  // The rows of a partition are found by their ids, with a scoring (which keeps the pooled predictions) as without one.
+  const turned = cal.take([...cal.ids.keys()].reverse());
+  for (const [name, own] of [["with a scoring", {}], ["without", { pooledPredictions: undefined, pooledSampleIndices: undefined }]]) {
+    const deltas = [];
+    for (const data of [cal, beer, turned]) deltas.push((await pw.pairedModelComparison(data, { ...pa, ...own }, { ...pb, ...own })).summary[0].deltaRMSE);
+    within(`a partition ${name} on its rows, on the whole dataset and on its rows in another order`, deltas.slice(1), [deltas[0], deltas[0]], 1e-12);
+  }
+  await fails("... pooled predictions that are of other samples", () => pw.pairedModelComparison(beer, { ...pa, pooledPredictions: { ...pa.pooledPredictions, ids: [...pa.pooledPredictions.ids].reverse() } }, pb), { id: "patworks:metrics:PairAlignment" });
+  // What the warning says to give is taken as it stands.
+  const again = await pw.pairedModelComparison(cal, ra, rb);
+  const advice = /For an interval give (\{.*?\}), which/.exec(again.warnings.join())?.[1] ?? "null";
+  const advised = await pw.pairedModelComparison(cal, ra, rb, new Function("dataset", `return ${advice};`)(cal));
+  check("the options that the warning names give an interval", advised.numBootstraps === 1000 && !advised.warnings, advice);
+  // Labels of one's own in `repeat` and `fold` say nothing, as before.
+  const labelled = venetian.splits.map((split, k) => ({ ...split, repeat: "first", fold: `batch ${k}` }));
+  const own = await pw.crossValidate(three, cal, { splits: labelled });
+  const plain = await pw.crossValidate(three, cal, { splits: venetian.splits.map(({ trainIndices, testIndices }) => ({ trainIndices, testIndices })) });
+  same("splits with labels in repeat and fold: run as those without", [[...own.predictions.values], own.splits], [[...plain.predictions.values], plain.splits]);
+}
+
 // ============================================================ bootstrapPLS / bootstrapPCA
 console.log("\nbootstrapPLS: independent NumPy reference on beer");
 const kept = reference.keptVariables;

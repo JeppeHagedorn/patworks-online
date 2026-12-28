@@ -374,12 +374,12 @@ for (const [name, options] of Object.entries(kernels)) {
 - Title: Several instruments in one model
 - Stage: model
 - Purpose: Joins blocks of data by sample id and fits one model.
-- Use it when: The same samples were measured in several ways, such as NIR and Raman, or spectra and process data, and each way knows something the other does not. Rows are matched by sample id, not by order, and each block has its own preprocessing. Compare with each block alone, under the same folds, as the example does.
+- Use it when: The same samples were measured in several ways, such as NIR and Raman, or spectra and process data, and each way knows something the other does not. Rows are matched by sample id, not by order, and each block has its own preprocessing, which reads the batches of that block. Compare with each block alone, under the same folds, as the example does. diagnostics() of the fitted model gives the residuals of new samples. Several responses fit together.
 - Not when: One block alone is as good: a second instrument costs money and can fail, and without it there is no prediction. Blocks in other units or with more channels weigh more; start with "unit-variance". The page's cross-validation and pw.crossValidate do not take several blocks: write the folds as in the example, with whole batches in one fold.
 - Also called: multiblock, data fusion, sensor fusion, nir and raman, process data, low-level fusion
 - Needs: response, blocks
 - Compare with: joinSpectra, SPORT, FeatureUnion, PLS
-- Evidence: regressors_patworks.json#multiBlock[shuffled blocks predict in the first block's order (response 1)]; regressors_reference.json#multiBlock
+- Evidence: regressors_patworks.json#multiBlock[shuffled blocks predict in the first block's order (response 1)]; regressors_reference.json#multiBlock; wrapped_responses_reference.json#blocks
 - Time: 19 s
 
 | Option | What it does | Unit | Start with |
@@ -429,19 +429,19 @@ for (const [name, names, scaling] of [["first block alone", ["first"], "none"], 
 - Title: Average several models
 - Stage: model
 - Purpose: Combines models by a mean, a median or weights from cross-validation.
-- Use it when: Several models that differ, for example in preprocessing, are about equally good, and you do not want to bet on one. Errors that differ from model to model partly cancel in the mean. Fix the members before you look at the results.
+- Use it when: Several models that differ, for example in preprocessing, are about equally good, and you do not want to bet on one. Errors that differ from model to model partly cancel in the mean. Fix the members before you look at the results. Several responses are averaged each by itself.
 - Not when: One member is clearly best: the mean then lies between it and the others. Members that are nearly the same, such as PLS with 4 and with 5 components, make the same errors, and nothing cancels. An average hides which member is wrong on a new sample; look at the members too. Several models must be kept up instead of one.
 - Also called: ensemble, stacking, consensus, combine, committee, averaging
 - Needs: response
-- Compare with: SPORT, FeatureUnion, PLS
-- Evidence: regressors_patworks.json#ensemble[CV weights come from out-of-fold errors]; regressors_reference.json#ensemble
+- Compare with: SPORT, FeatureUnion, PLS, SplitConformalRegressor
+- Evidence: regressors_patworks.json#ensemble[CV weights come from out-of-fold errors]; regressors_reference.json#ensemble; wrapped_responses_reference.json#ensemble
 - Time: 22 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | method | "mean", or "median", which one bad member moves less; it needs 3 members to differ from the mean, and takes no weights | | "mean" |
 | weights | A fixed weight for each member; they are divided by their sum. Not together with cvWeighting | | null: all the same |
-| cvWeighting | Weighs each member by its error in a cross-validation inside the training samples: half the squared error, twice the weight | | false |
+| cvWeighting | Weighs each member by its error in a cross-validation inside the training samples: half the squared error, twice the weight. Of several responses the one with the largest numbers decides | | false |
 | numWeightFolds (only with cvWeighting: true) | Folds of that cross-validation | folds | 3 |
 | seed (only with cvWeighting: true) | Start of the random folds | | 2300 |
 | groups (only with cvWeighting: true) | Keeps whole batches in one of those folds: true for the batches of the data, or the name of another column of the samples. Every training set must then hold at least 2 | | true when a batch holds several scans |

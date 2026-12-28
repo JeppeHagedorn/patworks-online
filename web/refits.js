@@ -6,7 +6,7 @@
 // with the first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, sameScore, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ asPatworksError, callback, callScore, chainPayload, chainPayloadWithGroups, chainPredictions, checkFlat, checkInput, checkSplitGroups, classMetric, ClassPredictions, classScoring, core, countList, cvCode, cvScores, Dataset, declared, describeWorkflow, emLog, emWarnings, engineFailure, engineSteps, FittedPipeline, fittedGroupCodes, fitWarnings, flag, foldDesign, foldSplits, frozenCopy, groupCodes, heldOut, isAnyModel, isClassifier, isModel, isPipelineTemplate, isPlainObject, isRefitFitted, labelsOf, leadKey, leakWarnings, MAX_BOOTSTRAP_MEMORY_MB, MAX_GRID_CANDIDATES, metricDefinition, missingPredictors, MODELS, namingSplitSeed, oneOf, oneWeightsOption, onlyOptions, outOfFold, parameterGrid, partOfY, PatworksError, pipeline, plainCopy, planOf, pls, plsda, plsFamilyError, positive, predefinedSplit, Predictions, probability, refitFailure, refitFolds, report, requireClasses, requireEngine, requireFinite, resolvePlan, resolveSplit, resolveSteps, rowsTogether, rowWeights, runClassSearch, sameAxis, sameScore, searching, searchInput, searchScoring, selectFeatures, selectionEngineError, selectionError, severalPart, shown, sortedCodes, SPLIT_KEYS, splitDesign, splitError, splitFoldIds, splitOnly, splitRecord, strictJSON, uncertaintyError, uncertaintyFailure, UNSEEN_ADVICE, unpackResult, viaCopies, viaExtras, wholeNumber, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** A pipeline template as the engine's grid candidate. */
   function candidateSpec(template) {
     const last = template.steps[template.steps.length - 1];
@@ -1066,6 +1066,11 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     return isPipelineTemplate(template) ? template : null;
   }
 
+  const UNSEEN = "patworks:preprocessing:UnseenGroup";
+  // Why replicates fail when the first did for a group that its draw had not, or for a wavelength without a value in it, and what to do.
+  const undrawn = `A draw that holds no row of a group has no mean for the rows of that group which it left out, or for those of queryX. ${UNSEEN_ADVICE}`;
+  const unfilled = 'A draw in which a wavelength has no value at all learns nothing to fill it with: leave such wavelengths out, or give fittedImputerStep() the option allMissing: "constant" (then fillValue stands there) or strategy: "interpolate".';
+
   /** Run the engine's latent bootstrap and add the axis, ids and timing. */
   function runLatentBootstrap(kind, loop, steps, components, scale, dataset, settings, labels, query, notes = []) {
     const started = performance.now();
@@ -1073,10 +1078,12 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     try {
       result = unpackResult(
         loop === "engine-chain" ? bootstrapChainCall(kind, steps, components, scale, dataset, settings, query) :
-        xengine().latentBootstrap(kind, engineSteps(steps), dataset.X, dataset.rows, dataset.cols, kind === "pls" ? dataset.y : new Float64Array(0), Float64Array.from(dataset.axis), components, scale, JSON.stringify(settings), query ? query.X : new Float64Array(0), query ? query.rows : 0),
+        xengine().latentBootstrap(kind, engineSteps(steps), dataset.X, dataset.rows, dataset.cols, kind === "pls" ? dataset.Y : new Float64Array(0), Float64Array.from(dataset.axis), components, scale, JSON.stringify(settings), query ? query.X : new Float64Array(0), query ? query.rows : 0),
       );
     } catch (error) {
+      const all = "patworks:modelSelection:AllReplicatesFailed";
       const failure = uncertaintyFailure(error, "BOOTSTRAP_FAILED", dataset, query);
+      if (failure.message.includes(all) && failure.details?.id === UNSEEN) throw uncertaintyError(all, `${failure.message.replace(` (${all})`, "").replace(`${UNSEEN_ADVICE} (${UNSEEN})`, undrawn)}`);
       if (failure.details?.id === "patworks:modelSelection:MemoryLimit") {
         const id = ` (${failure.details.id})`;
         const text = failure.message.endsWith(id) ? failure.message.slice(0, -id.length) : failure.message;
@@ -1118,6 +1125,8 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     result.resampleIndices = index(result.resampleIndices);
     result.jackknife.indices = index(result.jackknife.indices);
     if (result.oobPrediction) result.outOfBagPredictions = result.oobPrediction;
+    const why = { [UNSEEN]: undrawn, "patworks:preprocessing:AllMissingColumn": unfilled }[result.diagnostics.errorIdentifiers.find(Boolean)];
+    if (why) result.warnings = result.warnings.map((text) => text.replace(" (patworks:modelSelection:FailedReplicates)", ` ${why}$&`));
     if (notes.length) result.warnings = [...notes, ...result.warnings];
     // PATworks resamples rows unless told the unit (Resample="groups", or
     // Groups with a wild bootstrap); replicates of one group drawn row by row
@@ -1135,6 +1144,12 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       }
     }
     if (result.queryPrediction) result.queryPrediction.ids = query.ids.slice();
+    const { responseNames, responseUnits } = dataset;
+    if (kind === "pls" && responseNames.length > 1) {
+      const named = { responseNames: responseNames.slice(), responseUnits: responseUnits.slice() };
+      Object.assign(result, named);
+      for (const of of [result.oobPrediction, result.queryPrediction]) if (of) Object.assign(of, { cols: responseNames.length, ...named });
+    }
     result.seconds = (performance.now() - started) / 1000;
     return result;
   }
@@ -1175,6 +1190,17 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * keptColumns (the variables the model saw; both null after band features or
    * a composite, where featureNames names them).
    *
+   * Of a dataset with several responses one PLS is fitted to all: then
+   * regressionCoefficients and vip have a column for each (its VIP by the
+   * formula of one response, not the pooled one of vip()), and mean, median,
+   * lower, upper, residuals and nominal a value for each, row by row, `cols`
+   * wide. oobPrediction.rmse is the mean over the responses, rmsePerResponse
+   * has each; responseNames and responseUnits are those of the dataset. The
+   * refits use the algorithm of pls().
+   *
+   * Spectra with gaps (NaN), queryX too, need fittedImputerStep() as the
+   * first step, which every draw fits anew; PATworks takes complete ones only.
+   *
    * The resamples are drawn from MATLAB's mt19937ar stream seeded with
    * `seed`, replicate after replicate; PATworks draws replicate b from
    * substream b of an mrg32k3a stream, so the same seed gives other
@@ -1198,10 +1224,12 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
           const j = o.queryX.axis.findIndex((v, k) => v !== dataset.axis[k]);
           throw uncertaintyError("patworks:modelSelection:QueryX", `QueryX has the training width (${dataset.cols}) but another axis: variable ${j + 1} is ${o.queryX.axis[j]} ${o.queryX.axisUnit ?? ""}, the training spectra's ${dataset.axis[j]} ${dataset.axisUnit ?? ""}.`.replace(/ +,/g, ","));
         }
-        requireFinite(o.queryX);
+        checkInput(plan, o.queryX, { response: false });
         query = o.queryX;
       }
+      if (query && !query.groups && steps.some((step) => declared(step).rows.some(({ at }) => at !== "fit"))) throw new PatworksError("INVALID_STEP", "queryX has no groups, and a step of the template centres each new row by the mean of its own: give them with queryX.withGroups(), or use mode: \"centroid\".", { id: "patworks:preprocessing:MissingGroupLabels" });
       const last = resolved.steps[resolved.steps.length - 1];
+      if (last.algorithm) settings.algorithm = last.algorithm;
       return runLatentBootstrap("pls", plan.loop, steps, last.components, last.scale, dataset, settings, labels, query, notes);
     };
     return viaExtras(run, this, args);
@@ -1399,7 +1427,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       dataset.X,
       dataset.rows,
       dataset.cols,
-      kind === "pls" ? dataset.y : new Float64Array(0),
+      kind === "pls" ? dataset.Y : new Float64Array(0),
       Float64Array.from(dataset.axis),
       components,
       scale,
@@ -1409,6 +1437,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       codes,
       data,
       shapes,
+      fittedGroupCodes(dataset.groups && [...new Set(dataset.groups)], query?.groups),
     );
   }
 

@@ -563,11 +563,13 @@ console.log("review round 2: cls/pacls designs, one partition shape for RMSE, ty
   const asArray = await pw.nestedValidate(search, cal, { folds: 3, innerSplits: (tr) => Array.from({ length: tr.rows }, (_, i) => i % 2) });
   const asTyped = await pw.nestedValidate(search, cal, { folds: 3, innerSplits: (tr) => Uint32Array.from({ length: tr.rows }, (_, i) => i % 2) });
   check("innerSplits returning a Uint32Array of fold ids: the same as an Array", same(asTyped.outerFolds.map((f) => f.innerFoldIds), asArray.outerFolds.map((f) => f.innerFoldIds)) && rel(asTyped.rmse ?? asTyped.score, asArray.rmse ?? asArray.score) === 0);
-  // pairedModelComparison names a design that is not a partition.
+  // pairedModelComparison of a design that is not a partition: what each run says of itself.
   const holdA = await pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), cal, { splits: hold });
   const holdB = await pw.crossValidate(pw.pipeline(pw.pls({ components: 3 })), cal, { splits: hold });
-  const pe = await thrown(() => pw.pairedModelComparison(cal, holdA, holdB));
-  check("pairedModelComparison of holdout results: PAIR_EVIDENCE naming the design", pe?.code === "PAIR_EVIDENCE" && /does not test every row once/.test(pe.message), pe?.message);
+  const { summary } = await pw.pairedModelComparison(cal, holdA, holdB);
+  check("pairedModelComparison of holdout results: the scores of both", rel(summary[0].rmseA, holdA.pooledScore) <= 1e-12 && rel(summary[0].rmseB, holdB.pooledScore) <= 1e-12, JSON.stringify(summary));
+  const pe = await thrown(() => pw.pairedModelComparison(cal, { ...holdA, pooledPredictions: undefined }, holdB));
+  check("... PAIR_EVIDENCE without its pooled predictions", pe?.code === "PAIR_EVIDENCE", pe?.message);
 }
 
 console.log("wave-8 merge: GroupCenter, fitted selectors and the algorithm across routes");

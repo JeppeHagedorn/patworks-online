@@ -20,6 +20,7 @@
 mod common;
 
 use common::{flat, load, load_beer, matrix, number};
+use patworks_core::pls_algorithms::PlsAlgorithm;
 use patworks_core::bootstrap::{
     align_latent_factors, jackknife_plus_ranks, run_latent_bootstrap, Alignment, BootstrapOptions,
     IntervalMethod, Kind, ProcrustesMode, Quantity, Resample, Template,
@@ -625,6 +626,7 @@ fn bootstrap_pls_matches_numpy() {
             },
             components: number(&c["components"]) as usize,
             scale: false,
+            algorithm: PlsAlgorithm::Ikpls1,
         };
         let mut options = case_options(c, sorted_codes(&c["groups"]), 0);
         if c["query"].as_bool() == Some(true) {
@@ -693,6 +695,7 @@ fn bootstrap_pca_matches_numpy() {
             preprocessing: Preprocessing::default(),
             components: k,
             scale: false,
+            algorithm: PlsAlgorithm::Ikpls1,
         };
         let options = case_options(c, None, number(&c["extraComponents"]) as usize);
         let r = run_latent_bootstrap(&template, &x, None, None, &options).unwrap();
@@ -767,6 +770,7 @@ fn default_block_length_is_patworks() {
             preprocessing: Preprocessing::default(),
             components: 1,
             scale: false,
+            algorithm: PlsAlgorithm::Ikpls1,
         };
         let options = BootstrapOptions {
             num_bootstraps: 50,
@@ -789,6 +793,7 @@ fn procrustes_never_increases_its_objective() {
         preprocessing: Preprocessing::default(),
         components: 2,
         scale: false,
+        algorithm: PlsAlgorithm::Ikpls1,
     };
     let options = BootstrapOptions {
         num_bootstraps: 50,
@@ -900,6 +905,7 @@ fn pca_rank_cut_uses_the_raw_replicate_size() {
         preprocessing: steps,
         components: 3,
         scale: false,
+        algorithm: PlsAlgorithm::Ikpls1,
     };
     let options = BootstrapOptions {
         num_bootstraps: 50,
@@ -915,6 +921,7 @@ fn pca_rank_cut_uses_the_raw_replicate_size() {
         preprocessing: Preprocessing::default(),
         components: 3,
         scale: false,
+        algorithm: PlsAlgorithm::Ikpls1,
     };
     assert!(run_latent_bootstrap(&template, &x, None, Some(&axis), &options).is_ok());
 }
@@ -930,6 +937,7 @@ fn address_bound_counts_what_patworks_estimate_leaves_out() {
         preprocessing: snv_steps(),
         components: 2,
         scale: false,
+        algorithm: PlsAlgorithm::Ikpls1,
     };
     let options = |keep: bool| BootstrapOptions {
         num_bootstraps: 200,
