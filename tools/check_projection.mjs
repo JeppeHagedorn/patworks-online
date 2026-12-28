@@ -311,6 +311,26 @@ console.log("\nrotatedPredictor: PATworks' own tests\n");
   const base = await pw.pipeline(pw.standardScale(), pw.pls({ components })).fit(data);
   const { rotated, rotation } = await pw.orthomax(base);
   check("after standardScale(): the same predictions", same((await rotated.predict(data)).values, (await base.predict(data)).values));
+  {
+    // A plsda() that fills gaps gives the scores of rows with gaps itself: the turned ones are those x rotation.
+    const holed = new pw.Dataset({ ...data, X: data.X.map((v, at) => (at === 3 ? NaN : v)) });
+    const torn = new pw.Dataset({ ...probe, X: probe.X.map((v, at) => (at === 1 || at === probe.cols + 2 ? NaN : v)) });
+    const filling = await pw.pipeline(pw.plsda({ components, missingX: "em" })).fit(holed);
+    const { rotated: turned, rotation: by } = await pw.orthomax(filling);
+    const { scores, warnings: said } = await turned.transform(torn);
+    const before = await filling.predict(torn);
+    within("rows with gaps, of a plsda() that fills them: the scores are the model's x rotation", apart(scores, times(before.scores, by, components)), limits.scores);
+    // (One variable cannot tell the scores of two components.)
+    const bare = new pw.Dataset({ ...probe, X: probe.X.map((v, at) => (at > 0 && at < probe.cols ? NaN : v)) });
+    const doubts = [(await turned.transform(bare)).warnings, (await turned.diagnostics(bare)).warnings, (await filling.predict(bare)).warnings];
+    check("... a row whose scores are in doubt is named, as by the model; without doubt there is no warning", said === undefined && doubts[2]?.length === 1 && doubts.every((list) => list?.includes(doubts[2][0])), JSON.stringify(doubts));
+    const infinite = new pw.Dataset({ ...torn, X: torn.X.map((v, at) => (at === 0 ? Infinity : v)) });
+    const refusals = [await refusal(() => turned.transform(infinite)), await refusal(() => turned.modelContributions(torn)), await refusal(async () => (await pw.orthomax(await pw.pipeline(pw.plsda({ components })).fit(data))).rotated.transform(torn))];
+    check("... infinite values, contributions of rows with gaps, and gaps that the model cannot fill are refused", refusals.every((text) => text.startsWith("NON_FINITE")), refusals.join(" | "));
+    filling.dispose();
+    const gone = await refusal(() => turned.transform(torn));
+    check("... and so they are once the model before is disposed", gone.startsWith("STALE_HANDLE"), gone);
+  }
   const relations = await base.plsInnerRelations(data, { yScoreMode: "projection" });
   const found = await rotated.transform(data, { yScores: true });
   within("... the scores are the pipeline's x rotation", apart(found.scores, times(relations.xScores.flatMap(list), rotation, components)), limits.scores);
@@ -418,6 +438,17 @@ console.log("\nrotatedPredictor: of several responses\n");
   const filled = await pw.pipeline(pw.pls({ components: 2, missingX: "em", missingY: "omit" })).fit(holes);
   const { rotated } = await pw.orthomax(filled);
   check("a model that filled gaps and left out a row", rotated.numSamples === data.rows - 1 && same((await rotated.predict(probe)).values, (await filled.predict(probe)).values));
+  {
+    // Rows with gaps: as PATworks, the scores of the model before x rotation; T² of those, and Q over what was measured.
+    const torn = new pw.Dataset({ ...probe, X: probe.X.map((v, at) => (at === 1 || at === probe.cols + 2 ? NaN : v)) });
+    const [turned, plain, whole] = [await rotated.diagnostics(torn), await filled.diagnostics(torn), await rotated.diagnostics(probe)];
+    const judged = ({ rows }) => rows.flatMap((row) => [row.t2, row.q, row.t2Ratio, row.qRatio]);
+    within("... several responses: new rows with gaps have the T² and Q of the model before", share(judged(turned), judged(plain)), 1e-9);
+    check("... the gaps are counted, residuals are NaN there alone, and a row with gaps has no DModX", turned.rows.every((row, i) => row.numMissing === plain.rows[i].numMissing && Number.isNaN(row.dmodx) === i < 2) && turned.residuals.every((v, at) => Number.isNaN(v) === Number.isNaN(torn.X[at])));
+    within("... complete rows beside them are judged as before", Math.max(share(judged(turned).slice(8), judged(whole).slice(8)), share(turned.residuals.slice(2 * probe.cols), whole.residuals.slice(2 * probe.cols))), 1e-12);
+    const ownRows = await refusal(() => rotated.diagnostics(holes.whereReferences(), { cohort: "calibration" }));
+    check("... its own rows, given again with their gaps, are not those that the fit filled", ownRows.startsWith("NOT_CALIBRATION"), ownRows);
+  }
   for (const [what, model] of [["mlr()", pw.mlr()], ["lssvm()", pw.lssvm()], ["knnRegression()", pw.knnRegression({ neighbors: 3 })], ["robustPls()", pw.robustPls()]]) {
     const fitted = await pw.pipeline(model).fit(data);
     for (const run of [() => pw.orthomax(fitted), () => pw.rotatedPredictor(fitted, angle)]) {

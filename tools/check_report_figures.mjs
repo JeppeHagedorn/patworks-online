@@ -227,6 +227,21 @@ same("only the sections that are asked for have theirs", await part({ sections: 
   const model = await pipeline(pls({ components: 2 })).fit(cal);
   const plain = await pw.report.calibration((await pw.orthomax(model)).rotated, cal, null, { sections: ["preprocessing"] });
   check("... a rotation is no preprocessing", seen(plain.html).includes("The model has no preprocessing steps."));
+  // The error of a cross-validation of another number of components is not that of a rotated model either.
+  const [other, equal] = await Promise.all([1, 2].map((components) => pw.crossValidate(pipeline(pls({ components })), cal, { folds: 5 })));
+  const flagged = async (crossValidation) => JSON.parse((await pw.report.calibration((await pw.orthomax(model)).rotated, cal, null, { crossValidation, sections: ["summary"] })).files["report.json"]);
+  const [wrong, right] = [await flagged(other), await flagged(equal)].map((data) => JSON.stringify(data).includes("The cross-validation is of 1 component, the model has 2: RMSECV is not that of this model."));
+  same("... a cross-validation of another number of components is flagged, one of the same is not", [wrong, right], [true, false]);
+  // Spectra with gaps, which the model fills: what the report has of the model before, it has of the rotated one.
+  const holed = (d, at) => new Dataset({ ...d, X: d.X.map((v, k) => (k === at ? NaN : v)) });
+  const [torn, tornTest] = [holed(cal, 7), holed(test, 3 * test.cols + 7)];
+  const filling = await pipeline(pls({ components: 2, missingX: "em" })).fit(torn);
+  const [first, second] = [await pw.report.calibration(filling, torn, tornTest), await pw.report.calibration((await pw.orthomax(filling)).rotated, torn, tornTest)];
+  const outside = ({ html }) => seen(html).match(/\d+ of \d+ (calibration|test) samples? (is|are) outside the [^;]*;/g)?.length ?? 0;
+  const lacking = ["Cook's distance", "Variable importance"];
+  const left = (items) => items.filter((text) => !lacking.some((one) => text.startsWith(one)));
+  check("... (the model before has them)", outside(first) === 2 && first.figures.some(({ caption }) => caption.startsWith("Scores of calibration")), String(outside(first)));
+  same("... with gaps that the model fills: T², Q and the scores as of the model before", [left(second.figures.map(({ caption }) => caption)), left(second.notShown.map(({ item }) => item)), outside(second)], [left(first.figures.map(({ caption }) => caption)), left(first.notShown.map(({ item }) => item)), outside(first)]);
 }
 
 console.log("\nThe report of a classification\n");
@@ -261,6 +276,18 @@ const plsda = await pipeline(snv(), pw.plsda({ components: 2 })).fit(classCal);
     check("... no sentence blames a step, and its matrices say what it is", !/looks at all samples/.test(seen(said.html)) && figureOf(said, "Confusion matrix: test").figure.subtitle.startsWith(`${steps.length ? "SNV + " : ""}PLSDA (3 components, rotated)`), figureOf(said, "Confusion matrix: test").figure.subtitle);
     const blind = await pw.report.classification(rotated, classCal, classTest, hidden);
     same("... held back: the same scores", tableOf(blind, "SampleID,Set,").length ? figureOf(blind, "Scores coloured by class").figure.tables[0].columns.find(({ name }) => name === "LV1").values.length : 0, 60);
+    const counted = await pw.crossValidate(pipeline(...steps, pw.plsda({ components: 2 })), classCal, { folds: 5 });
+    const flag = seen((await pw.report.classification(rotated, classCal, classTest, { crossValidation: counted })).html);
+    check("... a cross-validation of another number of components is flagged", flag.includes("The cross-validation is of 2 components, the model has 3: its accuracy is not that of this model."));
+  }
+  {
+    // Rows with gaps that the model fills have scores in its report, turned or not.
+    const holed = (d, at) => new Dataset({ ...d, X: d.X.map((v, k) => (k === at ? NaN : v)) });
+    const [torn, tornTest] = [holed(classCal, 7), holed(classTest, 5)];
+    const { rotated } = await pw.orthomax(await pipeline(pw.plsda({ components: 2, missingX: "em" })).fit(torn));
+    const said = await pw.report.classification(rotated, torn, tornTest);
+    const own = [...(await rotated.transform(torn)).scores, ...(await rotated.transform(tornTest)).scores];
+    check("a rotated plsda() that fills gaps: the scores of all samples, as a table and as a figure", near(own, tableOf(said, "SampleID,Set,TrueClass,PredictedClass,LV1").flatMap((row) => [row.LV1, row.LV2])) && figureOf(said, "Scores coloured by class")?.figure.tables[0].columns[0].values.length === 60, JSON.stringify(said.notShown));
   }
 }
 

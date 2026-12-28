@@ -19703,7 +19703,7 @@ export const svmda = later(
 export const oneClassSvm = later(svmPart, "oneClassSvm()", "OneClassSVM", { nu: [0.05, share], ...machineOptions, kernelScale: ["auto", (f, name, value) => kernelWidth(value, "patworks:outliers:KernelScale")] });
 
 // ---- projection
-const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
+const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, gappedStatistics, layoutOf, matrixInput, modelInput, readContributions, requireFinite, rotationRules, sameAxis, wave7Options, withExtrasModel }));
 const rotationRules = {
   method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
   gamma: [null, (f, name, value) => {

@@ -933,7 +933,7 @@ export function functions(needs) {
   }
 
   function componentsCheck(fitted, cv, error, add) {
-    const [used, asked] = [fitted.components ?? null, componentsOf(cv)];
+    const [used, asked] = [fitted.components ?? (isRotated(fitted) ? fitted.numComponents : null), componentsOf(cv)];
     if (used !== null && asked !== null && JSON.stringify(used) !== JSON.stringify(asked)) add("components", true, `The cross-validation is of ${Number(asked) === 1 ? "1 component" : `${asked} components`}, the model has ${used}: ${error} is not that of this model.`);
   }
 

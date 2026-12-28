@@ -6,7 +6,7 @@
 
 export function functions({
   Dataset, FittedClassifier, FittedPca, FittedPipeline, FittedSteps, PatworksError,
-  checkDataset, engine, families, layoutOf, matrixInput, modelInput, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, severalPart, shown, wave7Options, withExtrasModel,
+  checkDataset, engine, families, gappedStatistics, layoutOf, matrixInput, modelInput, onlyOptions, readContributions, regressorError, regressorFailure, requireFinite, requireFiniteSpectra, rotationRules, sameAxis, severalPart, shown, wave7Options, withExtrasModel,
 }) {
   const codes = {
     "patworks:decomposition:LatentRange": "FIT_FAILED",
@@ -119,7 +119,7 @@ export function functions({
       this.explainedVariance = this.scoreCovariance.filter((_, i) => i % (k + 1) === 0);
       // The rows that set the limits, as the model sees them; not listed among its properties.
       Object.defineProperty(this, "calibration", { value: calibration, writable: true });
-      this.#judge = families.outlierJudge(this, calibration, (data) => this._rows(data, "diagnostics()"), (X, rows, centred, confidence) => this._live().outlierLimits(X, rows, centred, confidence));
+      this.#judge = families.outlierJudge(this, calibration, (data) => this._rows(data, "diagnostics()", true), (X, rows, centred, confidence) => this._live().outlierLimits(X, rows, centred, confidence));
     }
 
     _live() {
@@ -136,17 +136,23 @@ export function functions({
       return dataset.X;
     }
 
+    /** What gappedStatistics() says of the rows `X` where some have gaps that _rows() let through; else null. */
+    _completed() {
+      return null;
+    }
+
     /** What stands at each variable of the model. */
     _layout() {
       return { axis: numbers(this.axis), columns: Array.from(this.axis, (_, j) => j) };
     }
 
-    /** The scores of the rows of `dataset`: { ids, scores (rows x columns, row-major), columns, names }. */
+    /** The scores of the rows of `dataset`: { ids, scores (rows x columns, row-major), columns, names }, and `warnings` where the scores of a row with gaps are in doubt. */
     async transform(dataset, options = {}) {
       onlyOptions("transform()", options, []);
-      const X = this._rows(dataset, "transform()");
+      const measured = this._rows(dataset, "transform()", true);
+      const { X, warnings } = this._completed(measured, dataset.ids) ?? { X: measured, warnings: [] };
       const scores = numbers(call("PREDICT_FAILED", dataset, () => this._live().transform(X, dataset.rows)));
-      return { ids: dataset.ids.slice(), scores, columns: this.numComponents, names: this.names.slice() };
+      return { ids: dataset.ids.slice(), scores, columns: this.numComponents, names: this.names.slice(), ...(warnings.length ? { warnings } : {}) };
     }
 
     /** Spectra from scores, all components (a list of rows, or the numbers row by row): { X, rows, cols, axis }. Of a rotated predictor they are the preprocessed spectra that its model sees. */
@@ -170,15 +176,26 @@ export function functions({
      * covariance of the calibration scores, as they may be correlated. With
      * them, as of a pca(), `limits`, `rows`, `dmodx`, `components`,
      * `confidence`, `cohort`, and `warnings` where a limit is undefined;
-     * options { confidence, cohort, calibration, meanCentered }.
+     * options { confidence, cohort, calibration, meanCentered }. A row with
+     * gaps, which a rotated predictor takes as its model does, has T² of its
+     * estimated scores, Q over what was measured, residuals NaN at the gaps, and
+     * in `rows` its numMissing and no dmodx.
      */
     async diagnostics(dataset, options = {}) {
       this._live();
-      const { X, rows: m, ids, judge } = this.#judge(dataset, options);
+      const { X: measured, rows: m, ids, judge } = this.#judge(dataset, options);
+      const gaps = this._completed(measured, ids);
+      const X = gaps?.X ?? measured;
       const [k, p] = [this.numComponents, this.mean.length];
       const take = reader(call("DIAGNOSTICS_FAILED", dataset, () => this._live().diagnostics(X, m)));
       const found = { ids: ids.slice(), scores: take(m * k), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: k };
+      gaps?.counts.forEach((count, i) => {
+        if (!count) return;
+        for (let at = i * p; at < (i + 1) * p; at++) found.residuals[at] = measured[at] - found.reconstruction[at];
+        found.qResiduals[i] = gaps.q[i];
+      });
       const { warnings, ...judged } = judge(found);
+      for (const text of gaps?.warnings ?? []) warnings.push(text);
       // (T² is measured from the mean of the scores, so its limits hold for these too.)
       const { op, fitIntercept, center } = this.steps[this.steps.length - 1];
       // (For the calibration rows its correction takes that degree of freedom back.)
@@ -310,9 +327,19 @@ export function functions({
       if (base.classes) this.classes = base.classes.slice();
     }
 
-    _rows(dataset, what) {
+    /** `gaps`: NaN may stand in them where the model before fills it (missingX: "em", with no step before it). */
+    _rows(dataset, what, gaps = false) {
       this._live();
-      return modelInput(this.base, dataset, what, { missing: true });
+      if (!gaps || !this.base.imputation || !(dataset instanceof Dataset) || !dataset.X.some(Number.isNaN)) return modelInput(this.base, dataset, what, { missing: true });
+      if (!this.base.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+      if (!sameAxis(dataset.axis, this.base.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+      requireFinite(dataset, { missing: "em" });
+      return dataset.X.slice();
+    }
+
+    /** As PATworks' RotatedPredictor.transform, which leaves the gaps to the transform of its BaseModel. */
+    _completed(X, ids) {
+      return this.base.imputation && X.some(Number.isNaN) ? gappedStatistics(this.base, { X, ids, gaps: "" }) : null;
     }
 
     _layout() {
