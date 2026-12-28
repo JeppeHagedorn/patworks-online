@@ -261,9 +261,11 @@ export class Chart {
     if (!this.width) return;
     const dpr = window.devicePixelRatio || 1;
     const ctx = this.ctx;
+    // Pixel by pixel: drawn at this.width, which need not be a whole number of pixels, the copy would be stretched by a part of one, and every edge blurred.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.drawImage(this.base, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, this.width, this.height);
-    ctx.drawImage(this.base, 0, 0, this.width, this.height);
     this.options.overlay?.(ctx, this);
     if (this.drag) {
       const p = this.plot;
