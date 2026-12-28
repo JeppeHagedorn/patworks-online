@@ -267,7 +267,7 @@ const keeps = (what, dataset, origin) => check(what, kept(dataset, origin), said
     return a.samples === null && said(Object.keys(a)) === said(Object.keys(b)) && said(a) === said(b);
   })());
   check("the same ids in another order: left out too", new pw.Dataset({ ...data, ids: data.ids.slice().reverse() }).samples === null);
-  check("more rows: left out", new pw.Dataset({ ...data, ids: [...data.ids, "new"], X: new Float64Array(data.X.length + data.cols), y: new Float64Array(data.rows + 1) }).samples === null);
+  check("more rows: left out", new pw.Dataset({ ...data, ids: [...data.ids, "new"], roles: [...data.roles, "test"], sourceRows: [...data.sourceRows, data.rows], X: new Float64Array(data.X.length + data.cols), y: new Float64Array(data.rows + 1) }).samples === null);
   check("the same ids, another X: the very same table", new pw.Dataset({ ...data, X: data.X.slice() }).samples === data.samples);
   same("a table comes back from JSON, missing numbers and all", (() => {
     const gaps = data.withSamples([{ name: "Gap", values: data.ids.map((_, i) => (i % 2 ? i : null)) }, { name: "Note", values: data.ids.map((_, i) => (i % 2 ? "x" : null)) }]);

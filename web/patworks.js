@@ -468,7 +468,9 @@ export class Dataset {
   /**
    * fields: name, axis (Float64Array), axisName, axisUnit, responseName,
    * responseUnit, X (Float64Array, rows x axis.length), y (Float64Array),
-   * ids, roles, sourceRows (arrays, one entry per row), source (provenance);
+   * ids, roles, sourceRows (arrays, one entry per row), source (provenance).
+   * Only ids, axis and X are needed: as the readers do it, a row without a
+   * role is "calibration", its sourceRow its own place, a missing y all NaN;
    * for several responses Y (Float64Array, rows x responses, NaN: missing),
    * responseNames ("y1", "y2", ...) and responseUnits in place of y,
    * responseName and responseUnit, which then throw SEVERAL_RESPONSES;
@@ -478,7 +480,9 @@ export class Dataset {
    * table made for other ids is left out: entries never move to other rows.
    */
   constructor(fields) {
-    const { samples, ...given } = fields;
+    const { samples, ...given } = fields ?? {};
+    for (const key of ["axis", "X", "y"]) if (Array.isArray(given[key])) given[key] = Float64Array.from(given[key], (v) => v ?? NaN);
+    if (![given.ids, given.axis, given.X].every((list) => list?.length >= 0)) throw new PatworksError("INVALID_OPTION", "A dataset needs ids (a name for each row), axis, and X (rows x axis.length values, row by row): new pw.Dataset({ ids, axis, X, y }).");
     const { Y, responseNames, responseUnits, ...rest } = given; // own fields only: a dataset with one response has none of these
     if ([Y, responseNames, responseUnits].some((field) => field !== undefined)) this.#respond(rest, Y, responseNames, responseUnits);
     Object.assign(this, rest);
@@ -487,13 +491,16 @@ export class Dataset {
     this.classes ??= null;
     this.className ??= null;
     const rows = this.ids.length;
+    this.roles ??= Array(rows).fill("calibration");
+    this.sourceRows ??= [...Array(rows).keys()];
+    if (this.responseNames.length === 1) this.y ??= new Float64Array(rows).fill(NaN);
+    for (const key of ["roles", "sourceRows"]) if (this[key].length !== rows) throw new PatworksError("SHAPE_MISMATCH", `${key} has ${this[key].length} entries for ${rows} rows: give one for each, or leave ${key} out.`);
     if (this.classes !== null) checkClasses(this.classes, rows);
     if (this.groups !== null && (!Array.isArray(this.groups) || this.groups.length !== rows || !this.groups.every((g) => typeof g === "string" && g !== ""))) {
       throw new PatworksError("SHAPE_MISMATCH", "groups must hold one non-empty name per row.");
     }
-    if (this.X.length !== rows * this.axis.length || (this.responseNames.length === 1 && this.y.length !== rows)) {
-      throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
-    }
+    if (this.X.length !== rows * this.axis.length) throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
+    if (this.responseNames.length === 1 && this.y.length !== rows) throw new PatworksError("SHAPE_MISMATCH", `y has ${this.y.length} values for ${rows} rows.`);
     if (new Set(this.ids).size !== rows) throw new PatworksError("DUPLICATE_ID", "Row ids must be unique.");
     // An own field only when there is a table: other datasets keep their fields, their JSON and their copies.
     const table = samplesCall(() => sampleTable(samples, this.ids));
