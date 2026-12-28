@@ -568,6 +568,12 @@ console.log("PATworks' own test values (models_patworks.json)");
   const linear = await pw.pipeline(pw.pca({ numComponents: 3 }), pw.mlr()).fit(cal);
   const [plainly, withY] = [await outcome(() => linear.transform(test)), await outcome(() => linear.transform(test, { yScores: true }))];
   check("yScores of an mlr(): refused as its transform() is, as a model without scores", withY.error?.code === "UNSUPPORTED_MODEL" && withY.error.message === plainly.error.message && /mlr\(\) regresses on the variables themselves/.test(withY.error.message), shown(withY.error));
+  for (const [name, model] of Object.entries({ huberPls: pw.huberPls({ components: 2 }), kernelPls: pw.kernelPls({ components: 2 }), robustPls: pw.robustPls({ numComponents: 2 }), npls: pw.npls({ numComponents: 2, featureShape: [cal.cols, 1] }), predictorEnvelope: pw.predictorEnvelope({ dimension: 2 }) })) {
+    const one = await pw.pipeline(pw.snv(), model).fit(cal);
+    const { error } = await outcome(() => one.transform(test, { yScores: true }));
+    check(`yScores of ${name}(), which has none: refused, and its scores come without`, error?.code === "INVALID_OPTION" && /"yScores" is not an option of transform\(\)/.test(error.message) && (await one.transform(test)).ids.length === test.rows, shown(error));
+    one.dispose();
+  }
   linear.dispose();
   strict.dispose();
   check("after dispose(): STALE_HANDLE", (await outcome(() => strict.inverseTransform([[1]]))).error?.code === "STALE_HANDLE" && (await outcome(() => strict.transform(test, { yScores: true }))).error?.code === "STALE_HANDLE");

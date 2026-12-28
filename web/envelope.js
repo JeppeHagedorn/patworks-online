@@ -5,7 +5,7 @@
 //
 // docs/ADDING_A_FAMILY.md takes this file as its example.
 
-export function functions({ FittedRegressor, engine, engineCall, regressorRows }) {
+export function functions({ FittedRegressor, engine, engineCall, onlyOptions, regressorRows }) {
   class FittedEnvelope extends FittedRegressor {
     constructor(steps, model, dataset, prepared) {
       super(steps, model, dataset, prepared);
@@ -17,7 +17,8 @@ export function functions({ FittedRegressor, engine, engineCall, regressorRows }
     }
 
     /** The scores of `dataset` on the envelope: { ids, scores (rows x columns, row-major), columns, names }. */
-    async transform(dataset) {
+    async transform(dataset, options = {}) {
+      onlyOptions("transform()", options, []);
       const X = regressorRows(this, dataset);
       const columns = this.details.basis[0].length;
       const scores = Float64Array.from(dataset.rows ? engineCall("PREDICT_FAILED", () => this.model.transform(X, dataset.rows)) : []);

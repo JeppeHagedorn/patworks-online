@@ -43,7 +43,7 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
 
 ## The part file
 
-    export function functions({ FittedRegressor, engine, engineCall, regressorRows }) {
+    export function functions({ FittedRegressor, engine, engineCall, onlyOptions, regressorRows }) {
       return {
         codes: { "patworks:regression:Rank": "COMPONENTS_UNAVAILABLE" }, // the engine's id: the code of the PatworksError
         models: { PredictorEnvelope: { fit: (step, { X, y, rows, cols, axis, dataset }) => engine().EnvelopeModel.fit(...), Fitted: FittedEnvelope } },

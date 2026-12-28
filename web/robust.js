@@ -243,7 +243,8 @@ export function functions({
     }
 
     /** The scores of `dataset`: { ids, scores (rows x columns, row-major), columns, names }. */
-    async transform(dataset) {
+    async transform(dataset, options = {}) {
+      onlyOptions("transform()", options, []);
       const X = rowsFor(this, dataset, "transform()");
       const columns = this.details.numComponentsFitted;
       const scores = ofRows(dataset.rows, () => call("PREDICT_FAILED", dataset, () => this.model.transform(X, dataset.rows)));

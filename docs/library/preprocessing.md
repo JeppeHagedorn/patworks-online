@@ -367,7 +367,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Stage: preprocess
 - Purpose: Smooths by penalised least squares; can choose its own strength.
 - Use it when: You want to smooth with one number, up to the ends of the spectrum. λ halves waves of a certain length and takes more of shorter ones: 20 points for λ = 100, 35 for 1000, 112 for 10⁵. For twice the length, λ must be 16 times as large.
-- Not when: Your bands are as narrow as those waves: a band 20 points wide at half height loses 4 % of its height with λ = 100 and 17 % with 1000. "GCV" and "CV" choose λ from the noise and take it as independent from point to point; an instrument that smooths its spectra breaks that, and they smooth too little. In front of a model choose one λ for the calibration set, or noisy spectra are smoothed more than others. In a script, details() of fitStep() gives the λ of each spectrum and the criterion.
+- Not when: Your bands are as narrow as those waves: a band 20 points wide at half height loses 4 % of its height with λ = 100 and 17 % with 1000. "GCV" and "CV" choose λ from the noise and take it as independent from point to point: where the instrument smooths, they smooth too little. In front of a model choose one λ for the calibration set, or noisy spectra are smoothed more than others. In a script, details() of fitStep() gives the λ of each spectrum and the criterion.
 - Also called: penalized, smoothing, noise, eilers, gcv, denoise, remove noise, noise reduction
 - Needs: nothing
 - On the page: prep-card

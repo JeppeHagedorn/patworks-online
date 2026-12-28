@@ -15037,10 +15037,11 @@ class FittedRegressor {
   }
 
   /** Scores of `dataset` (HuberPLS, KernelPLS): { ids, scores (rows x columns, row-major), columns }. */
-  async transform(dataset) {
+  async transform(dataset, options = {}) {
     if (this.modelType !== "HuberPLS" && this.modelType !== "KernelPLS") {
       throw new PatworksError("UNSUPPORTED_MODEL", `transform() gives the scores of huberPls() and kernelPls(); this pipeline ends with ${this.modelType}.`);
     }
+    onlyOptions("transform()", options, []); // (yScores are for a pls())
     const X = regressorRows(this, dataset);
     const scores = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.transform(X, dataset.rows)));
     return { ids: dataset.ids.slice(), scores, columns: dataset.rows ? scores.length / dataset.rows : this.details.numComponentsFitted };

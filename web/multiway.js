@@ -579,7 +579,8 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     }
 
     /** The scores of `dataset`: { ids, scores (rows x columns, row-major), columns, names }. */
-    async transform(dataset) {
+    async transform(dataset, options = {}) {
+      onlyOptions("transform()", options, []);
       const X = regressorRows(this, dataset);
       const columns = this.details.numComponentsFitted;
       const scores = Float64Array.from(dataset.rows ? engineCall("PREDICT_FAILED", () => this.model.transform(X, dataset.rows)) : []);
