@@ -480,6 +480,9 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     /** The options of a method, the datasets among them (`names`) as they reach the last step. */
     const through = (options, names) => ({ ...options, ...Object.fromEntries(names.filter((name) => options?.[name]).map((name) => [name, seen(options[name])])) });
     return {
+      model, // (it, `seen` and `columns`: for the figures)
+      seen,
+      columns,
       diagnostics: (dataset, options) => model.diagnostics(seen(dataset), through(options, ["calibration"])),
       latentDiagnostics: (reference, options) => model.latentDiagnostics(seen(reference), through(options, ["test", "validation"])),
       async modelContributions(dataset, options) {

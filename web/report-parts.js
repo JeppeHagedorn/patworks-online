@@ -247,6 +247,10 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
       const { numComponents: a, xLoadings, explainedXVarianceRatio, explainedVarianceRatio } = await fitted.latentVariables();
       columns = Array.from({ length: a }, (_, k) => Float64Array.from({ length: xLoadings.length / a }, (__, j) => xLoadings[j * a + k]));
       explained = explainedXVarianceRatio ?? explainedVarianceRatio ?? null;
+    } else if (fitted.base && fitted.rotation) {
+      const { numComponents: a, loadings, explainedXVarianceRatio } = fitted;
+      columns = Array.from({ length: a }, (_, k) => loadings.filter((_, i) => i % a === k));
+      explained = explainedXVarianceRatio;
     } else {
       const rows = fitted.details?.xLoadings;
       if (!Array.isArray(rows?.[0])) throw missing("loadings need a model with latent variables, such as pls() or pcr()");
@@ -254,7 +258,7 @@ export function functions({ PatworksError, capital, cleaned, columnNames, countO
     }
     return { word: wordOf(fitted), values: columns.slice(0, 3), explained: explained && Array.from(explained).slice(0, 3) };
   }
-  const wordOf = (fitted) => (fitted.modelType === "pcr" ? "PC" : "LV");
+  const wordOf = (fitted) => ((fitted.base ?? fitted).modelType === "pcr" ? "PC" : "LV");
 
   /** The scores of the samples of both sets: { word, rows: [{ SampleID, Set, LV1, ... }] }. */
   async function scoresOf(fitted, cal, test) {

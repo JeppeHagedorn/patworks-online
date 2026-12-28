@@ -2786,6 +2786,11 @@ class FittedSteps {
     return (this.#ending ??= familiesPart.now.modelOfSteps(this.#handle, this.steps, this.#fittedOn, () => this.#scores(), (dataset) => this.#through(dataset, "The steps")));
   }
 
+  /** For a figure (plots.js): that model, and the spectra as they reach it. */
+  _ending() {
+    return this.#last();
+  }
+
   /** Refuse what these steps cannot take. */
   #through(dataset, what) {
     checkDataset(dataset, what);

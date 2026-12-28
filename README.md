@@ -6615,8 +6615,10 @@ head). Under each figure *Numbers and files* has its tables, and saves the
 picture (PNG, with title, legend and notes) and the numbers (CSV, every one).
 `colorBy` takes `"response"`, `"role"`, `"group"`, `"class"`, a column of the
 file or a list, by PATworks' rule: text and at most ten different whole numbers
-are groups, other numbers a scale, and what is missing is grey. (`ColorMode` of
-`patworks.plotting`, which asks for one or the other, is not there.) The colours
+are groups, other numbers a scale, and what is missing is grey. `colorMode`
+(`ColorMode` of `patworks.plotting`, here an option of every figure that colours
+samples) asks for one or the other: `"continuous"` draws the levels 0, 5, 10 … % of
+a designed study on a scale, `"categorical"` makes a group of every value. The colours
 are those of the page (calibration, validation and test each keep theirs), in
 both themes; seven groups of lines have a colour, those beyond are grey
 together. Points of two groups can lie side by side, so they have three colours
@@ -6645,8 +6647,10 @@ as `divideByReference()` or the `transform()` of a transfer or a registration. A
 A spectrum without any value has no part in a mean.
 
 `plot.scores`, `plotting.ScoresPlot` and `plotting.addConfidenceEllipse`: the
-samples on two components of `pls()`, `pcr()`, `plsda()`, `kernelPls()`,
-`huberPls()` or `pw.pca()`. The dashed ellipse is the T² limit for a new sample,
+samples on two components of `pls()`, `pcr()`, `plsda()`, `robustPls()`,
+`kernelPls()`, `huberPls()` or `pw.pca()`; of a rotated, sparse, robust or kernel PCA
+and of a rotated predictor too, and of a PCA of any kind at the end of
+`pw.fitSteps()`, which takes the spectra before the first step. The dashed ellipse is the T² limit for a new sample,
 k(n² − 1) / (n(n − k)) · F⁻¹(confidence; k, n − k), of the scores of the
 calibration; the names of the samples outside, at most the 12 farthest and as
 far as there is room, stand beside them, and the table says which they are.
@@ -6656,16 +6660,21 @@ numbers in a second table: that is no limit for a new sample. What PATworks'
 tests state holds (limit to 10⁻¹⁰, scores to 10⁻¹², a whitened PCA on the scale
 of the limit), the ellipse Matplotlib drew comes out to 10⁻¹², and on beer the
 limits at 95 and 99 %, the samples outside and the ellipses are those of SciPy.
-Not compared with MATLAB. What differs: the options `Labels`, `ColorLabel` and
+The scores of the turned, sparse, robust and kernel models are the model's own, bit
+for bit, and those behind steps are those of the PCA alone on what the steps give.
+Of a robust model the limit is that of all its calibration samples, outliers too, as
+PATworks makes it. Not compared with MATLAB. What differs: the options `Labels`, `ColorLabel` and
 others that only write a label are refused; the radius of an ellipse is given as
 `confidence`, not as `NStd`; `huberPls()` keeps no scores of its calibration, and has no limit;
 of more than 20,000 samples so many are drawn, evenly spread in each group.
 
 `plot.loadings`, `plotting.LoadingsPlot`, `plot.loadingsHeatmap`, `plot.scree`,
 `plotting.ExplainedVariancePlot`, `plot.correlation`, `plot.biplot` and
-`plot.correlationLoadings`: what a model is made of. They take `pls()`, `pcr()`,
-`plsda()` and `pw.pca()`; the loadings also `robustPls()` and a rotated, sparse or
-robust PCA. The dataset, on the axis of the model, names the axis and gives the
+`plot.correlationLoadings`: what a model is made of. They take `pls()`, `pcr()` and
+`plsda()`, rotated or not, `robustPls()`, and `pw.pca()` or a rotated, sparse or
+robust PCA, alone or at the end of `pw.fitSteps()`; a kernel PCA has no loadings.
+`scree()` takes no robust model, which gives no share, but a kernel PCA, and says
+that its shares are of the variance that the kernel sees. The dataset, on the axis of the model, names the axis and gives the
 samples; `correlationLoadings()` needs the one the model was fitted on, or one
 like it. The variables are those that reach the model, at their places on the
 axis; where a selection left some out, a line has a gap and a map is open. Named
@@ -6674,7 +6683,10 @@ than 40 that stand in no order on an axis are numbered. What PATworks' tests
 state holds, to their limits; the lines and sums are those that Matplotlib drew;
 and on beer correlations (with gaps too), loadings, weights, explained shares,
 correlation loadings and the biplot are NumPy's, by singular values and by a
-NIPALS of its own, to 10⁻¹³. The loadings of `plsda()` are those that its scores
+NIPALS of its own, to 10⁻¹³. In a biplot of every one of these models score times
+loading comes back from the points and the arrows, and the correlations are Pearson's
+of what reaches the model; turned and robust scores correlate with each other, so
+the squares are no exact shares then, which a note says. The loadings of `plsda()` are those that its scores
 and the spectra ask for, XᵀT(TᵀT)⁻¹. Not compared with MATLAB. What differs: a map
 is blue below zero and red above it, not orange and blue; `loadings()` draws at
 most seven components; a response that does not vary has no correlation, where
@@ -6836,13 +6848,17 @@ so. What PATworks' tests state holds, and scores, line, r and RMSE are those of 
 PLS written in NumPy, on beer to 10⁻⁹. Not compared with MATLAB. What differs:
 samples whose reference values have the name of another response are refused.
 
-`plot.outlierMap`: Hotelling T² against Q of `pls()`, `pcr()`, `plsda()` and
-`pw.pca()`, with the quadrant of each sample. One limit of T² for every sample,
+`plot.outlierMap`: Hotelling T² against Q of `pls()`, `pcr()` and `plsda()`, rotated
+or not, and of `pw.pca()` or a rotated or sparse PCA, alone or at the end of
+`pw.fitSteps()`, with the quadrant of each sample. One limit of T² for every sample,
 that for new ones, as in PATworks. What differs: the limits are those of the
 samples that the model was fitted on, where PATworks takes the calibration rows of
 the data that are drawn, or all of them. T², Q and all limits
 are NumPy's and SciPy's on beer to 10⁻⁹, those of a PCA also those of a `pcr()` on
-the same samples. Not compared with MATLAB.
+the same samples; those of a rotated model are those of the model before, to 10⁻⁸.
+A robust PCA or PLS is refused, as in PATworks: its `diagnostics()` has distances and
+limits of its own, and `latentDiagnostics()` draws its T² and Q. Not compared with
+MATLAB.
 
 `plot.distances` and `plotting.DistancesPlot`: the same numbers as a bar for each
 sample, or Cook's distance (`cooksDistance()`) of the samples that the model was
@@ -6866,6 +6882,11 @@ in NumPy. The 3-D view is not here.
 `plotting.InfluenceExplorer` (`pw.plots.influence`): of samples that you name the
 spectra and where their Q and T² come from (`modelContributions()`), beside the map.
 T² lies along the axis here, Q in PATworks. Choosing samples by a click is not here.
+
+A rotated predictor is a fitted model in every figure: what it predicts is drawn as
+that of the model before it. Cook's distance, `outlierTriage()`,
+`latentDiagnostics()` and `innerRelation()`, which PATworks does not have of it,
+refuse it and name the model before the rotation where that has them.
 
 A `plsda()` has `outlierMap()`, `distances()`, `influence()`, `contributions()` and
 `importance()`. What rests on the error of a number (`regressionInfluence()`,
@@ -12471,7 +12492,7 @@ node tools/check_glucose.mjs
 | `spectral_distance` | `metrics.spectralDistance` | Six distances with PATworks' scaling safeguards. JS: `pw.spectralDistance`. |
 | `detection` | `metrics.detectionPerformance` | Threshold selection, cohorts, specimens, no-calls, ROC and precision-recall curves. JS: `pw.detectionPerformance`. |
 | `classifier_comparison` | `metrics.pairedClassifierComparison` | Units (specimen majority vote), McNemar exact, mid-p and chi-square, accuracy, balanced accuracy, MCC. JS: `pw.pairedClassifierComparison`. |
-| `contributions` | `diagnostics.modelContributions`, `plsInnerRelations` | Q and T² amplitudes of PLS, PCR and PCA models; inner relations of PLS, one or more responses, in four score modes. JS: `fitted.modelContributions()`, `fitted.plsInnerRelations()`. |
+| `contributions` | `diagnostics.modelContributions`, `plsInnerRelations` | Q and T² amplitudes of PLS, PLS-DA, PCR and PCA models (of rotated and sparse ones in the module of the later families); inner relations of PLS, one or more responses, in four score modes. JS: `fitted.modelContributions()`, `fitted.plsInnerRelations()`. |
 | `mccv_outliers` | `outliers.mccvOutlierMap` | Monte Carlo CV of a plain PLS or a pipeline, groups, robust cut-offs, categories. JS: `pw.mccvOutlierMap`. |
 | `erfc` | MATLAB `erfc` | Full relative accuracy in both tails (McNemar's chi-square p-value, the broadening edge rule). |
 | `spectral_precision` | `validation.assessSpectralPrecision` | Pair-contrast design (subset grouping, Moebius inversion), signed and nonnegative components, scopes, averaging check, contrasts, planning and recommendation, ByMaterial, the bootstrap. JS: `pw.assessSpectralPrecision`, `pw.writeSpectralPrecisionReport`. |
@@ -13045,7 +13066,7 @@ identifiers. Indices and fold numbers are 0-based.
   first fit, where PATworks lets its candidates fail. Models and pipelines are
   numbered from 0. `RMSECV` ties and every rule are PATworks';
   `elitePool.supportMasks` are the variables of the all-rows fit.
-  `selectionStability` has no `Metadata`, `SampleMetadata` or batched PLS route
+  `selectionStability` has no batched PLS route
   (a `plsSelectionWorkflow` selector is fitted per subsample; the selections
   are the same). nextReferenceSample's
   specimen ids are 0-based rows when no groups are given (PATworks':
@@ -13459,9 +13480,9 @@ identifiers. Indices and fold numbers are 0-based.
     fitted pipeline's `prepSteps` lists them sorted as MATLAB's `unique`.
     Both steps go before every model (since wave 10), refitted per fold.
     Mode "within" predicts with the rows' groups (and so do the `transform`, `score`,
-    `predictionDiagnostics`, `sampleDiagnostics`, `latentDiagnostics`,
-    `limitOfDetection` and summarizeWorkflow's triage of `pls()`, `pcr()` and
-    `mlr()` pipelines); NaN spectra (FittedImputer first) fit, predict and
+    `predictionDiagnostics`, `sampleDiagnostics`, `latentDiagnostics` and
+    `limitOfDetection` of `pls()`, `pcr()` and `mlr()` pipelines, and
+    summarizeWorkflow's triage of a `pls()`); NaN spectra (FittedImputer first) fit, predict and
     cross-validate, and pass `transform`, `score`,
     `predictionDiagnostics` and `latentDiagnostics` (the other diagnostics
     functions refuse them, as in PATworks, whose sampleDiagnostics,
@@ -13609,7 +13630,8 @@ identifiers. Indices and fold numbers are 0-based.
     Steps of the families from wave 12 on are refused in the branches of a
     composite: the engine fits it in one piece, and these steps between its pieces.
 - **screenPLSDA** takes the folds of `screenPLS` and stratified ones, or
-  `splits`, and no `Metadata`, `NJobs`, inspector or plots. A step
+  `splits`, and no `Metadata`, `NJobs` or inspector (`pw.plots.screening` and
+  `pw.plots.searchPath` draw it). A step
   that learns from a numeric response stops the screen before the first fit, also
   with numeric labels; PATworks records those pipelines as failed, or fits the
   steps on the class codes. Its summary advises a separate test set, since

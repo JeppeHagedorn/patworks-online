@@ -199,6 +199,20 @@ same("only the sections that are asked for have theirs", await part({ sections: 
   check("... and the page is told once below each figure", times(report.html, "The plotted numbers are too many for this page.") === 2);
 }
 
+{
+  // A pipeline whose components were turned: what does not rest on the error of a number, or on the order of the components, is there.
+  const [of, turned] = await Promise.all([pw.pipeline(snv(), pls({ components: 3 })), pw.pipeline(snv(), pw.pcr({ components: 3 }))].map(async (one) => {
+    const model = await one.fit(cal);
+    const { rotated } = await pw.orthomax(model);
+    return { rotated, before: await pw.report.calibration(model, cal, test), after: await pw.report.calibration(rotated, cal, test) };
+  }));
+  const without = ["Cook's distance of the calibration samples", "Variable importance (VIP)"];
+  same("a rotated pls(): the figures of the model before, but for Cook's distance and VIP, whose reasons are listed", [of.after.figures.map(({ caption }) => caption), of.after.notShown.map(({ item }) => item)], [of.before.figures.map(({ caption }) => caption).filter((caption) => !without.some((one) => caption.startsWith(one))), without]);
+  same("... the errors are the same", of.after.metrics, of.before.metrics);
+  check("... the loadings in the table are the turned ones", near(rowsOf(Object.values(of.after.files).find((text) => /^[^\n]*,LoadingLV2/.test(text)) ?? "").map((row) => Number(row.LoadingLV2)), Array.from({ length: cal.cols }, (_, j) => of.rotated.loadings[3 * j + 1])), JSON.stringify(of.after.tables));
+  check("the components of a rotated pcr() are PC", /Loadings of the first components|LoadingPC1/.test(JSON.stringify(turned.after.files)) && !/LoadingLV1/.test(JSON.stringify(turned.after.files)));
+}
+
 console.log("\nThe report of a classification\n");
 const twoClasses = (d) => pw.datasets.withClasses(d, (row) => (row.reference < 11 ? "low" : "high"));
 const [classCal, classTest] = [twoClasses(cal), twoClasses(test)];

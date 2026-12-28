@@ -73,7 +73,7 @@ for (const [title, set] of Object.entries(sets)) {
 - Title: figure of the scores
 - Stage: explore
 - Purpose: Draws two components of a PCA or a model against each other, coloured by what you name, with the T² limit or an ellipse around each group.
-- Use it when: You want to see how samples lie to each other on two components of a PCA, PLS, PCR or PLS-DA, or new samples on those of a calibration. Colours that run from one side to the other mean that these components follow the response. Samples outside the dashed limit have their names beside them (the 12 farthest, as far as there is room; the table says which others are): look at their spectra. Give new samples as the dataset, and the limit stays that of the calibration.
+- Use it when: You want to see how samples lie to each other on two components of a PCA of any kind (rotated, sparse, robust, kernel, also at the end of fitSteps) or of a PLS, PCR or PLS-DA, or new samples on those of a calibration. Colours that run from one side to the other mean that these components follow the response. Samples outside the dashed limit have their names beside them (the 12 farthest, as far as there is room; the table says which others are): look at their spectra. Give new samples as the dataset, and the limit stays that of the calibration.
 - Not when: You want a verdict on one sample. At 95 % about 1 good sample in 20 lies outside; one inside can lie far out in the next components, or in Q. PLS and PLS-DA were fitted to pull the calibration samples apart: how far apart they look here says nothing of new ones, so cross-validate. ellipse: "group" is no limit but the spread of a group, and from 3 or 4 samples it says little. The sign of a component means nothing.
 - Also called: score plot, scatter plot, pca plot, clusters, groups, t1 t2, confidence ellipse, hotelling, figure, chart
 - Needs: nothing
@@ -186,7 +186,7 @@ print(`PC${most + 1} is the least steady: its loadings change by ${unsteady[most
 - Stage: explore
 - Purpose: Draws how much of the variance of the spectra each component explains, as bars, and the sum so far as a line; for PLS and PLS-DA that of the response or the classes beside it.
 - Use it when: You want to see how many components carry the structure of the spectra: where the bars become small and stay so, the rest is detail or noise. For PLS look at both: a component with little of X and much of Y is where the response is found; one with much of X and little of Y describes something else, such as scatter. threshold draws a line, and the figure says how many components reach it.
-- Not when: You want to choose the number of components of a model that predicts: the share of Y only grows, also when the model learns noise, so cross-validate. A high share of X is no merit either: scatter alone can make 99 %, and the band you need can lie in the last percent. A share such as 95 % is a habit, not a rule.
+- Not when: You want to choose the number of components of a model that predicts: the share of Y only grows, also when the model learns noise, so cross-validate. A high share of X is no merit either: scatter alone can make 99 %, and the band you need can lie in the last percent. A share such as 95 % is a habit, not a rule. Of a kernel PCA it is of what the kernel sees.
 - Also called: scree plot, elbow, cumulative variance, how many components, eigenvalues, r2x, r2y, figure, chart
 - Needs: response
 - Model: pls
@@ -1261,8 +1261,8 @@ for (const { component, r2, n } of figure.info.lines) print(`LV${component}: R²
 - Title: figure of T² against Q
 - Stage: explore
 - Purpose: Draws how far each spectrum lies from the middle of the model against how much of it the model does not describe, with a limit for each.
-- Use it when: You have a PCA, PLS, PCR or PLS-DA model and ask which samples are unusual, and in which way. Far to the right, below the limit of Q: an extreme sample that the model describes, often a useful one ("good leverage"). High up: something in the spectrum that the model does not know. Both: look at that sample first. Then ask why, with influence() or contributions.
-- Not when: You want a rule for leaving samples out. Of good samples about 1 in 20 lies beyond each 95 % limit. The line of T² is the one for new samples, for every point: for samples that the model was fitted on it is generous, and outlierTriage() has their own. Two groups in the data make limits that hold for neither.
+- Use it when: You have a PCA, a sparse PCA, PLS, PCR or PLS-DA, rotated or not, and ask which samples are unusual, and in which way. Far to the right, below the limit of Q: an extreme sample that the model describes, often a useful one ("good leverage"). High up: something in the spectrum that the model does not know. Both: look at that sample first. Then ask why, with influence() or contributions.
+- Not when: You want a rule for leaving samples out. Of good samples about 1 in 20 lies beyond each 95 % limit. The line of T² is the one for new samples, for every point: for samples that the model was fitted on it is generous, and outlierTriage() has their own. Two groups in the data make limits that hold for neither. A robust model has other distances: LatentDiagnosticsPlot.
 - Also called: outlier, residual distance, score distance, leverage plot, hotelling, spe, figure, chart
 - Needs: nothing
 - Compare with: distances+DistancesPlot, HotellingT2, QResiduals, scores+ScoresPlot+addConfidenceEllipse

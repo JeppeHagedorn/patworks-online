@@ -363,7 +363,7 @@ const SHORT = {
     "two.map(([key]) => key)": "two names", "rangeOf(one.values)": "a range: two ends", "sets.map(([, values]) => values)": "two lists, not their values",
     "sets.map(([label, , colour, shape, told]) => ({ label: `Predictions, ${label.toLowerCase()} (${told})`, colour, shape }))": "two entries", "[0, 1].map((k) => Float64Array.from(pairs, (pair) => pair[k]))": "two lists, not their values",
     "(told.length > LIMITS.card ? [...told.slice(0, LIMITS.card - 1), `and ${told.length - LIMITS.card + 1} more responses, in the table of the errors`] : told)": "the lines of a card",
-    more: "the name of an option and an identifier", '[statistics.lower[0], statistics.upper[0]].map((at) => ({ mark: "rule", axis: "y", at, colour: "limit", dash: true }))': "two limits",
+    '[statistics.lower[0], statistics.upper[0]].map((at) => ({ mark: "rule", axis: "y", at, colour: "limit", dash: true }))': "two limits",
     "differences.map((one) => one.missing)": "before and after", "bands.flatMap(({ low, high }) => [low, high])": "four lists, not their values", "drawn.map((i) => all.subarray(i * cols, (i + 1) * cols))": "at most 200 spectra, not their values",
     "(valid ? [out] : [])": "one list, not its values",
     crossed: "the two sides of a square that a line crosses", lists: "the few lists of a range, not their values", "dataFirst(surface, options)": "the arguments of a call", "contourMarks(xs, ys, values, grid.levels)": "a mark for each of about eight lines",

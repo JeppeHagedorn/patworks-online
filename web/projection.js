@@ -277,8 +277,9 @@ export function functions({
    * `weights`, `rotations` (variables x components) and `yLoadings` (responses
    * or classes x components), and `explainedXVarianceRatio` and
    * `explainedYVarianceRatio`: the shares of the base's components dealt out by
-   * the squares of the rotation, not those of models with fewer components. Of
-   * several responses it has their responseNames and responseUnits, `coef` and
+   * the squares of the rotation, not those of models with fewer components. It
+   * has the responseName and responseUnit of the base, or of several responses
+   * their responseNames and responseUnits, and with a regression `coef` and
    * `intercept` as the base has them, and yLoadings a row for each.
    */
   class FittedRotatedPredictor extends FittedProjection {
@@ -304,6 +305,7 @@ export function functions({
         this.coef = base.coef.slice();
         this.intercept = base.intercept.slice?.() ?? base.intercept;
       }
+      if (base.responseName !== undefined) Object.assign(this, { responseName: base.responseName, responseUnit: base.responseUnit });
       if (base.responseNames) Object.assign(this, { responseNames: base.responseNames, responseUnits: base.responseUnits });
       if (base.classes) this.classes = base.classes.slice();
     }

@@ -4507,6 +4507,221 @@ console.log("\nThe same samples in another order, and what a figure does not say
   await same("a registration", (d) => pw.plots.spectralRegistration(registration, d, { row: 2 }));
 }
 
+// ------------------------------------------ rotated, sparse, robust and kernel models
+
+console.log("\nThe components of rotated, sparse, robust and kernel models, alone and behind steps\n");
+{
+  const k = 3;
+  const [p, n] = [cal.cols, cal.rows];
+  const kinds = new pw.Dataset({ ...beer, classes: Array.from(beer.y, (v) => (v < 11 ? "light" : "strong")), className: "Kind" });
+  const kindsCal = kinds.role("calibration");
+  const before = [pw.snv(), pw.selectRange({ start: 1200, end: 1700 })];
+  const base = { pls: await pw.pipeline(...before, pw.pls({ components: k })).fit(cal), pcr: await pw.pipeline(...before, pw.pcr({ components: k })).fit(cal), plsda: await pw.pipeline(...before, pw.plsda({ components: k })).fit(kindsCal) };
+  const turned = Object.fromEntries(await Promise.all(Object.entries(base).map(async ([name, model]) => [name, (await pw.orthomax(model)).rotated])));
+  const alone = Object.fromEntries(await Promise.all(["rotatedPca", "sparsePca", "robustPca", "kernelPca"].map(async (name) => [name, await pw[name]({ numComponents: k }).fit(cal)])));
+  const robust = await pw.pipeline(...before, pw.robustPls({ numComponents: k })).fit(cal);
+  const all = { ...alone, "robustPls()": robust, "a rotated pls()": turned.pls, "a rotated pcr()": turned.pcr, "a rotated plsda()": turned.plsda };
+
+  // Scores: the model's own, with the limit by the closed form.
+  const wrong = [];
+  let far = 0;
+  for (const [name, model] of Object.entries(all)) {
+    const figure = await scores(model, kinds, { components: [3, 1], colorBy: "Kind" });
+    sound(`scores of ${name}`, figure);
+    const [{ columns }] = figure.tables;
+    const own = matrixOf(model.scores ?? model.details.xScores.flat(), k);
+    const given = matrixOf((await model.transform(kinds)).scores, k);
+    const held = await scores(model, { components: [3, 1] });
+    if (![[columns, given], [held.tables[0].columns, own]].every(([found, rows]) => [2, 0].every((c, j) => same(found[j + 1].values, rows.map((row) => row[c]))))) wrong.push(`${name}: other scores`);
+    const F = figure.info.t2Limit;
+    const { t2, S } = about(pick(own, 3, 1), pick(given, 3, 1));
+    far = Math.max(far, Math.abs(F / (await pw.scoreEllipse({ X: Float64Array.from(own.flat()), rows: n, cols: k }, { components: [1, 2] })).limit - 1), apart(figure.info.covariance.flat(), S.flat()) / Math.max(...S.flat().map(Math.abs)));
+    is(`scores of ${name}: outside is who is beyond the limit by hand`, column(figure.tables[0], "Outside limit"), t2.map((v) => v > F));
+  }
+  is(`the scores of ${Object.keys(all).length} models are their own, of the study and of the calibration, bit for bit`, wrong, []);
+  within("... the limit is that of two components of so many samples, and the covariance that of the calibration", far, 1e-12);
+  is("... each says what it is", await Promise.all(Object.values(all).map(async (model) => (await scores(model)).subtitle.split("  ·  calibration")[0])), ["RotatedPCA  ·  3 PC", "SparsePCA  ·  3 PC", "RobustPCA  ·  3 PC", "KernelPCA  ·  3 PC", "RobustPLS  ·  3 LV  ·  SNV + Range", "PLS  ·  3 LV  ·  SNV + Range  ·  rotated", "PCR  ·  3 PC  ·  SNV + Range  ·  rotated", "PLS-DA  ·  3 LV  ·  SNV + Range  ·  rotated"]);
+
+  // Biplot and correlation loadings: the products and the correlations by hand.
+  const pearson = (x, y) => { const [a, b] = [x, y].map((v) => { const mean = v.reduce((sum, w) => sum + w, 0) / v.length; return v.map((w) => w - mean); }); const dot = (u, v) => u.reduce((sum, w, i) => sum + w * v[i], 0); return dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b)); };
+  const prepared = pw.preprocess(cal, before);
+  let [products, correlations] = [0, 0];
+  for (const [name, model] of Object.entries(all)) {
+    if (name === "kernelPca") continue;
+    const seen = name in alone ? cal : prepared;
+    const loadings = matrixOf(model.loadings ?? model.details.xLoadings.flat(), k);
+    const own = matrixOf(model.scores ?? model.details.xScores.flat(), k);
+    for (const scaling of ["symmetric", "scores", "loadings"]) {
+      const figure = await pw.plots.biplot(model, kindsCal, { components: [2, 3], scaling });
+      sound(`biplot of ${name}, ${scaling}`, figure);
+      const [t, u] = figure.tables.map((table) => ["2", "3"].map((c) => table.columns.find(({ name: of }) => new RegExp(`^(PC|LV)${c}$`).test(of)).values));
+      if (u[0].length !== seen.cols) wrong.push(`${name}: ${u[0].length} variables`);
+      for (const [i, j] of [[0, 0], [7, 50], [39, seen.cols - 1]]) products = Math.max(products, Math.abs(t[0][i] * u[0][j] + t[1][i] * u[1][j] - own[i][1] * loadings[j][1] - own[i][2] * loadings[j][2]));
+    }
+    const figure = await pw.plots.correlationLoadings(model, kindsCal, { components: [1, 3] });
+    sound(`correlation loadings of ${name}`, figure);
+    const [table] = figure.tables;
+    for (const j of [0, 60, seen.cols - 1]) for (const [c, label] of [[0, 1], [2, 3]]) correlations = Math.max(correlations, Math.abs(table.columns[label === 1 ? 1 : 2].values[j] - pearson(own.map((row) => row[c]), Array.from({ length: n }, (_, i) => seen.X[i * seen.cols + j]))));
+    is(`... with the response of a PLS, the classes of a PLS-DA, and nothing else of ${name}`, figure.info.responseNames, name === "robustPls()" || name === "a rotated pls()" ? [cal.responseName] : name === "a rotated plsda()" ? ["Class light", "Class strong"] : []);
+  }
+  is("... over the variables that reach the model", wrong, []);
+  within("a biplot: point times arrow is score times loading, with every scaling", products, 1e-10);
+  within("correlation loadings: r of what reaches the model, by hand", correlations, 1e-9);
+
+  // T² and Q with their limits: a rotation changes none of them.
+  const pca = await pw.pca({ numComponents: k }).fit(cal);
+  const same4 = async (one, other, options = {}) => {
+    const [a, b] = await Promise.all([one, other].map((model) => outlierMap(model, kinds, { confidence: 0.9, ...options })));
+    sound("a map of rotated components", a);
+    const kindsOf = [a, b].map((figure) => column(figure.tables[0], "Quadrant"));
+    return Math.max(...["t2Limit", "t2CalibrationLimit", "qLimit"].map((field) => Math.abs(a.info[field] / b.info[field] - 1)), ...["T2", "Q"].map((name) => relative(column(a.tables[0], name), column(b.tables[0], name))), JSON.stringify(kindsOf[0]) === JSON.stringify(kindsOf[1]) ? 0 : 1);
+  };
+  let rotation = 0;
+  for (const [one, other] of [[alone.rotatedPca, pca], ...["pls", "pcr", "plsda"].map((name) => [turned[name], base[name]])]) {
+    for (const options of [{}, { qLimitMethod: "chi-square" }, { qLimitMethod: "percentile" }, { calibration: kinds.role("test") }]) rotation = Math.max(rotation, await same4(one, other, options));
+  }
+  within("outlierMap() of a rotated PCA, pls(), pcr() and plsda(): T², Q, all limits and who is where are those of the model before", rotation, 1e-8);
+  {
+    const model = alone.sparsePca;
+    const figure = await outlierMap(model, beer);
+    sound("a sparse PCA", figure);
+    const { limits, hotellingT2, qResiduals } = await model.diagnostics(beer);
+    is("outlierMap() of a sparse PCA has its T² and Q with its limits", [figure.info.t2Limit, figure.info.qLimit, same(column(figure.tables[0], "T2"), hotellingT2), same(column(figure.tables[0], "Q"), qResiduals)], [limits.t2, limits.q, true, true]);
+    const bars = await Promise.all(["t2", "q"].map((statistic) => pw.plots.distances(model, beer, { statistic })));
+    is("... and distances() draws the same", bars.map(({ info: { limit }, tables: [{ columns }] }) => [limit, same(columns[2].values, limit === limits.t2 ? hotellingT2 : qResiduals)]), [[limits.t2, true], [limits.q, true]]);
+    const whole = await pw.sparsePca({ numComponents: 2, center: false }).fit(cal);
+    is("a word about DModX is not that of a figure without it", (await outlierMap(whole, beer, { numLabels: 0 })).note, undefined);
+  }
+
+  // What a rotated regression predicts, and that it is fitted.
+  for (const name of ["pls", "pcr"]) {
+    const lists = await Promise.all([turned[name], base[name]].map(async (model) => [await pw.plots.predicted(model, beer), await pw.plots.residuals(model, beer), await pw.plots.qq(model, cal), await pw.plots.blandAltman(model, cal), await pw.plots.residualDistribution(model, cal), await pw.plots.trajectory(model, cal), await pw.plots.correlation(model, cal), await pw.plots.coefficients(model, cal)].map(({ tables, subtitle }) => [JSON.stringify(tables), subtitle.includes("rotated")])));
+    is(`eight figures of the predictions of a rotated ${name}() are those of the model before, and seven say that it is rotated`, [lists[0].map(([tables], j) => tables === lists[1][j][0]), lists[0].filter(([, said]) => said).length], [Array(8).fill(true), 7]);
+  }
+  {
+    const drawn = await Promise.all([turned.pls, base.pls].map(async (model) => [await pw.plots.preprocessing(model, beer), await pw.plots.pipeline(model, cal)]));
+    drawn[0].forEach((figure, j) => sound(`the ${j ? "steps" : "preprocessing"} of a rotated pls()`, figure));
+    is("its steps are those of the model before, and the figure of them says that its components were turned", [...drawn[0].map(({ tables }, j) => JSON.stringify(tables) === JSON.stringify(drawn[1][j].tables)), drawn[0][1].subtitle, /turned after the fit/.test(drawn[0][1].note)], [true, true, "PLS  ·  3 LV  ·  SNV + Range  ·  rotated  ·  beer (calibration, n = 40)", true]);
+  }
+  is("the classes of a rotated plsda()", (await pw.plots.confusion(turned.plsda, kinds)).tables, (await pw.plots.confusion(base.plsda, kinds)).tables);
+  {
+    const one = { row: "C7", statistic: "t2" };
+    const [a, b] = await Promise.all([turned.plsda, base.plsda].map((model) => pw.plots.contributions(model, kinds, one)));
+    sound("contributions of a rotated plsda()", a);
+    within("the T² contributions of a rotated plsda() are those of the model before", relative(column(a.tables[0], "Contribution"), column(b.tables[0], "Contribution")), 1e-6);
+    const [c, d] = await Promise.all([turned.plsda, base.plsda].map((model) => pw.plots.influence(model, kinds, { samples: ["C7"] })));
+    sound("influence of a rotated plsda()", c);
+    within("... and its map of influence", Math.max(...["T2", "Q"].map((name) => relative(column(c.tables[0], name), column(d.tables[0], name)))), 1e-8);
+  }
+
+  // Kernel PCA: the share is of the variance that the kernel sees; a linear kernel is a PCA.
+  {
+    const figure = await pw.plots.scree(alone.kernelPca, { threshold: 0.5 });
+    sound("scree of a kernel PCA", figure);
+    within("scree() of a kernel PCA: its explainedVarianceRatio", apart(figure.info.explainedX, alone.kernelPca.explainedVarianceRatio.map((v) => 100 * v)), 0);
+    check("... and says of which variance", /that the kernel sees, not of that of the spectra/.test(figure.note) && figure.says.endsWith("% of what the kernel sees."), `${figure.note} ${figure.says}`);
+    const linear = await pw.kernelPca({ numComponents: k, kernel: "linear" }).fit(cal);
+    const [a, b] = await Promise.all([linear, pca].map((model) => scores(model, beer)));
+    within("... scores with a linear kernel are those of a PCA, but for the sign", Math.max(...["PC1", "PC2"].map((name) => apart(column(a.tables[0], name).map(Math.abs), column(b.tables[0], name).map(Math.abs)))), 1e-8);
+    is("... and as many lie outside", a.info.numOutside, b.info.numOutside);
+  }
+
+  // Behind steps: the figure of the PCA of what the steps give, from the spectra before them.
+  const off = [];
+  for (const name of ["pca", "rotatedPca", "sparsePca", "robustPca", "kernelPca"]) {
+    const chain = await pw.fitSteps([...before, pw[name]({ numComponents: k })], cal);
+    const last = await pw[name]({ numComponents: k }).fit(prepared);
+    const after = pw.preprocess(beer, before);
+    const draws = {
+      scores: (model, d) => scores(model, d, { colorBy: "role" }),
+      "scores of the calibration": (model) => scores(model),
+      loadings: (model, d) => pw.plots.loadings(model, d),
+      biplot: (model, d) => pw.plots.biplot(model, d),
+      correlationLoadings: (model, d) => pw.plots.correlationLoadings(model, d),
+      scree: (model) => pw.plots.scree(model),
+      outlierMap: (model, d) => outlierMap(model, d),
+      "outlierMap of other limits": (model, d) => outlierMap(model, d, { calibration: d.role("test") }),
+      distances: (model, d) => pw.plots.distances(model, d, { statistic: "q" }),
+      latentDiagnostics: (model, d) => pw.plots.latentDiagnostics(model, d),
+      contributions: (model, d) => pw.plots.contributions(model, d, { row: "C7" }),
+    };
+    for (const [what, draw] of Object.entries(draws)) {
+      const found = [];
+      for (const [model, d] of [[chain, beer], [last, after]]) {
+        try {
+          const { tables, subtitle } = await draw(model, d);
+          if (model === chain && what !== "latentDiagnostics" && !subtitle.includes("SNV + Range")) off.push(`${what} of ${name}: ${subtitle}`);
+          found.push(tables);
+        } catch (error) {
+          found.push(error.code);
+        }
+      }
+      const [a, b] = found;
+      const refused = typeof a === "string" || typeof b === "string";
+      const rounding = !refused && name === "kernelPca" && what.endsWith("calibration") && ["PC1", "PC2"].every((of) => apart(column(a[0], of), column(b[0], of)) < 1e-12); // (its fit has them by another way)
+      if (refused ? a !== b : !rounding && JSON.stringify(a) !== JSON.stringify(b)) off.push(`${what} of ${name}: ${refused ? `${a} and ${b}` : "other numbers"}`);
+    }
+    chain.dispose();
+    if (!/^STALE_HANDLE/.test(await refusal(() => scores(chain, beer)))) off.push(`${name}: drawn after dispose()`);
+  }
+  is("steps of pw.fitSteps() that end in a PCA of any kind: 11 figures of each are those of the PCA alone on what the steps give, or refused as those are", off, []);
+  {
+    const chain = await pw.fitSteps([pw.snv(), pw.selectFeatures({ features: [3, 4, 5, 40, 41, 42] }), pw.pca({ numComponents: 2 })], cal);
+    is("... and the variables stand at the places that the steps leave", Array.from((await pw.plots.loadings(chain, beer)).tables[0].matrix.columns), [3, 4, 5, 40, 41, 42].map((j) => cal.axis[j]));
+  }
+
+  // What has none, with the reason.
+  const snv = await pw.fitSteps([pw.snv()], cal);
+  const refusals = {
+    "scores of steps without a PCA": [() => scores(snv, cal), /^UNSUPPORTED_MODEL: .*steps that end in SNV have none/],
+    "loadings of a kernel PCA": [() => pw.plots.loadings(alone.kernelPca), /^UNSUPPORTED_MODEL: .*kernelPca\(\) has none\. \(patworks:plot:NoLoadings\)/],
+    "a biplot of a kernel PCA": [() => pw.plots.biplot(alone.kernelPca), /kernelPca\(\) has none\. \(patworks:plot:NoLoadings\)/],
+    "scree of a robust PCA": [() => pw.plots.scree(alone.robustPca), /or a rotated, sparse or kernel one, .*; RobustPCA does not say how much/],
+    "scree of robustPls()": [() => pw.plots.scree(robust), /pls\(\), pcr\(\) and plsda\(\), rotated or not, .*; RobustPLS does not say how much/],
+    "a map of a robust PCA": [() => outlierMap(alone.robustPca, cal), /robustPca\(\) has robust distances with limits of their own in model\.diagnostics\(data\), and plots\.latentDiagnostics\(\) draws/],
+    "distances of robustPls()": [() => pw.plots.distances(robust, cal), /RobustPLS has robust distances/],
+    "a map of a kernel PCA": [() => outlierMap(alone.kernelPca, cal), /kernelPca\(\) has none/],
+    "Cook's distance of a rotated pls()": [() => pw.plots.distances(turned.pls, cal, { statistic: "cooks" }), /^UNSUPPORTED_MODEL: .*a rotated pls\(\) has none: give the model as it was before the rotation, model\.base/],
+    "the influence on a rotated pcr()": [() => pw.plots.regressionInfluence(turned.pcr, cal), /a rotated pcr\(\) has none: give .*model\.base/],
+    "a triage of a rotated plsda()": [() => pw.plots.outlierTriage(turned.plsda, kinds), /a rotated plsda\(\) has none\. /],
+    "the inner relation of a rotated pls()": [() => pw.plots.innerRelation(turned.pls, cal), /a rotated pls\(\) has none: give .*model\.base/],
+    "the path of a rotated pls()": [() => pw.plots.latentDiagnostics(turned.pls, cal), /have no such order/],
+    "class distances of a rotated plsda()": [() => pw.plots.classScores(turned.plsda, kinds), /model\.base/],
+    "predicted numbers of a rotated plsda()": [() => pw.plots.predicted(turned.plsda, kinds), /a rotated plsda\(\) predicts classes/],
+    "a rotated PCA that is not fitted": [() => scores(pw.rotatedPca({ numComponents: 2 }), cal), /^NOT_FITTED/],
+  };
+  const missed = [];
+  for (const [what, [call, told]] of Object.entries(refusals)) if (!told.test(await refusal(call))) missed.push(`${what}: ${await refusal(call)}`);
+  is(`${Object.keys(refusals).length} calls are refused, each with its reason`, missed, []);
+  check("no refusal calls a fitted model unfitted", !(await Promise.all(Object.values(refusals).slice(0, -1).map(([call]) => refusal(call)))).some((said) => said.startsWith("NOT_FITTED")));
+}
+
+console.log("\ncolorMode\n");
+{
+  // A designed study: six levels are whole numbers.
+  const levels = cal.ids.map((_, i) => 5 * (i % 6));
+  const model = await pw.pipeline(pw.pls({ components: 2 })).fit(cal);
+  const pca = await pw.pca({ numComponents: 2 }).fit(cal);
+  const draws = {
+    spectra: (o) => spectra(cal, o), scores: (o) => scores(model, cal, o), predicted: (o) => pw.plots.predicted(model, cal, o), residuals: (o) => pw.plots.residuals(model, cal, o),
+    blandAltman: (o) => pw.plots.blandAltman(model, cal, o), innerRelation: (o) => pw.plots.innerRelation(model, cal, o), outlierMap: (o) => outlierMap(model, cal, o), distances: (o) => pw.plots.distances(model, cal, o),
+    biplot: (o) => pw.plots.biplot(pca, cal, o), preprocessing: (o) => pw.plots.preprocessing(model, cal, o), embedding: (o) => pw.plots.embedding({ X: pca.scores, rows: cal.rows, cols: 2, ids: cal.ids }, cal, o),
+  };
+  const wrong = [];
+  for (const [name, draw] of Object.entries(draws)) {
+    const [auto, scale, groups] = [await draw({ colorBy: levels }), await draw({ colorBy: levels, colorMode: "continuous" }), await draw({ colorBy: cal.y, colorMode: "categorical" })];
+    for (const [what, figure] of Object.entries({ auto, scale, groups })) sound(`${name}, ${what}`, figure);
+    if (labels(auto).filter((label) => /^\d+( \(|$)/.test(label)).length !== 6 || auto.panels.some((panel) => panel.scale)) wrong.push(`${name}: six levels are no groups`);
+    const domain = scale.panels.find((panel) => panel.scale)?.scale.domain;
+    if (JSON.stringify(domain) !== "[0,25]" || labels(scale).some((label) => /^\d+( \(|$)/.test(label))) wrong.push(`${name}: no scale: ${JSON.stringify(domain)}`);
+    if (groups.panels.some((panel) => panel.scale) || !labels(groups).some((label) => /^Other \(\d+ groups\)/.test(label))) wrong.push(`${name}: the reference values are no groups`);
+    for (const [options, told] of [[{ colorBy: "role", colorMode: "continuous" }, /^INVALID_OPTION: colorMode: "continuous" .*Role is text\. \(patworks:plotting:InvalidColors\)/], [{ colorMode: "groups" }, /^INVALID_OPTION: colorMode .*"categorical" \(groups\); got "groups"/]]) if (!told.test(await refusal(() => draw(options)))) wrong.push(`${name}: ${await refusal(() => draw(options))}`);
+  }
+  is(`${Object.keys(draws).length} figures: whole numbers of six levels are groups, with colorMode "continuous" a scale; with "categorical" any number is a group; text has no scale`, wrong, []);
+  const timed = cal.withSamples([{ name: "Taken", values: cal.ids.map((_, i) => new Date(Date.UTC(2026, 0, 3 - (i % 3)))), type: "time" }]);
+  is("times as groups, the first first", labels(await spectra(timed, { colorBy: "Taken", colorMode: "categorical" })).map((label) => label.slice(0, 10)), ["2026-01-01", "2026-01-02", "2026-01-03"]);
+}
+
 // ------------------------------------------------------ what a caller changes
 
 const ofBeer = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
@@ -4993,12 +5208,6 @@ const repeated = await pw.assessSpectralPrecision(Array.from({ length: 16 }, (_,
     if (JSON.stringify(await call()) !== left || held() !== before) reached.push(what);
   }
   is(`a script that changes everything in a figure changes no later one, no model and no data, ${Object.keys(calls).length} calls`, reached, []);
-}
-{
-  // An option of PATworks' plots with a class of their own that is not here: refused by name, and named where the documentation says what is missing.
-  const said = [await refusal(() => pw.plots.spectra(cal, { colorMode: "continuous" })), await refusal(() => pw.plots.scores(ofBeer, cal, { colorMode: "continuous" })), await refusal(() => pw.plots.predicted(ofBeer, cal, { colorMode: "continuous" }))];
-  const rows = text("docs/PORTING.md").split("\n").filter((line) => /\| `?(plotting\.)?(SpectraPlot|ScoresPlot|PredictedVsActualPlot)\b/.test(line));
-  is("ColorMode is refused by name, and docs/PORTING.md says that it is missing", [said.every((line) => /colorMode/.test(line)), rows.length, rows.filter((line) => line.includes("ColorMode")).length], [true, 3, 3]);
 }
 {
   /** The figure of a call whose data and options change right after it, and of one left alone. */
