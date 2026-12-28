@@ -29,6 +29,14 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
               and the mean of the splits' RMSE; the predictions of the lowest
               pooled RMSE; and of each one or two windows together the lowest
               pooled RMSE and the lowest weighted one
+  genetic     searchGenetic and fillPopulation of multiIntervalPLSSearch.m
+              written from the .m file, on NumPy's RandomState (the generator
+              of MATLAB's mt19937ar stream): rand its doubles, randi one of
+              them scaled, and randperm(n, k) the first k places of n of them
+              in ascending order, which is not known to be MATLAB's. The
+              combinations in the order in which they were scored, for
+              PATworks' test data cut to windows of one variable and for the
+              data above on the five times 5 folds.
   classifierGrids  GridSearchCV again, on the same lists, for the three
               classifiers below, each with four settings (settings): the mean
               over the splits of the accuracy and of the balanced accuracy
@@ -64,7 +72,9 @@ tools/check_searches.mjs. Data: tools/fixtures/contract_data.json (36 rows of
               and scikit-learn's accuracy (of every split and pooled), balanced
               accuracy and Matthews correlation (pooled) of these labels.
 """
+import itertools
 import json
+import math
 import pathlib
 import warnings
 
@@ -234,6 +244,99 @@ def intervals(splits, width=10, components=(1, 2, 3)):
     return {"width": width, "components": list(components), "rows": rows, "predictions": best[1].tolist(), "subsets": together}
 
 
+def genetic(score, count, least, most, budget=200, size=12, generations=8, mutation=None, seed=2300, maximize=False):
+    """Every combination of `count` windows that the search scores, in order, and whether the budget stopped it."""
+    stream = np.random.RandomState(seed or 5489)
+    draw = stream.random_sample
+    places = lambda n, k: np.argsort(draw(n), kind="stable")[:k]
+    whole = lambda low, high: low + int(draw() * (high - low + 1))
+    if mutation is None:
+        mutation = 1 / count
+    size = min(size, budget, sum(math.comb(count, k) for k in range(least, most + 1)))
+    scored = {}  # (in the order of insertion)
+
+    def drawn():
+        return places(count, whole(least, most))
+
+    def child(parents):
+        a, b = (np.isin(np.arange(count), parents[whole(0, len(parents) - 1)]) for _ in range(2))
+        mask = np.where(draw(count) > 0.5, b, a) ^ (draw(count) < mutation)
+        kept, others = np.flatnonzero(mask), np.flatnonzero(~mask)
+        if len(kept) > most:
+            kept = kept[places(len(kept), most)]
+        if len(kept) < least:
+            kept = np.append(kept, others[places(len(others), least - len(kept))])
+        return kept
+
+    def population(start, wanted, make):
+        found = list(start)
+        for _ in range(max(100, 40 * wanted)):
+            if len(found) >= wanted:
+                break
+            one = tuple(sorted(int(w) for w in make()))
+            if one not in scored and one not in found:
+                found.append(one)
+        return found
+
+    def evaluate(found):
+        for one in found:
+            scored[one] = score(one)
+
+    evaluate(population([(int(w),) for w in places(count, min(count, size))] if least == 1 else [], size, drawn))
+    for _ in range(generations - 1):
+        if len(scored) >= budget:
+            return scored, True
+        best = sorted(scored, key=lambda one: -scored[one] if maximize else scored[one])  # (stable: the earlier first)
+        parents = best[: math.ceil(len(best) / 2)]
+        found = population([], min(size, budget - len(scored)), lambda: child(parents))
+        if not found:
+            break
+        evaluate(found)
+    return scored, False
+
+
+def genetic_cases():
+    """The runs of `genetic` on two sets of data, and the best of all combinations."""
+    rows = np.arange(1, 43)
+    wave = np.cos(np.pi * (rows[:, None] - 0.5) * np.arange(1, 13) / 42)
+    level = 4 * wave[:, 0] - 3 * wave[:, 8] + 0.002 * np.sin(rows)
+    thirds = [(np.flatnonzero(rows % 3 != k), np.flatnonzero(rows % 3 == k)) for k in range(3)]
+
+    def scorer(X, y, splits, width, components, metric):
+        order = np.concatenate([test for _, test in splits])
+        known = {}
+
+        def score(windows):
+            if windows not in known:
+                cols = np.concatenate([np.arange(w * width, (w + 1) * width) for w in windows])
+                fits = [pls1(X[np.ix_(train, cols)], y[train], min(components, len(cols))) for train, _ in splits]
+                pools = [np.concatenate([(X[np.ix_(test, cols)] - fit[a][1]) @ fit[a][0] + fit[a][2] for fit, (_, test) in zip(fits, splits)]) for a in range(len(fits[0]))]
+                known[windows] = (min if metric is rmse else max)(metric(y[order], pool) for pool in pools)
+            return known[windows]
+
+        return score
+
+    waves = scorer(wave, level, thirds, 1, 2, rmse)
+    study = {metric: scorer(X, Y, designs()["repeats"], 4, 3, metric) for metric in (rmse, r2)}
+    runs = [("wave", {"searchSeed": seed}) for seed in (0, 1, 2, 3, 91, 2300, 4294967295)] + [
+        ("wave", {"mutationProbability": 0}),
+        ("wave", {"mutationProbability": 1, "minIntervals": 2, "maxIntervals": 5}),
+        ("wave", {"minIntervals": 3, "maxIntervals": 3, "numGenerations": 1}),
+        ("study", {"minIntervals": 2, "maxIntervals": 4, "maxCandidates": 45, "searchSeed": 5}),
+        ("study", {"scoring": "r2", "maxIntervals": 5, "populationSize": 7, "numGenerations": 5, "mutationProbability": 0.3, "searchSeed": 7}),
+    ]
+    out = []
+    for name, options in runs:
+        o = {"minIntervals": 1, "maxIntervals": 3, "maxCandidates": 200, "populationSize": 12, "numGenerations": 8, "mutationProbability": None, "searchSeed": 2300, **options}
+        higher = o.get("scoring") == "r2"
+        score = waves if name == "wave" else study[r2 if higher else rmse]
+        found, truncated = genetic(score, 12 if name == "wave" else 10, o["minIntervals"], o["maxIntervals"], o["maxCandidates"], o["populationSize"], o["numGenerations"], o["mutationProbability"], o["searchSeed"], higher)
+        out.append({"data": name, "options": options, "intervals": [list(one) for one in found], "scores": list(found.values()), "truncated": truncated})
+    every = [one for k in (1, 2, 3) for one in itertools.combinations(range(12), k)]
+    best = min(every, key=waves)
+    return {"wave": {"width": 1, "components": [1, 2]}, "study": {"width": 4, "components": [1, 2, 3]}, "runs": out, "exhaustive": {"count": len(every), "intervals": list(best), "score": waves(best)}}
+
+
 def nested(how, settings, splits, inner):
     """GridSearchCV inside the training rows of each of `splits`, on `inner(count)`, lists of places among them."""
     seen = Y if how == "pls" else CLASSES
@@ -329,6 +432,7 @@ def main():
         print(f"{name}: {len(splits)} splits; formulas and scikit-learn differ by {apart:.1e}")
         out["designs"][name] = entry
     out["settings"] = SETTINGS
+    out["genetic"] = genetic_cases()
     in_time = np.random.default_rng(24).permutation(N)
     outer = windows(in_time, 18, 6, 3)
     out["inTime"] = {

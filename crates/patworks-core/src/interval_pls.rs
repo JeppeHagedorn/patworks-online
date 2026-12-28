@@ -31,15 +31,19 @@
 //! `SampleWeights` every score is weighted. `Groups` for the split is checked
 //! in the JavaScript layer.
 //!
-//! Not ported: `Strategy="genetic"` (it needs MATLAB's `randperm` stream),
-//! callback scoring, parallel execution, `Seed` (no recipe here draws random
-//! numbers), and PLS options other than `Scale`. Indices (windows, features)
-//! are 0-based.
+//! `Strategy="genetic"` draws from the `mt19937ar` stream of its seed, other
+//! subsets than MATLAB's `randperm(stream, n, k)` for the same seed.
+//!
+//! Not ported: callback scoring, parallel execution, `Seed` of the recipes (no
+//! recipe here draws random numbers), and PLS options other than `Scale`.
+//! Indices (windows, features) are 0-based.
 
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::metrics::{definition, evaluate};
+use crate::mt19937::Mt19937;
 use crate::pls::Pls;
+use crate::sampling::random_subset;
 use crate::search::Folds;
 use crate::supervised_pipeline::{check_groups, Chain, SplitChain};
 
@@ -1101,6 +1105,7 @@ pub enum Strategy {
     Forward,
     Backward,
     Exhaustive,
+    Genetic,
 }
 
 impl Strategy {
@@ -1109,10 +1114,7 @@ impl Strategy {
             "forward" => Ok(Strategy::Forward),
             "backward" => Ok(Strategy::Backward),
             "exhaustive" => Ok(Strategy::Exhaustive),
-            "genetic" => Err(Error::new(
-                "patworks:modelSelection:NotPorted",
-                "Strategy \"genetic\" is not ported: it draws from MATLAB's randperm stream, which this port cannot reproduce. Use \"forward\", \"backward\" or \"exhaustive\".",
-            )),
+            "genetic" => Ok(Strategy::Genetic),
             _ => Err(Error::new(
                 "MATLAB:validators:mustBeMember",
                 format!("Strategy must be \"forward\", \"backward\", \"exhaustive\" or \"genetic\"; got \"{text}\"."),
@@ -1125,6 +1127,7 @@ impl Strategy {
             Strategy::Forward => "forward",
             Strategy::Backward => "backward",
             Strategy::Exhaustive => "exhaustive",
+            Strategy::Genetic => "genetic",
         }
     }
 }
@@ -1139,6 +1142,29 @@ pub struct MultiOptions {
     pub max_candidates: usize,
     pub stop_on_no_improvement: bool,
     pub improvement_tolerance: f64,
+    pub genetic: GeneticOptions,
+}
+
+/// What `Strategy::Genetic` alone reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeneticOptions {
+    /// Combinations per generation, at least 2.
+    pub population_size: usize,
+    pub num_generations: usize,
+    /// Chance to flip each window; default `1 / number of nonempty windows`.
+    pub mutation_probability: Option<f64>,
+    pub seed: u32,
+}
+
+impl Default for GeneticOptions {
+    fn default() -> Self {
+        GeneticOptions {
+            population_size: 12,
+            num_generations: 8,
+            mutation_probability: None,
+            seed: 2300,
+        }
+    }
 }
 
 impl Default for MultiOptions {
@@ -1150,6 +1176,7 @@ impl Default for MultiOptions {
             max_candidates: 200,
             stop_on_no_improvement: true,
             improvement_tolerance: 1e-12,
+            genetic: GeneticOptions::default(),
         }
     }
 }
@@ -1405,10 +1432,136 @@ impl MultiState<'_> {
         }
         chosen
     }
+
+    /// `searchGenetic`: a random first generation, then children of the better
+    /// half of every combination that passed. MATLAB's `randperm(stream, n, k)`
+    /// is [`random_subset`] here, so the draws are others than MATLAB's.
+    fn search_genetic(&mut self, usable: &[usize], options: &GeneticOptions) -> Result<()> {
+        let n = usable.len();
+        let mutation = options.mutation_probability.unwrap_or(1.0 / n as f64);
+        if !(0.0..=1.0).contains(&mutation) {
+            return Err(Error::new(
+                "patworks:modelSelection:IntervalMutation",
+                "MutationProbability must lie between zero and one.",
+            ));
+        }
+        let mut stream = Mt19937::matlab(options.seed);
+        let population = (options.population_size.min(self.budget) as f64)
+            .min(count_combinations(n, self.min, self.max)) as usize;
+        let mut candidates: Vec<Vec<usize>> = Vec::new();
+        if self.min == 1 {
+            let order = random_subset(&mut stream, n, n.min(population));
+            candidates.extend(order.into_iter().map(|w| vec![usable[w]]));
+        }
+        self.fill(
+            &mut candidates,
+            population,
+            &[],
+            mutation,
+            usable,
+            &mut stream,
+        );
+        self.evaluate(&candidates, 1)?;
+        for generation in 2..=options.num_generations {
+            if self.records.len() >= self.budget {
+                self.truncated = true;
+                break;
+            }
+            let passed: Vec<usize> = (0..self.records.len())
+                .filter(|&k| self.records[k].passed)
+                .collect();
+            if passed.is_empty() {
+                break;
+            }
+            let sign = match self.direction {
+                Direction::Minimize => 1.0,
+                Direction::Maximize => -1.0,
+            };
+            let values: Vec<f64> = passed
+                .iter()
+                .map(|&k| sign * self.records[k].best_score)
+                .collect();
+            let elite: Vec<usize> = crate::sort::order_by_f64_keys(&values)
+                .into_iter()
+                .take(passed.len().div_ceil(2))
+                .map(|k| passed[k])
+                .collect();
+            let count = population.min(self.budget - self.records.len());
+            let mut candidates = Vec::new();
+            self.fill(
+                &mut candidates,
+                count,
+                &elite,
+                mutation,
+                usable,
+                &mut stream,
+            );
+            if candidates.is_empty() {
+                break;
+            }
+            self.evaluate(&candidates, generation)?;
+        }
+        Ok(())
+    }
+
+    /// `fillPopulation`: draw until there are `count` combinations that are
+    /// neither known nor among `candidates`, in at most max(100, 40 `count`)
+    /// attempts.
+    fn fill(
+        &self,
+        candidates: &mut Vec<Vec<usize>>,
+        count: usize,
+        elite: &[usize],
+        mutation: f64,
+        usable: &[usize],
+        stream: &mut Mt19937,
+    ) {
+        let n = usable.len();
+        let mut attempts = 100.max(count.saturating_mul(40));
+        while candidates.len() < count && attempts > 0 {
+            attempts -= 1;
+            let mut selected = if elite.is_empty() {
+                let size = self.min - 1 + stream.randi(self.max - self.min + 1);
+                random_subset(stream, n, size)
+            } else {
+                let mut parent = || &self.records[elite[stream.randi(elite.len()) - 1]].intervals;
+                let (a, b) = (parent(), parent());
+                let crossover: Vec<bool> = (0..n).map(|_| stream.rand() > 0.5).collect();
+                let mut mask: Vec<bool> = usable
+                    .iter()
+                    .zip(crossover)
+                    .map(|(w, other)| if other { b } else { a }.contains(w))
+                    .collect();
+                for kept in &mut mask {
+                    *kept ^= stream.rand() < mutation;
+                }
+                let (mut selected, rest): (Vec<usize>, Vec<usize>) = (0..n).partition(|&w| mask[w]);
+                if selected.len() > self.max {
+                    selected = random_subset(stream, selected.len(), self.max)
+                        .into_iter()
+                        .map(|k| selected[k])
+                        .collect();
+                }
+                if selected.len() < self.min {
+                    let need = self.min - selected.len();
+                    selected.extend(
+                        random_subset(stream, rest.len(), need)
+                            .into_iter()
+                            .map(|k| rest[k]),
+                    );
+                }
+                selected
+            };
+            crate::sort::sort_usize(&mut selected);
+            let set: Vec<usize> = selected.into_iter().map(|w| usable[w]).collect();
+            if !candidates.contains(&set) && self.records.iter().all(|r| r.intervals != set) {
+                candidates.push(set);
+            }
+        }
+    }
 }
 
-/// Port of `multiIntervalPLSSearch` on the folds or splits `held`, strategies
-/// "forward", "backward" and "exhaustive".
+/// Port of `multiIntervalPLSSearch` on the folds or splits `held`.
 #[allow(clippy::too_many_arguments)]
 pub fn multi_interval_pls_search(
     x: &Mat,
@@ -1434,6 +1587,12 @@ pub fn multi_interval_pls_search(
         return Err(Error::new(
             "MATLAB:validators:mustBePositive",
             "MinIntervals and MaxCandidates must be positive whole numbers.",
+        ));
+    }
+    if multi.genetic.population_size < 2 || multi.genetic.num_generations < 1 {
+        return Err(Error::new(
+            "MATLAB:validators:mustBePositive",
+            "PopulationSize must be at least 2 and NumGenerations at least 1.",
         ));
     }
     let p = x.cols;
@@ -1467,6 +1626,7 @@ pub fn multi_interval_pls_search(
         Strategy::Backward => {
             1.0 + ((maximum + 1)..=n_windows).map(|v| v as f64).sum::<f64>() > budget as f64
         }
+        Strategy::Genetic => false,
     };
     if over {
         return Err(Error::new(
@@ -1578,6 +1738,7 @@ pub fn multi_interval_pls_search(
                 }
             }
         }
+        Strategy::Genetic => state.search_genetic(&usable, &multi.genetic)?,
     }
     let all: Vec<usize> = (0..state.records.len()).collect();
     let Some(chosen) = state.select(&all, true) else {

@@ -1335,6 +1335,41 @@ console.log("\nThe interval searches on splits\n");
     }
   }
 
+  // The genetic search: PATworks' test, and the .m file written out in NumPy.
+  {
+    const { X, y, foldIds, options, atMost } = t.genetic;
+    const wave = small(X, { y: Float64Array.from(y) });
+    const run = (more = {}, data = wave) => pw.multiIntervalPLSSearch(data, { ...options, foldIds, ...more });
+    const [first, second] = [await run(), await run()];
+    check("genetic: twice the same, within its limits", textOf(first) === textOf(second) && first.evaluatedCandidates <= atMost.evaluated && first.selectedIntervals.length <= atMost.windows && first.strategy === "genetic" && first.searchSeed === 91);
+    const all = await run({ strategy: "exhaustive", populationSize: undefined, numGenerations: undefined, searchSeed: undefined });
+    check("... all six combinations tried: the choice of the exhaustive search", first.evaluatedCandidates === 6 && first.searchTruncated && alike(first.selectedIntervals, all.selectedIntervals) && Object.is(first.bestScore, all.bestScore) && all.searchSeed === undefined);
+    const { runs, exhaustive, ...settings } = reference.genetic;
+    const data = { wave: [wave, { foldIds }], study: [study, { splits: DESIGNS.repeats }] };
+    for (const { data: name, options: more, intervals, scores, truncated } of runs) {
+      const found = await pw.multiIntervalPLSSearch(data[name][0], { ...settings[name], ...data[name][1], strategy: "genetic", ...more, refit: false });
+      const label = `genetic, ${name}, ${JSON.stringify(more).replace(/["{}]/g, "")}`;
+      check(`${label}: ${intervals.length} combinations in NumPy's order`, JSON.stringify(found.subsets.map((s) => s.intervals)) === JSON.stringify(intervals) && found.searchTruncated === truncated && found.maxCandidates >= intervals.length);
+      within("... and their scores", apart(found.subsets.map((s) => s.score), scores), 1e-11);
+      const best = scores.indexOf((more.scoring ? Math.max : Math.min)(...scores));
+      check("... and the choice", alike(found.selectedIntervals, intervals[best]));
+    }
+    const every = await pw.multiIntervalPLSSearch(wave, { ...settings.wave, foldIds, strategy: "exhaustive", maxCandidates: 300, refit: false });
+    check(`with seed 2300 a third of ${exhaustive.count} combinations are enough to find the best`, every.evaluatedCandidates === exhaustive.count && alike(every.selectedIntervals, exhaustive.intervals) && alike((await pw.multiIntervalPLSSearch(wave, { ...settings.wave, foldIds, strategy: "genetic", refit: false })).selectedIntervals, exhaustive.intervals));
+    const refused = {
+      "a chance above 1": [{ mutationProbability: 1.5 }, "INVALID_OPTION patworks:modelSelection:IntervalMutation: "],
+      "a population of one": [{ populationSize: 1 }, "INVALID_OPTION "],
+      "no generation": [{ numGenerations: 0 }, "INVALID_OPTION "],
+      "a seed below 0": [{ searchSeed: -1 }, "INVALID_OPTION "],
+      "the seed of the folds beside fold ids": [{ seed: 91 }, "INVALID_SPLIT : seed deals the folds"],
+      "its options with another strategy": [{ strategy: undefined }, 'INVALID_OPTION : populationSize is an option of strategy "genetic" alone; this search is "forward".'],
+    };
+    for (const [name, [more, words]] of Object.entries(refused)) {
+      const said = await refusal(() => run(more));
+      check(`genetic, ${name}: refused`, said.startsWith(words), said);
+    }
+  }
+
   // One window as wide as the spectrum is the pipeline without it.
   await onSplits(async ([template], data, options) => {
     const steps = template.steps.slice(0, -1);

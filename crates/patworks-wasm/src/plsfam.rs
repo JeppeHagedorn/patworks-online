@@ -559,6 +559,7 @@ pub fn multi_interval_pls_search(
     };
     let input = search_input(x, y, rows, cols, axis, units, fold_ids, splits)?;
     let multi = (|| {
+        let genetic = ipls::GeneticOptions::default();
         Ok(MultiOptions {
             strategy: Strategy::parse(&o.text("strategy", "forward")?)?,
             min_intervals: o.whole("minIntervals", 1)?.unwrap_or(1),
@@ -566,6 +567,17 @@ pub fn multi_interval_pls_search(
             max_candidates: o.whole("maxCandidates", 1)?.unwrap_or(200),
             stop_on_no_improvement: o.flag("stopOnNoImprovement", true)?,
             improvement_tolerance: o.number("improvementTolerance")?.unwrap_or(1e-12),
+            genetic: ipls::GeneticOptions {
+                population_size: o
+                    .whole("populationSize", 2)?
+                    .unwrap_or(genetic.population_size),
+                num_generations: o
+                    .whole("numGenerations", 1)?
+                    .unwrap_or(genetic.num_generations),
+                mutation_probability: o.number("mutationProbability")?,
+                // (checked in refits.js: `whole` stops below 2^32 - 1)
+                seed: o.number("searchSeed")?.map_or(genetic.seed, |v| v as u32),
+            },
         })
     })()
     .map_err(js_error)?;

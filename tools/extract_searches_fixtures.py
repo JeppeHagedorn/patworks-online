@@ -44,6 +44,8 @@ Sources in the PATworks repository (tests/):
   IntervalImputedAggregationTest.m  the interval searches on leave-one-out,
                          by pooled R2, and on folds given by name, which may
                          not cut a specimen.
+  MultiIntervalSearchTest.m  the genetic search: the same twice, and within its
+                         limits.
   ParallelPathSearchTest.m  splits that overlap and leave rows out. (The test
                          gives them to plsPathSearch: its counts are used.)
   PairedModelComparisonTest.m  a nested validation and a cross-validation on
@@ -143,7 +145,9 @@ def nested(root):
 def interval_searches(root):
     """The tests of the interval searches on leave-one-out and on folds by name."""
     name, t = "IntervalImputedAggregationTest.m", np.arange(1, 13)
-    other = "ParallelPathSearchTest.m"
+    other, several = "ParallelPathSearchTest.m", "MultiIntervalSearchTest.m"
+    rows = np.arange(1, 43)
+    wave = np.cos(np.pi * (rows[:, None] - 0.5) * np.arange(1, 13) / 42)
     return {
         "data": {
             "source": pin(root, name, "function [X,y] = data()", "t = (1:12).';", "X = [t,cos(2*t),sin(t),mod(t,3)];", "y = t+2*sin(t);"),
@@ -160,6 +164,17 @@ def interval_searches(root):
             "source": pin(root, name, "function allEntryPointsRejectSpecimenLeakageAndAcceptTextFolds", 'groups = repelem(["A";"B";"C"],4);', 'bad = repmat(["one";"two"],6,1);', "intervalPLSSearch(X,y,Width=2, ...", "Components=1,FoldIDs=folds,Groups=groups,NJobs=1), ...",
                           "testCase.verifyError(@() evaluate(bad),'patworks:modelSelection:GroupLeakage');", 'testCase.verifyEqual(result.Aggregation,"pooled");', "testCase.verifyEqual(cv.Score,sqrt(mean(residual.^2)),AbsTol=1e-12);"),
             "groups": np.repeat(["A", "B", "C"], 4).tolist(), "bad": ["one", "two"] * 6, "width": 2, "components": [1], "error": "patworks:modelSelection:GroupLeakage", "within": 1e-12,
+        },
+        "genetic": {
+            "source": [
+                pin(root, several, "function geneticSearchIsBoundedAndReproducible", "Components=1:2,FoldIDs=folds,Strategy='genetic',MaxIntervals=2, ...", "MaxCandidates=6,PopulationSize=4,NumGenerations=3,Seed=91);",
+                    "testCase.verifyEqual(first.SelectedIndices,second.SelectedIndices);", "testCase.verifyEqual(first.BestScore,second.BestScore);", "testCase.verifyLessThanOrEqual(first.EvaluatedCandidates,6);",
+                    "testCase.verifyLessThanOrEqual(numel(first.SelectedIntervalIndices),2);"),
+                pin(root, several, "function [X,y,folds]=fixture()", "rows=(1:42).'; X=cos(pi*(rows-.5)*(1:12)/42);", "y=4*X(:,1)-3*X(:,9)+.002*sin(rows);", "folds=mod((1:42).',3)+1;"),
+            ],
+            "X": wave.tolist(), "y": (4 * wave[:, 0] - 3 * wave[:, 8] + 0.002 * np.sin(rows)).tolist(), "foldIds": (rows % 3 + 1).tolist(),
+            "options": {"width": 4, "components": [1, 2], "strategy": "genetic", "maxIntervals": 2, "maxCandidates": 6, "populationSize": 4, "numGenerations": 3, "searchSeed": 91},
+            "atMost": {"evaluated": 6, "windows": 2},
         },
         "partial": {
             "source": pin(root, other, "function repeatedPartialFoldsKeepPredictionCoverage", "splits=struct('TrainIndices',{(1:24).',(1:30).'},'TestIndices',{(25:36).',(31:42).'});", "testCase.verifyEmpty(actual.BestCV.OutOfFoldPredictions);"),

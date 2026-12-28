@@ -302,7 +302,7 @@ for (const c of upstream.interval) {
     }
   }
 }
-typed('strategy "genetic": NOT_PORTED', await expectError("NOT_PORTED", () => pw.multiIntervalPLSSearch(cal, { width: 100, strategy: "genetic" })));
+typed("an unknown strategy: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.multiIntervalPLSSearch(cal, { width: 100, strategy: "random" })));
 typed("physicalIntervals and width: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.intervalPLSSearch(cal, { width: 100, physicalIntervals: [[1100, 1300]] })));
 typed("an exhaustive search over budget: BUDGET_EXCEEDED", await expectError("BUDGET_EXCEEDED", () => pw.multiIntervalPLSSearch(cal, { width: 50, strategy: "exhaustive", maxIntervals: 3 })));
 typed("a selector inside a search recipe: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.intervalPLSSearch(cal, { width: 100, steps: [pw.foldPLSSelector()] })));

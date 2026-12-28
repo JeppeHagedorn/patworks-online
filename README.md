@@ -1938,7 +1938,7 @@ const ipls = await pw.intervalPLSSearch(cal, { width: 100, components: lvs, step
 ipls.rmsecv;  // per window, RMSECV with each count in lvs
 ipls.bestInterval; ipls.bestComponents; ipls.selected.axis; ipls.bestEstimator;  // a fitted pipeline
 const multi = await pw.multiIntervalPLSSearch(cal, { width: 100, components: lvs.slice(0, 6), steps: [pw.snv()], maxIntervals: 3 });
-multi.selectedIntervals; multi.subsets;  // strategy "forward" (default), "backward", "exhaustive"
+multi.selectedIntervals; multi.subsets;  // strategy "forward" (default), "backward", "exhaustive", "genetic"
 await pw.intervalPLSSearch(cal, { width: 100, components: lvs, splits: await pw.makeSplits(cal, { numFolds: 5, numRepeats: 5 }) });  // any design
 pw.intervalPLSSelector({ width: 100, strategy: "forward" });  // the same search as a pipeline step
 pw.intervalSteps(cal, { width: [100, 300] });  // one selectFeatures step per window
@@ -2001,7 +2001,12 @@ These port `patworks.regression.BiasCorrectedRegressor` and `correctBias`,
   a time while the score improves by more than `improvementTolerance`,
   10⁻¹²), backward (all windows, one fewer at a time down to `minIntervals`)
   or exhaustive, within `maxCandidates` (200) combinations; within the
-  tolerance fewer windows win. The best score of a search is optimistic after
+  tolerance fewer windows win. `strategy: "genetic"` is for more windows than all
+  combinations can be tried of: `numGenerations` (8) of `populationSize` (12)
+  combinations, the first drawn, the later ones put together of two from the
+  better half of all so far, each window flipped with `mutationProbability`
+  (1 / windows). `searchSeed` (2300) gives the same search every time; it is
+  PATworks' `Seed`, as `seed` deals the folds here. The best score of a search is optimistic after
   choosing among many windows. Both take the folds of `crossValidate`,
   `foldIds` (numbers, which come back as given, or names) or `splits`, any
   design, with the results that `gridSearch` gives for one: every held-out
@@ -2031,7 +2036,10 @@ through the module and the API (`tools/check_plsfam.mjs`). On lists of splits
 (repeats, hold-outs, time windows, own lists), with weights and names of folds:
 the cases of `IntervalImputedAggregationTest`, a NumPy calculation (limit
 10⁻¹¹), and `gridSearch` over `intervalSteps` (10⁻¹²), in
-`tools/check_searches.mjs`.
+`tools/check_searches.mjs`. There too the genetic search: every combination it
+tries, in order, as in the `.m` file written out in NumPy on the same stream (12
+runs, seven seeds). Of 298 combinations of up to 3 of 12 windows it tries 96, and
+six of the seven seeds find the best; the seventh is 0.6 % above it.
 
 Cost: a search costs one PLS fit per window (or combination), recipe and
 fold, on training rows × window width; row-wise preprocessing (SNV,
@@ -11646,10 +11654,12 @@ identifiers. Indices and fold numbers are 0-based.
 - **Interval PLS searches** fit every fold with the exact IKPLS fit;
   PATworks' batched PLS1 engines (fold Gram matrices, which agree with the
   exact fits to about 10⁻¹² and which PATworks uses only where its cost model
-  predicts a gain) are not ported. No
-  `Strategy="genetic"` (it draws from MATLAB's `randperm` stream:
-  `NOT_PORTED`), callback scoring (refused; until wave 12 a function was
-  passed over and the RMSE taken), `Seed` (no step here draws
+  predicts a gain) are not ported. `Strategy="genetic"` follows PATworks step
+  for step on MATLAB's `mt19937ar` stream, but MATLAB's `randperm(stream, n, k)`
+  is not known here: a seed gives other combinations than in MATLAB. Its options
+  are refused with another strategy, where PATworks passes them over. No
+  callback scoring (refused; until wave 12 a function was
+  passed over and the RMSE taken), `Seed` for the steps (none here draws
   random numbers), `NJobs`, PLS options other than `Scale`, `Work` and
   `Execution` reports. A list of splits whose fitted rows would hold more than
   2²⁴ values is refused (`BUDGET_EXCEEDED`; PATworks has no limit). Without

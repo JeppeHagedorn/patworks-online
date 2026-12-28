@@ -12909,7 +12909,6 @@ function plsFamilyError(error, fallback, dataset) {
       "patworks:modelSelection:NoSuccessfulCandidates": "SEARCH_FAILED",
       "patworks:modelSelection:IntervalBudget": "BUDGET_EXCEEDED",
       "patworks:modelSelection:SplitBudget": "BUDGET_EXCEEDED",
-      "patworks:modelSelection:NotPorted": "NOT_PORTED",
       "patworks:regression:BiasDegenerateSlope": "DEGENERATE_SLOPE",
       "patworks:regression:BiasOverflow": "NON_FINITE_OUTPUT",
       "patworks:regression:BiasResponses": "SHAPE_MISMATCH",

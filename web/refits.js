@@ -518,6 +518,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
     ...SPLIT_KEYS, "splits", "groups", "weights", "sampleWeights",
   ];
   const MULTI_OPTIONS = ["strategy", "minIntervals", "maxIntervals", "maxCandidates", "stopOnNoImprovement", "improvementTolerance"];
+  const GENETIC_OPTIONS = ["populationSize", "numGenerations", "mutationProbability", "searchSeed"];
 
   /**
    * The rows that an interval search holds out, as searchPlan gives them.
@@ -730,10 +731,15 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    * (default: the best window, then add one at a time while the score improves
    * by more than improvementTolerance, 1e-12; stopOnNoImprovement: false goes
    * on to maxIntervals), "backward" (all windows, removing one at a time) or
-   * "exhaustive" (every combination). maxCandidates (200) bounds the
-   * combinations evaluated; a first stage over it is BUDGET_EXCEEDED. Within
-   * the tolerance the combination with fewer windows wins. "genetic" is not
-   * ported (NOT_PORTED).
+   * "exhaustive" (every combination) or "genetic": numGenerations (8) of
+   * populationSize (12) combinations each, the first drawn, the others put
+   * together of two from the better half of all so far, every window flipped
+   * with mutationProbability (1 / windows). It draws with searchSeed (2300;
+   * PATworks' Seed, since `seed` is that of the folds here): the same
+   * combinations on every run, but others than MATLAB's for that seed.
+   * maxCandidates (200) bounds the combinations evaluated; a first stage over it
+   * is BUDGET_EXCEEDED ("genetic" ends there). Within the tolerance the
+   * combination with fewer windows wins.
    *
    * Returns { selectedIntervals, selected: { columns, axis }, supportMask,
    * bestScore, bestComponents, bestRecipe, subsets: one per evaluated
@@ -744,8 +750,16 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
    */
   function multiIntervalPLSSearch(...args) {
     const run = async (dataset, options = {}) => {
-      const multi = Object.fromEntries(MULTI_OPTIONS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
-      const { out, common, bestCV, row, failed, num, refit, refitted } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
+      const allowed = [...MULTI_OPTIONS, ...GENETIC_OPTIONS];
+      const multi = Object.fromEntries(allowed.filter((k) => options?.[k] !== undefined).map((k) => [k, options[k]]));
+      const genetic = multi.strategy === "genetic";
+      const stray = GENETIC_OPTIONS.find((k) => multi[k] !== undefined);
+      if (stray && !genetic) throw new PatworksError("INVALID_OPTION", `${stray} is an option of strategy "genetic" alone; this search is "${multi.strategy ?? "forward"}".`);
+      if (genetic) multi.searchSeed = wholeNumber(multi.searchSeed ?? 2300, "searchSeed", 0, 4294967295);
+      if (genetic && options.seed !== undefined && (options.foldIds ?? options.splits) !== undefined) {
+        throw new PatworksError("INVALID_SPLIT", "seed deals the folds, and foldIds or splits give them already. The genetic search draws with searchSeed.");
+      }
+      const { out, common, bestCV, row, failed, num, refit, refitted } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...allowed], multi);
       const subsets = out.records.map((r) => ({
         intervals: r.intervals,
         score: num(r.bestScore),
@@ -759,6 +773,7 @@ export function functions({ asPatworksError, callback, callScore, chainPayload, 
       return {
         ...common,
         strategy: out.strategy,
+        ...(genetic ? { searchSeed: multi.searchSeed } : {}),
         minIntervals: out.minIntervals,
         maxIntervals: out.maxIntervals,
         maxCandidates: out.maxCandidates,
