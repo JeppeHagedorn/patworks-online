@@ -574,6 +574,11 @@ console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
       const count = Number(/^\d+/.exec(said)?.[0]);
       check(`${others} spiked beside ${blanks} blanks that differ a little: it warns too`, count >= others && count < Math.max(3, (blanks + others) / 10) && said.includes(count === 1 ? "has a reference value outside" : "have reference values outside") && said.includes(count === 1 ? "If it is right" : "If they are right"), few.warnings.join(" / "));
     }
+    // One reference typed ten times too large looks the same: it is left out, and the warning says first to check it, by name.
+    const typed = await pw.pipeline(pw.selectRange({ start: 1100, end: 1328 }), pw.robustPls({ numComponents: 2 })).fit(withY(cal, cal.y.map((v, i) => (i === 7 ? 10 * v : v))));
+    check("one reference ten times too large: left out, and the warning names it first, to check before models are compared", typed.outliers.includes(cal.ids[7]) && outside(typed).some((w) => new RegExp(`Check (it|them) first \\(${cal.ids[7]}\\b[^)]*\\): a wrong value is rightly left out\\. If `).test(w)), typed.warnings.join(" / "));
+    const many = outside(await robustPls({ numComponents: 2 }).fit(spiked(30, 10, (normal) => 0.01 * normal()))).join();
+    check("... and of many it names five", /Check them first \((?:[^,)]+, ){5}…\): a wrong value/.test(many), many);
     const wrong = await pw.pipeline(pw.selectRange({ start: 1100, end: 1328 }), pw.robustPls({ numComponents: 2 })).fit(withY(cal, cal.y.map((v, i) => (i === 7 ? 1.6 * v : v))));
     check("... but not for one beer whose reference is wrong by a half and is left out", wrong.outliers.includes(cal.ids[7]) && !outside(wrong).length, `${wrong.outliers} / ${wrong.warnings.join(" / ")}`);
     const clean = await pw.pipeline(pw.selectRange({ start: 1100, end: 1328 }), pw.robustPls({ numComponents: 2 })).fit(cal);

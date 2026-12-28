@@ -222,10 +222,12 @@ export function functions({
       const rangeOf = (values) => values.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
       const [low, high] = rangeOf(used);
       const [lowest, highest] = rangeOf(dataset.y);
-      const beyond = dataset.y.reduce((count, v) => count + (v < low || v > high), 0);
+      const past = (i) => Math.max(low - dataset.y[i], dataset.y[i] - high);
+      const outside = [...dataset.ids.keys()].filter((i) => past(i) > 0).sort((a, b) => past(b) - past(a)).map((i) => dataset.ids[i]); // (the farthest first)
+      const beyond = outside.length;
       // (A tenth of the samples; or fewer that lie far out, as spiked ones do beside many blanks. One reference typed ten times too large is no different by its number.)
       const far = high - low < NARROW * (highest - lowest);
-      if (beyond >= Math.max(3, dataset.rows / 10) || far) this.warnings.push(`${beyond} of ${dataset.rows} calibration samples ${beyond === 1 ? "has a reference value" : "have reference values"} outside ${Number(low.toPrecision(6))} to ${Number(high.toPrecision(6))}, the range of the samples that the final regression rests on. If ${beyond === 1 ? "it is" : "they are"} right, the model leaves out an end of the range and may predict badly there: compare with pls() by cross-validation.`);
+      if (beyond >= Math.max(3, dataset.rows / 10) || far) this.warnings.push(`${beyond} of ${dataset.rows} calibration samples ${beyond === 1 ? "has a reference value" : "have reference values"} outside ${Number(low.toPrecision(6))} to ${Number(high.toPrecision(6))}, the range of the samples that the final regression rests on. Check ${beyond === 1 ? "it" : "them"} first (${outside.slice(0, 5).join(", ")}${beyond > 5 ? ", …" : ""}): a wrong value is rightly left out. If ${beyond === 1 ? "it is" : "they are"} right, the model leaves out an end of the range and may predict badly there: compare with pls() by cross-validation.`);
       if (alpha < 1 && this.outliers.length > dataset.rows / 4) this.warnings.push(`${this.outliers.length} of ${dataset.rows} calibration samples lie outside the limits. With few samples, or many components for them, the limits are too narrow for good samples too: compare with alpha 1 and with fewer components.`);
     }
 

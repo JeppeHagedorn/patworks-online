@@ -4960,7 +4960,10 @@ A fit says in its `warnings` when a tenth of the samples or more (at least 3)
 have references beyond the range of those the final regression rests on, or
 fewer that lie far out: when that range is less than a fifth of the range of all,
 as with a few spiked samples beside many blanks. One reference that is ten times
-too large looks the same, and gets the warning too. **It is
+too large looks the same, and usually gets the warning too, though the model left it out
+rightly and predicts well. So the warning names those farthest out, to check their
+references first: a wrong one counts in the cross-validation of both models, and
+comparing them tells little until it is corrected. **It is
 refused when the samples it rests on all have one reference value**, as when
 three quarters are blanks: PATworks goes on and predicts that value for
 everything, or what the rounding makes of it. A larger `alpha` lets more of the
