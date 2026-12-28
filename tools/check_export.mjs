@@ -84,7 +84,13 @@ function several(one, Y, names, units = names.map(() => "")) {
   const { y, responseName, responseUnit, ...rest } = one;
   return new one.constructor({ ...rest, Y: Float64Array.from(Y), responseNames: names, responseUnits: units });
 }
-const make = ({ op, ...options }) => ({ pls: pw.pls, pcr: pw.pcr, mlr: pw.mlr }[op] ?? ((o) => pw.step(op, o)))(options);
+const make = ({ op, ...options }) => ({ pls: pw.pls, pcr: pw.pcr, mlr: pw.mlr, pca: pw.pca }[op] ?? ((o) => pw.step(op, o)))(options);
+/** A pipeline fitted on `cal`, or a PCA, alone or as the last of fitSteps(). */
+const fitOf = (steps, cal) => {
+  const made = steps.map(make);
+  if (steps.at(-1).op !== "pca") return pw.pipeline(...made).fit(cal);
+  return made.length === 1 ? made[0].fit(cal) : pw.fitSteps(made, cal);
+};
 
 // ---- running the generated Python
 
@@ -135,10 +141,11 @@ const fails = (what, files, text) => {
 const same = (a, b) => a.length === b.length && Array.from(a).every((v, i) => v === b[i]);
 /** Predictions and assess() of the generated module against the NumPy reference. */
 function independent(name, source, probes, expected, method = "parametric") {
+  const scores = Array.isArray(expected.predictions[0]);
   const out = call(source, probes.map((r) => [expected.t2 ? "assess" : "predict", list(r)]));
   if (out.some((o) => o.error)) return check(`${name}: the generated Python runs`, false, JSON.stringify(out.find((o) => o.error)));
   const values = out.map((o) => o.value);
-  close(`${name}: Python predictions equal NumPy's`, values.map((v) => (expected.t2 ? v.output[0] : v[0])), expected.predictions);
+  close(`${name}: Python ${scores ? "scores" : "predictions"} equal NumPy's`, values.flatMap((v) => (expected.t2 ? v.output : v)), expected.predictions.flat());
   if (!expected.t2) return;
   for (const key of ["t2", "q", "leverage"]) close(`${name}: Python ${key} equals NumPy's`, values.map((v) => v[key]), expected[key]);
   const limits = expected.limits[method];
@@ -314,7 +321,7 @@ const bundles = {};
 for (const { name, steps, data, probes, domain, limitMethod } of [...raw.cases, { ...raw.beer, data: null, domain: true }]) {
   const cal = data ? dataset(rows(raw[data]), raw.y, raw.axis) : beer.role("calibration");
   const test = data ? rows(raw[probes]) : beer.role("test");
-  const fitted = await pw.pipeline(...steps.map(make)).fit(cal);
+  const fitted = await fitOf(steps, cal);
   const bundle = await pw.exportBundle(fitted, test, { modelID: name, absTol: raw.absTol, relTol: raw.relTol, ...(domain ? { calibration: cal, ...(limitMethod && { limitMethod }) } : {}) });
   bundles[name] = { ...bundle, fitted, cal, test };
   const list_ = data ? test : Array.from({ length: test.rows }, (_, i) => test.X.subarray(i * test.cols, (i + 1) * test.cols));
@@ -331,6 +338,113 @@ for (const { name, steps, data, probes, domain, limitMethod } of [...raw.cases, 
   check("the manifest names the steps and the axis", manifest.Steps.join() === "patworks.preprocessing.MSC,patworks.preprocessing.SavGol,patworks.preprocessing.RangeSelector,patworks.regression.PLS" && manifest.Axis[0] === 900 && manifest.AxisUnit === "nm");
   passes("rawWidth", files, ["PASS reference.tsv (3 rows)"]);
   independent("rawWidth", files["Calibration.py"], probes, reference.cases.rawWidth);
+}
+
+console.log("The scores of a PCA (operation transform)");
+{
+  // RawSpectrumExportTest, the analytical axes, with the whitened PCA of the test itself.
+  const { X, query, t2, q, leverage, flags, absTol } = patworks.axes;
+  const eight = dataset(X);
+  const axes = await pw.pca({ numComponents: 2, whiten: true }).fit(eight);
+  const { files, manifest, report } = await pw.exportBundle(axes, query, { calibration: eight });
+  passes("the analytical axes", files, ["PASS reference.tsv (4 rows)"]);
+  const tsv = files["reference.tsv"].trim().split("\n").slice(4).map((l) => l.split("\t").map(Number));
+  close("the scores are those of transform()", tsv.flatMap((r) => r.slice(3, 5)), (await axes.transform(dataset(query))).scores, absTol, 0);
+  close("T2, Q, leverage and the flags are PATworks'", tsv.flatMap((r) => [...r.slice(5, 8), ...r.slice(-4)]), t2.flatMap((v, i) => [v, q[i], leverage[i], ...flags[i]]), absTol, 0);
+  check("the report and the manifest say transform, two outputs", report.operation === "transform" && manifest.Operation === "transform" && report.numOutputs === 2 && manifest.NumOutputs === 2 && report.alignment === "positional" && report.requiredMetadata.length === 0 && manifest.Steps.join() === "patworks.decomposition.PCA");
+  check("the functions are transform(), transform_many() and assess()", ["def transform(row):", "def transform_many(rows):", "def assess(row):"].every((f) => files["Calibration.py"].includes(f)) && !/predict\(|predict_many/.test(files["Calibration.py"] + files["verify.py"]) && files["README.md"].includes("Call Calibration.transform with 3 finite inputs for 2 outputs.") && files["README.md"].includes("scores of a principal component analysis"));
+  const [a, b] = [await pw.exportBundle(axes, [[1, 0, 0]], { calibration: eight, confidence: 0.9 }), await pw.exportBundle(axes, [[0, 0, 1000]], { calibration: eight, confidence: 0.9 })];
+  check("changing the probes changes neither limits nor source", a.files["Calibration.py"] === b.files["Calibration.py"] && JSON.stringify(a.manifest.Domain) === JSON.stringify(b.manifest.Domain));
+  await refused("a missing training row", () => pw.exportBundle(axes, query, { calibration: eight.take([1, 2, 3, 4, 5, 6, 7]) }), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  await refused("training rows in another order", () => pw.exportBundle(axes, query, { calibration: eight.take([7, 6, 5, 4, 3, 2, 1, 0]) }), "NOT_CALIBRATION", "patworks:diagnostics:InfluenceCalibrationOnly");
+  const plain = await pw.exportModel(axes);
+  check("no limits without calibration", plain.report.domain === null && !plain.source.includes("def assess("));
+  const closed = (await pw.exportModel(axes, { calibration: eight })).report.domain;
+  close("the closed form of both limits (ExportLimitTest)", [closed.t2Limit, closed.qLimit], [patworks.limits.axes.t2, patworks.limits.axes.q], 0, patworks.limits.axes.relTol);
+
+  // ExportLimitTest and PortableExportRuntimeTest: what each rule flags.
+  const L = patworks.limits;
+  const { probes, ...expected } = reference.cases.Limits_pca;
+  const cal = dataset(L.X);
+  const two = await pw.pca({ numComponents: 2 }).fit(cal);
+  for (const limitMethod of ["parametric", "percentile"]) {
+    const bundle = await pw.exportBundle(two, probes, { calibration: cal, limitMethod });
+    passes(`limitRules, ${limitMethod}`, bundle.files, ["PASS reference.tsv (4 rows)"]);
+    independent(`limitRules, ${limitMethod}`, bundle.files["Calibration.py"].replaceAll("def transform", "def predict").replaceAll("[transform(", "[predict("), probes, expected, limitMethod);
+    const out = call(bundle.files["Calibration.py"], probes.map((r) => ["assess", list(r)])).map((o) => o.value);
+    check(`limitRules, ${limitMethod}: PATworks' flags`, JSON.stringify(out.map((o) => [Number(o.t2_flag), Number(o.q_flag)])) === JSON.stringify(L.flags[limitMethod]));
+  }
+  const three = dataset(L.undefined.X);
+  const exact = await pw.pca({ numComponents: 3 }).fit(three);
+  await refused("three components describe three channels exactly", () => pw.exportModel(exact, { calibration: three }), "UNSUPPORTED_MODEL", "patworks:io:ExportLimit");
+  check("... without limits they are exported", (await pw.exportModel(exact)).report.numOutputs === 3);
+  const line = dataset(Array.from({ length: 10 }, (_, i) => [i + 1, 0, 0]));
+  const unresolved = await pw.pca({ numComponents: 2 }).fit(line);
+  await refused("an unresolved component path (RawSpectrumExportTest)", () => pw.exportModel(unresolved, { calibration: line }), "UNSUPPORTED_MODEL", "patworks:io:ExportDomain");
+
+  // ExportMissingDataTest: a PCA whose imputation stopped, and one that ended.
+  const g = patworks.gapped;
+  const gapped = dataset(rows(g.gapped));
+  const stopped = await pw.pca({ numComponents: 2, missingX: "em", maxIterations: 2 }).fit(gapped);
+  await refused("a PCA whose imputation stopped", () => pw.exportModel(stopped), "NONCONVERGED_EM", "patworks:io:NonconvergedEM");
+  const { report: allowed } = await pw.exportModel(stopped, { allowNonconvergedEM: true });
+  check("... or it is allowed, and the report has it", allowed.em.length === 1 && allowed.em[0].model === "patworks.decomposition.PCA" && allowed.em[0].converged === false && allowed.em[0].numIterations === 2 && allowed.em[0].maxIterations === 2 && allowed.em[0].terminationReason === "maximum-iterations" && allowed.em[0].numMissing === gapped.X.filter(Number.isNaN).length && allowed.em[0].lastRelativeChange === stopped.lastRelativeChange, JSON.stringify(allowed.em));
+  const ended = await pw.pca({ numComponents: 2, missingX: "em", maxIterations: 5000 }).fit(gapped);
+  const filled = await pw.exportBundle(ended, rows(g.X).slice(0, 3), { calibration: gapped });
+  passes("a PCA of filled gaps, with the limits of the filled rows", filled.files, ["PASS reference.tsv (3 rows)"]);
+  await refused("... whose program takes no gap", () => pw.exportBundle(ended, rows(g.probes)), "INVALID_PROBES", "patworks:io:ExportProbes");
+  await refused("... nor other gaps in the calibration rows", () => pw.exportModel(ended, { calibration: dataset(rows(g.gapped).map((r, i) => (i ? r : r.map((v, j) => (j === 0 ? NaN : v))))) }), "NOT_CALIBRATION", "patworks:io:ExportCalibrationMissing");
+
+  // Beer: steps that end in pca(), and a pca() before a regression.
+  const beers = beer.role("calibration");
+  const test = beer.role("test");
+  const spectra = Array.from({ length: test.rows }, (_, i) => test.X.subarray(i * test.cols, (i + 1) * test.cols));
+  for (const name of ["BeerPCA", "BeerScoresPLS"]) {
+    const { steps, ...values } = reference.cases[name];
+    const fitted = await fitOf(steps, beers);
+    const { files: made, manifest: its } = await pw.exportBundle(fitted, test, { calibration: beers });
+    passes(name, made, ["PASS reference.tsv (20 rows)"]);
+    independent(name, made["Calibration.py"], spectra, values);
+    check(`${name}: the manifest names every step`, its.Steps.at(name === "BeerPCA" ? -1 : -2) === "patworks.decomposition.PCA" && its.Steps.length === steps.length);
+    keepsRows(name, made, beers, test.X);
+  }
+  const scored = await pw.fitSteps([pw.asls(), pw.snv(), pw.pca({ numComponents: 3, whiten: true })], beers);
+  const strict = await pw.exportBundle(scored, test, { calibration: beers, alignment: "reorder" });
+  passes("AsLS, SNV and a whitened PCA, which check the axis", strict.files, ["PASS reference.tsv (20 rows)", "PASS invalid-header.tsv (1 rows) rejected with FeatureUnits", "PASS reversed.tsv (1 rows) max absolute error"]);
+  check("... by transform(row, metadata)", strict.files["Calibration.py"].includes("def transform(row, metadata):") && strict.files["README.md"].includes("transform(row, {"));
+  close("... the scores of the steps", strict.files["reference.tsv"].trim().split("\n").slice(4).flatMap((l) => l.split("\t").slice(926, 929).map(Number)), (await scored.transform(test)).X);
+  const grouped = new pw.Dataset({ ...beers, groups: beers.ids.map((_, i) => `g${i % 4}`), groupName: "batch" });
+  passes("GroupCenter (centroid) and a PCA", (await pw.exportBundle(await pw.fitSteps([pw.groupCenterStep({ mode: "centroid" }), pw.pca({ numComponents: 3 })], grouped), test, { calibration: grouped })).files, ["PASS reference.tsv (20 rows)"]);
+  const holes = new pw.Dataset({ ...beers, X: beers.X.map((v, i) => (i % 97 === 0 ? NaN : v)) });
+  const imputed = await pw.fitSteps([pw.fittedImputerStep(), pw.snv(), pw.pca({ numComponents: 2 })], holes);
+  passes("an imputer and a PCA", (await pw.exportBundle(imputed, holes.take([0, 1]), { calibration: holes })).files, ["PASS reference.tsv (2 rows)", "PASS nonfinite.tsv (3 rows)"]);
+  passes("a PCA of a share of the variance", (await pw.exportBundle(await pw.pca({ numComponents: 0.99 }).fit(beers), test, { calibration: beers })).files, ["PASS reference.tsv (20 rows)"]);
+  const pair = several(beers, Array.from(beers.y).flatMap((v, i) => [v, Math.sin(i)]), ["a", "b"]);
+  passes("a PCA before two responses", (await pw.exportBundle(await pw.pipeline(pw.snv(), pw.pca({ numComponents: 5 }), pw.pls({ components: 2 })).fit(pair), test, { calibration: pair })).files, ["PASS reference.tsv (20 rows)"]);
+
+  // What is refused, and when.
+  await refused("steps that end in no PCA", async () => pw.exportModel(await pw.fitSteps([pw.snv()], beers)), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
+  const median = await pw.exportModel(await pw.fitSteps([pw.snv(), pw.medianFilter({ window: 3 }), pw.pca({ numComponents: 2 })], beers)).catch((error) => error);
+  check("a step without a program before it is named", median.code === "UNSUPPORTED_EXPORT" && median.message.startsWith("Step 2 (MedianFilter) cannot be exported."), String(median.message));
+  const later = await pw.exportModel(await pw.fitSteps([pw.pcaImputerStep(), pw.pca({ numComponents: 2 })], beers)).catch((error) => error);
+  check("so is one of a later family", later.code === "UNSUPPORTED_EXPORT" && later.message.includes("PCAImputer"), String(later.message));
+  await refused("an unfitted pca()", () => pw.exportModel(pw.pca()), "NOT_FITTED", "patworks:io:UnfittedExport");
+  const noise = await pw.pca({ numComponents: 3, whiten: true }).fit(dataset(Array.from({ length: 12 }, (_, i) => Array.from({ length: 9 }, (_, j) => 1 + Math.sin(i) * j + 1e-10 * Math.cos(7 * i * j)))));
+  const worn = await pw.exportModel(noise).catch((error) => error);
+  check("whitening of a component without variance is refused with the cause", worn.code === "UNSUPPORTED_EXPORT" && worn.message.includes("whitening divides it by its standard deviation"), String(worn.message));
+  const edited = new pw.Dataset({ ...beers, X: beers.X.slice() });
+  const own = await pw.pca({ numComponents: 2 }).fit(edited);
+  const before = (await pw.exportModel(own)).source;
+  edited.X[5] += 1;
+  await refused("spectra edited after the fit", () => pw.exportModel(own), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  edited.X[5] = beers.X[5];
+  const waiting = [pw.exportModel(own), pw.exportBundle(own, test)];
+  own.dispose();
+  scored.dispose();
+  const [one, many] = await Promise.all(waiting);
+  check("a PCA disposed after the call is exported, in a bundle too", one.source === before && many.files["Calibration.py"] === before);
+  await refused("... and refused by the next", () => pw.exportModel(own), "STALE_HANDLE");
+  await refused("... as the steps are", () => pw.exportBundle(scored, test), "STALE_HANDLE");
 }
 
 console.log("PATworks: ExportLimitTest, the two limit methods");
@@ -1192,6 +1306,20 @@ console.log("The calls");
 }
 
 console.log("The file of the exports");
+{
+  // A fitted pca() as the first export of a page: read at the call, whatever happens after it.
+  const fresh = await import("../web/patworks.js?export=scores");
+  const cal = fresh.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8"))).role("calibration");
+  const make = () => fresh.fitSteps([fresh.snv(), fresh.pca({ numComponents: 3 })], cal);
+  const [first, second] = [await make(), await make()];
+  const waiting = fresh.exportModel(first, { calibration: cal });
+  const X = cal.X.slice();
+  first.dispose();
+  cal.X.fill(1);
+  const { source } = await waiting;
+  cal.X.set(X);
+  check("steps that end in pca(), disposed and their spectra changed after the first call, give the source of a later one", source.includes("def transform(") && (await fresh.exportModel(second, { calibration: cal })).source === source);
+}
 check("web/model-export.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("model-export.js"), [...atStart()].join(", "));
 {
   // A patworks.js of its own each time: its first export is the one that loads the file.

@@ -349,8 +349,8 @@ def _finish(x):
 "#;
 
 pub const MANY: &str = r#"
-def predict_many(rows):
-    return [predict(row) for row in rows]
+def @OPERATION@_many(rows):
+    return [@OPERATION@(row) for row in rows]
 "#;
 
 /// PATworks' `emitFeatureSchema` for an axis and its unit, which are all that
@@ -401,10 +401,10 @@ def _align(row, order):
         raise ValueError(f'Expected {N_FEATURES} input columns')
     return [values[i] for i in order]
 
-def predict(row, metadata):
+def @OPERATION@(row, metadata):
     return _ordered(_align(row, _feature_order(metadata)))
 
-def predict_many(rows, metadata):
+def @OPERATION@_many(rows, metadata):
     order = _feature_order(metadata)
     return [_ordered(_align(row, order)) for row in rows]
 "#;
@@ -480,7 +480,7 @@ def verify(file, count, rejection):
             raise ValueError(f"{file} invalid check row {i}")
         row = values[:P]
         try:
-            actual = model.predict(row@META@)
+            actual = model.@OPERATION@(row@META@)
 @EXTRA@        except ValueError as exc:
             if rejection and str(exc).split(":")[0] == rejection:
                 for other in (@OTHERS@,):

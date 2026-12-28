@@ -447,6 +447,30 @@ fn indices(p: usize, left: usize, right: usize, mode: Padding) -> Vec<usize> {
     padded.into_iter().map(|v| v as usize).collect()
 }
 
+/// The scores of a PCA: the row minus the mean, then one output for each
+/// component. Whitened, each is divided by its standard deviation, and one
+/// without variance is 0.
+pub(crate) fn component_scores(model: &crate::pca_model::PcaModel) -> Result<[Stage; 2]> {
+    let pca = &model.pca;
+    let mut gain = vec![1.0; pca.num_components];
+    if model.options.whiten {
+        let known = crate::pca_model::informative(&pca.explained_variance);
+        for ((g, variance), known) in gain.iter_mut().zip(&pca.explained_variance).zip(known) {
+            *g = if known { 1.0 / variance.sqrt() } else { 0.0 };
+        }
+    }
+    let center = Stage::Scale {
+        center: pca.mean.clone(),
+        scale: vec![1.0; pca.mean.len()],
+    };
+    let project = Stage::Linear {
+        bias: vec![0.0; gain.len()],
+        gain,
+        coef: pca.components.data.clone(),
+    };
+    Ok([center.checked()?, project.checked()?])
+}
+
 /// The least-squares fit of the terms `design` (each at every channel) to the
 /// channels `positions` of a row, taken from all of it. With the QR of the
 /// design at those channels W is Q there, 0 elsewhere (a channel given twice

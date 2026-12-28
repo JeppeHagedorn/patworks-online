@@ -818,6 +818,84 @@ fn the_exponential_is_that_of_its_definition() {
     );
 }
 
+/// PATworks' whitened PCA is a program too, whose operation is `transform`,
+/// alone or behind steps, and a PCA may stand before a regression.
+#[test]
+fn the_scores_of_a_pca_are_exported() {
+    let (x, y, groups) = data();
+    for json in [
+        r#"[{"step":"PCA","NumComponents":3}]"#,
+        r#"[{"step":"PCA","NumComponents":3,"Whiten":true}]"#,
+        r#"[{"step":"SNV"},{"step":"SavGol","window":7,"polyOrder":2,"derivative":1},{"step":"PCA","NumComponents":0.99,"Whiten":true}]"#,
+    ] {
+        let (chain, z) = fit(json, &x, &y, &groups);
+        let (before, model) = chain.split_scores().unwrap();
+        let input = before.transform(&x).unwrap();
+        let mut stages = before.portable_stages().unwrap();
+        stages.extend(model_stages(Final::Pca(&model)).unwrap());
+        assert_eq!(stages, chain.portable_stages().unwrap());
+        assert_eq!(decode(&encode(&stages)).unwrap(), stages);
+        let exported = Program::new(x.cols, stages).unwrap().of_scores();
+        assert_eq!(exported.outputs(), model.num_components());
+        let none = Mat::zeros(0, input.cols);
+        let latent = Latent::Pca(&model.pca);
+        let (d, _) = Domain::new(latent, &input, 0.95, PARAMETRIC, &none).unwrap();
+        exported
+            .check(&x, &input, &z.data, Some(&d), 1e-10, 1e-10)
+            .unwrap();
+        for i in 0..x.rows {
+            let own = exported.run(x.row(i)).unwrap();
+            let apart = largest(own.iter().zip(z.row(i)).map(|(a, b)| a - b));
+            assert!(apart < 1e-11, "{json}: {apart:e}");
+        }
+        let source = exported.python(Some(&d));
+        assert!(source.contains("def transform(row):") && !source.contains("predict("));
+        assert!(source.contains("def transform_many(rows):"));
+        let verify = exported.verifier(Some(&d), 2, 0.0, 0.0).unwrap();
+        assert!(verify.contains("model.transform(row)") && verify.contains("model.transform_many"));
+        assert!(!verify.contains("predict") && !verify.contains('@'));
+        // The score of another component is named as one.
+        let mut moved = z.data.clone();
+        moved[1] += 1e-6;
+        let refused = exported.check(&x, &input, &moved, None, 1e-10, 1e-10);
+        let message = refused.unwrap_err().message.clone();
+        assert!(message.contains("and component 1 (0-based)"), "{message}");
+        assert!(message.contains("such a score"), "{message}");
+    }
+    // Before a regression, and between other steps.
+    for json in [
+        r#"[{"step":"SNV"},{"step":"PCA","NumComponents":4}]"#,
+        r#"[{"step":"PCA","NumComponents":5,"Whiten":true},{"step":"StandardScaler"}]"#,
+    ] {
+        let (chain, z) = fit(json, &x, &y, &groups);
+        let pls = Pls::fit(&z, &y, 3, true).unwrap();
+        let exported = program(&chain, Final::Pls(&pls));
+        let engine = pls.predict(&z).unwrap();
+        exported.check(&x, &z, &engine, None, 1e-10, 1e-10).unwrap();
+        assert!(exported.python(None).contains("def predict(row):"));
+        assert!(chain.split_scores().is_none() == json.contains("StandardScaler"));
+    }
+    // Whitening divides a component that has no variance left by its rounding.
+    let mut flat = x.clone();
+    for i in 0..flat.rows {
+        let (a, b) = (x.get(i, 12), x.get(i, 28));
+        for (j, v) in flat.row_mut(i).iter_mut().enumerate() {
+            *v = 1.0 + a * (j as f64 / 7.0).sin() + b + 1e-9 * x.get(i, j);
+        }
+    }
+    let json = r#"[{"step":"PCA","NumComponents":8,"Whiten":true}]"#;
+    let (chain, z) = fit(json, &flat, &y, &groups);
+    let exported = Program::new(flat.cols, chain.portable_stages().unwrap()).unwrap();
+    let refused = exported
+        .of_scores()
+        .check(&flat, &flat, &z.data, None, 1e-10, 1e-10);
+    let message = refused.unwrap_err().message.clone();
+    assert!(
+        message.contains("whitening divides it by its standard deviation"),
+        "{message}"
+    );
+}
+
 /// The exact sum by integers: every value is a multiple of 2^-60 below 2^60.
 fn by_integers(values: &[f64]) -> f64 {
     let unit = 2f64.powi(60);
@@ -922,6 +1000,7 @@ fn the_exported_assess_gives_the_reference_metrics() {
                 width: z.cols,
                 stages: whole.stages[whole.stages.len() - 2..].to_vec(),
                 schema: None,
+                scores: false,
             };
             for (i, row) in reference.iter().enumerate() {
                 let (output, own) = bare.assess(probes.row(i), &d).unwrap();

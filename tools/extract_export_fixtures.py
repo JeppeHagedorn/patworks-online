@@ -11,9 +11,8 @@ change stops the script instead of leaving a stale fixture.
 Sources in the PATworks repository (tests/):
   RawSpectrumExportTest.m    examplePCA's data and the T2, Q, leverage and
                              flags the test asserts for four queries (AbsTol
-                             1e-12). The port exports no PCA yet; a PCR of
-                             the same X has the same scores and variances, so
-                             the asserted numbers hold for it unchanged. Also
+                             1e-12), for its PCA and for a PCR of the same X,
+                             which has the same scores and variances. Also
                              the refusal ids and the "raw width" pipeline.
   ExportBundleTest.m         data, probes and assertions (first response:
                              the port's PLS has one), and the files with
@@ -82,7 +81,10 @@ def axes_pca(root):
         "testCase.verifyEqual(values(:,end-3:end),[0 0 0 0;1 0 1 1;0 1 0 1;1 1 1 1]);",
         "'patworks:io:ExportCalibration');",
         "'patworks:diagnostics:InfluenceCalibrationOnly');",
+        "x = [(1:10)' zeros(10,2)];",
+        "model = fit(patworks.decomposition.PCA(NumComponents=2),x);",
         "x = [3 0 0;-3 0 0;0 2 0;0 -2 0;0 0 .25;0 0 -.25;1 0 0;-1 0 0];",
+        "m = fit(patworks.decomposition.PCA(NumComponents=2,Whiten=true),x);",
     )
     return {
         "source": source,
@@ -214,6 +216,8 @@ def raw_pipelines(root):
         "gappedTest(1, 5) = NaN;", "gappedTest(3, [20 21 22]) = NaN;", "gappedTest(10, 71) = NaN;",
         "zero = fit(patworks.regression.PCR(NumComponents=3, FitIntercept=false), cal, y);",
         "'LimitMethod', \"percentile\", 'ModelID', \"zero-origin\");   % no parametric limits without an intercept",
+        "scores = fit(patworks.Pipeline({sg, patworks.decomposition.PCA(NumComponents=3, Whiten=true)}), cal);",
+        'cases = add(cases, "ScoresPCA", scores, test, \'CalibrationX\', cal, \'ModelID\', "raw-pca");',
         'patworks.preprocessing.SavGol(Window=11, PolyOrder=3, Derivative=1, PaddingMode="mirror"), ...',
         "patworks.regression.PLS(NumComponents=3)}), train.X, train.Y);",
     )
@@ -275,6 +279,7 @@ def raw_pipelines(root):
             case("MeanFilterConstant", [{"op": "MeanFilter", "window": 4, "paddingMode": "constant"}, small], probes="impulses"),
             case("GappedImputerPLS", [{"op": "FittedImputer", "strategy": "median"}, {"op": "SNV"}, pls],
                  data="gappedCal", probes="gappedTest"),
+            case("ScoresPCA", [savgol, {"op": "pca", "numComponents": 3, "whiten": True}]),
             case("PCRZeroIntercept", [{"op": "pcr", "components": 3, "fitIntercept": False}], limitMethod="percentile"),
             case("MLR", [select, {"op": "IndexSelector", "features": [2, 11, 30, 44]}, {"op": "mlr", "fitIntercept": True}], domain=False),
         ],
@@ -454,6 +459,7 @@ def limits(root):
         "testCase.verifySubstring(python, \"LIMIT_METHOD = 'parametric'\");",
         'testCase.verifySubstring(text, "Limit rule differs from the exported one");',
         "gapped([3 50 101 177]) = NaN;",
+        "for model = {fit(patworks.decomposition.PCA(NumComponents=3), x), ...",
         "i = (1:12)';",
         "x = [sin(i), cos(2*i), sin(3*i + 1)];",
         "fit(patworks.regression.PLS(NumComponents=3), x, x*[1; 2; 3] + .1*cos(5*i)), ...",

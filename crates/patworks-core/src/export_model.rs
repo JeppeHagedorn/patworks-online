@@ -1,5 +1,5 @@
 //! A fitted calibration as standalone Python source, with the checks that
-//! travel with it. Port (first cut: PLS, PCR and MLR pipelines, Python only)
+//! travel with it. Port (first cut: PLS, PCR, MLR and PCA pipelines, Python only)
 //! of `patworks.io.exportModel` and `patworks.io.exportBundle` with their
 //! internal `exportPlan`, `exportDomain`, `emitPython` and
 //! `bundleVerifier`.
@@ -31,6 +31,7 @@ use crate::latent_diagnostics::{cohort, geometry};
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
 use crate::outliers::{check_confidence, linear_percentile, HotellingT2, Latent, QResiduals};
+use crate::pca::Pca;
 use crate::pls::Pls;
 use crate::pls2::Pls2;
 use crate::preprocess::portable::{invalid, Divisor, Stage};
@@ -45,11 +46,15 @@ pub enum Final<'a> {
     Pls2(&'a Pls2),
     Pcr(&'a crate::pcr::Pcr),
     Mlr(&'a crate::mlr::Mlr),
+    /// A PCA: one score for each component, the program's operation is
+    /// `transform` ([`Program::of_scores`]).
+    Pca(&'a crate::pca_model::PcaModel),
 }
 
 /// The model's centring (and scaling) and its linear map.
 pub fn model_stages(model: Final) -> Result<[Stage; 2]> {
     let (center, scale, linear) = match model {
+        Final::Pca(m) => return crate::preprocess::portable::component_scores(m),
         Final::Pls(m) => (
             m.x_mean.clone(),
             m.x_std.clone(),
@@ -212,9 +217,9 @@ impl Domain {
         check_confidence(confidence)?;
         let (stored, definition) = match model {
             Latent::Pls(Pls { x_scores, .. }) | Latent::Pls2(Pls2 { x_scores, .. }) => (x_scores, "Native PLS raw score squares divided by fitted training-score variances (N-1 divisor, as HotellingT2), at the model origin."),
+            Latent::Pca(Pca { x_scores, .. }) => (x_scores, "Fitted PCA score sample eigenvalues about the fitted predictor origin."),
             Latent::Pcr(m) if m.options.fit_intercept => (&m.x_scores, "Fitted PCA score sample eigenvalues about the fitted predictor origin."),
             Latent::Pcr(m) => (&m.x_scores, "Quadratic zero-origin score distance using fitted uncentered singular-value second moments /(n-1); not centered-covariance Hotelling inference."),
-            _ => return Err(Error::new("patworks:io:ExportDomain", "Domain checks require terminal PLS or PCR.")),
         };
         let (n, a) = (x.rows, stored.cols);
         if n != stored.rows || a == 0 || n <= a {
@@ -481,6 +486,14 @@ pub struct Program {
     pub stages: Vec<Stage>,
     /// None: rows are positional, as PATworks' without a FeatureSchema.
     schema: Option<Schema>,
+    /// The outputs are the scores of a PCA, not predictions.
+    scores: bool,
+}
+
+/// Whether `stage` begins a step of the pipeline: the ends that are set to 0
+/// and the projection of a PCA belong to the stage before them.
+fn begins(stage: &Stage) -> bool {
+    !matches!(stage, Stage::Zero(_) | Stage::Linear { .. })
 }
 
 /// Python's `math.fsum`: the exact sum, rounded once, so that a check here
@@ -893,17 +906,17 @@ impl Program {
                         && columns.iter().all(|&j| j < p)
                 }
                 Stage::Linear { bias, gain, coef } => {
-                    !bias.is_empty()
-                        && gain.len() == bias.len()
-                        && coef.len() == bias.len() * p
-                        && k + 1 == count
+                    !bias.is_empty() && gain.len() == bias.len() && coef.len() == bias.len() * p
                 }
             };
             if !fits || p == 0 {
                 return Err(invalid(&format!("Stage {} does not fit its input.", k + 1)));
             }
-            if let Stage::Select(c) = stage {
-                p = c.len();
+            match stage {
+                Stage::Select(c) => p = c.len(),
+                // (the last one, or the scores of a PCA before the model)
+                Stage::Linear { bias, .. } => p = bias.len(),
+                _ => {}
             }
         }
         if count < 2
@@ -916,7 +929,22 @@ impl Program {
             width,
             stages,
             schema: None,
+            scores: false,
         })
+    }
+
+    /// The program of a PCA: its operation is `transform`.
+    pub fn of_scores(mut self) -> Program {
+        self.scores = true;
+        self
+    }
+
+    fn operation(&self) -> &'static str {
+        if self.scores {
+            "transform"
+        } else {
+            "predict"
+        }
     }
 
     /// Let the program check the axis of each row.
@@ -1081,15 +1109,20 @@ impl Program {
                 let error = (output - expected).abs();
                 if error.is_nan() || error > tolerance || rounding.is_nan() || rounding > tolerance
                 {
+                    let (output, value) = if self.scores {
+                        ("component", "score")
+                    } else {
+                        ("response", "prediction")
+                    };
                     let which = if outputs == 1 {
                         String::new()
                     } else {
-                        format!(" and response {k} (0-based)")
+                        format!(" and {output} {k} (0-based)")
                     };
                     return Err(Error::new(
                         "patworks:io:UnsupportedExport",
                         format!(
-                            "The model is too ill-conditioned to export: on calibration row {i} (0-based){which} the exported arithmetic gives {output} and the engine {expected}, and rounding alone can move such a prediction by about {rounding:.1e} (at most {tolerance:.1e} is accepted). {} Nothing was exported.",
+                            "The model is too ill-conditioned to export: on calibration row {i} (0-based){which} the exported arithmetic gives {output} and the engine {expected}, and rounding alone can move such a {value} by about {rounding:.1e} (at most {tolerance:.1e} is accepted). {} Nothing was exported.",
                             self.cause(raw.row(i), input.row(i), k, tolerance)
                         ),
                     ));
@@ -1118,7 +1151,7 @@ impl Program {
         let mut x = self.accepted(row)?;
         let mut step = 0;
         for stage in &self.stages {
-            step += usize::from(!matches!(stage, Stage::Zero(_)));
+            step += usize::from(begins(stage));
             x = match apply_one(stage, &x, &mut false, &mut None) {
                 Some(out) => out,
                 None => {
@@ -1144,9 +1177,14 @@ impl Program {
         let mut step = 0;
         let mut same = true;
         for (k, stage) in self.stages.iter().enumerate() {
-            step += usize::from(!matches!(stage, Stage::Zero(_)));
+            step += usize::from(begins(stage));
             if let Stage::Select(kept) = stage {
-                columns = kept.iter().map(|&j| columns[j]).collect();
+                // (none is left after a PCA)
+                columns = kept
+                    .iter()
+                    .filter_map(|&j| columns.get(j))
+                    .copied()
+                    .collect();
             }
             let divisors = match stage {
                 Stage::Scale { scale, .. } => scale.clone(),
@@ -1170,9 +1208,15 @@ impl Program {
                     } else {
                         format!("step {step} (a scaler)")
                     };
+                    let variable = match columns.get(at) {
+                        Some(column) => {
+                            format!("variable {column} (0-based column of the spectrum)")
+                        }
+                        None => format!("component {at} (0-based) of the PCA"),
+                    };
                     return format!(
-                        "The cause is variable {} (0-based column of the spectrum): after the steps before it, it is constant to rounding in the calibration rows, and {place} divides it by {:.1e}, which turns that rounding into a full-size variable. Remove the variable with a selector before the scaling, or avoid what makes it constant (a derivative where every spectrum is flat, for example).",
-                        columns[at], divisors[at]
+                        "The cause is {variable}: after the steps before it, it is constant to rounding in the calibration rows, and {place} divides it by {:.1e}, which turns that rounding into a full-size variable. Remove the variable with a selector before the scaling, or avoid what makes it constant (a derivative where every spectrum is flat, for example).",
+                        divisors[at]
                     );
                 }
             }
@@ -1203,6 +1247,9 @@ impl Program {
                 }
             }
             (clean, moved) = (next, rows);
+            if matches!(stage, Stage::Linear { .. }) {
+                columns.clear();
+            }
         }
         let top = largest(raw.iter().copied().filter(|v| v.is_finite()));
         // One rounding per preprocessed value, through the coefficients.
@@ -1220,6 +1267,12 @@ impl Program {
             .map(|((v, c), (s, b))| (v.abs().max((v - c).abs()) / s * b * gain).powi(2))
             .sum::<f64>()
             .sqrt();
+        if f64::EPSILON * carried > tolerance && self.scores {
+            return format!(
+                "Component {which} (0-based) hardly varies beside the size of the spectra (values up to {top:.1e} before the preprocessing), and whitening divides it by its standard deviation, {:.1e}. Use fewer components, or whiten: false.",
+                1.0 / gain
+            );
+        }
         if f64::EPSILON * carried > tolerance {
             return format!(
                 "The largest coefficient is {:.1e}: after the preprocessing the variables are collinear, or vary too little beside their size (values up to {top:.1e} before it). With MLR use fewer variables, or PLS or PCR; with PLS or PCR use fewer components; subtract a large constant baseline before fitting.",
@@ -1447,7 +1500,8 @@ impl Program {
             });
         }
         let last = run.split_off(run.len() - 2);
-        let outer = ["predict", "_ordered"][aligned];
+        let operation = self.operation();
+        let outer = [operation, "_ordered"][aligned];
         let mut entry = outer;
         if domain.is_some() {
             // The exact prefix once, for the output and the diagnostics.
@@ -1467,8 +1521,8 @@ impl Program {
         out += &run.concat();
         out += "    return x\n";
         match &self.schema {
-            Some(schema) => out += &schema.python(),
-            None => out += python::MANY,
+            Some(schema) => out += &schema.python().replace("@OPERATION@", operation),
+            None => out += &python::MANY.replace("@OPERATION@", operation),
         }
         if let Some(d) = domain {
             let ([t2, q, h], rules) = (d.limits, d.limit_method.rules());
@@ -1546,7 +1600,7 @@ impl Program {
         }
         let gaps = self.accepts_missing();
         let aligned = usize::from(self.schema.is_some());
-        let mut others = "lambda: model.predict_many([row]@META@)".to_string();
+        let mut others = "lambda: model.@OPERATION@_many([row]@META@)".to_string();
         let mut extra = "";
         let mut outputs = self.outputs();
         let mut checks = String::new();
@@ -1586,6 +1640,7 @@ impl Program {
             .replace("@EXTRA@", extra)
             .replace("@OTHERS@", &others)
             .replace("@META@", ["", ", metadata"][aligned])
+            .replace("@OPERATION@", self.operation())
             .replace("@CHECKS@", &checks))
     }
 }

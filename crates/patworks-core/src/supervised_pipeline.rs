@@ -1499,10 +1499,21 @@ impl FittedChain {
         }
     }
 
+    /// A chain that ends in a PCA as the steps before it, for `transform` and
+    /// `portable_stages` alone (what the outputs are is that of the whole), and
+    /// the PCA: an exported program has it as its model.
+    pub fn split_scores(&self) -> Option<(FittedChain, crate::pca_model::PcaModel)> {
+        let mut before = self.clone();
+        match before.items.pop() {
+            Some(FittedItem::Pca(model)) => Some((before, *model)),
+            _ => None,
+        }
+    }
+
     /// Every item as stages of an exported model (PATworks
     /// `io.internal.exportPlan`); a step without one is refused by name.
     pub fn portable_stages(&self) -> Result<Vec<crate::preprocess::portable::Stage>> {
-        use crate::preprocess::portable::{unsupported, Stage};
+        use crate::preprocess::portable::{component_scores, unsupported, Stage};
         let mut stages = Vec::new();
         let mut next = 1;
         for item in &self.items {
@@ -1518,7 +1529,7 @@ impl FittedChain {
                 FittedItem::Filter(k) => stages.push(self.filters[*k].fitted.portable_stage()?),
                 FittedItem::Smoother(f) => return Err(unsupported(position, f.step.name(), "")),
                 FittedItem::Prep(f) => stages.push(f.portable_stage(position)?),
-                FittedItem::Pca(_) => return Err(unsupported(position, "PCA", "")),
+                FittedItem::Pca(model) => stages.extend(component_scores(model)?),
                 FittedItem::Composite(f) => return Err(unsupported(position, f.name(), "")),
             }
         }

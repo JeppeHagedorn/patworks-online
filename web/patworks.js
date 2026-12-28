@@ -2660,6 +2660,14 @@ class FittedSteps {
     this.warnings = filterWarnings(handle);
     this.transformed = this.#output(dataset, prepared.X);
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
+    if (declared(steps[steps.length - 1]).item === "pca") keepRows(this, dataset, undefined, () => this.#scores());
+  }
+
+  /** Copies of the PCA that the steps end in and of the steps before it, for an export. */
+  #scores() {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
+    if (!this.#handle.lastScores) this.#handle.portable(); // (a step of a later family: it refuses)
+    return { preprocessor: this.steps.length > 1 ? this.#handle.beforeScores() : null, model: this.#handle.lastScores() };
   }
 
   /** Whether dispose() was called (transform then refuses, STALE_HANDLE). */
@@ -2729,6 +2737,7 @@ class FittedSteps {
   dispose() {
     this.#handle?.free();
     this.#handle = null;
+    dropRows(this);
   }
 }
 
@@ -17244,6 +17253,7 @@ class FittedPca {
     this.maxAbsObserved = num(d.maxAbsObserved);
     this.covarianceFactorColumns = d.covarianceFactorColumns;
     this.warnings = d.warnings.slice();
+    keepRows(this, dataset, undefined, () => ({ model: this.#live().copy() }));
   }
 
   #live() {
@@ -17348,6 +17358,7 @@ class FittedPca {
   dispose() {
     this.#handle?.free();
     this.#handle = null;
+    dropRows(this);
   }
 }
 
@@ -19820,8 +19831,17 @@ const exportPart = laterPart("The functions that export a model", () => import("
  * for a fit of SNV, a derivative and 10 LV).
  */
 const exportRows = new WeakMap();
-/** `learned`, { X, rows }: the rows the steps learned from, a copy, where the model learned from those of `dataset` alone. */
-const keepRows = (fitted, dataset, learned) => exportRows.set(fitted, { dataset, X: dataset.X, mark: rowsMark(dataset.X), learned });
+/**
+ * `learned`, { X, rows }: the rows the steps learned from, a copy, where the model learned from those of `dataset` alone.
+ * `parts`, of a fitted pca() or steps that end in one, whose engine object is private: gives copies of it as { preprocessor, model }.
+ */
+const keepRows = (fitted, dataset, learned, parts) => exportRows.set(fitted, { dataset, X: dataset.X, mark: rowsMark(dataset.X), learned, parts });
+
+/** Let go of the rows of a disposed pca() or of steps that end in one: `parts` then refuses. */
+function dropRows(fitted) {
+  const own = exportRows.get(fitted);
+  if (own) exportRows.set(fitted, { parts: own.parts });
+}
 
 function rowsMark(X) {
   let [sum, squares, gaps] = [0, 0, 0];
@@ -19880,6 +19900,7 @@ async function disposedAtOnce(fitted) {
  * module: an export refuses what it does not take before it loads that.
  */
 async function viaExportPart(name, ...args) {
+  if (exportRows.get(args[0])?.parts) return viaScores(name, ...args);
   if (exportPart.now) return exportPart.now[name](...args);
   const [fitted] = args;
   const copies = args.map((value) => stable(value));
@@ -19897,7 +19918,26 @@ async function viaExportPart(name, ...args) {
   }
 }
 
-/** A fitted pls(), pcr() or mlr() pipeline as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
+/** An export of a fitted pca(), or of steps that end in one: from copies made at the call, whatever dispose() does after it. */
+async function viaScores(name, fitted, ...given) {
+  const own = exportRows.get(fitted);
+  const parts = own.parts();
+  try {
+    let [functions, [one, two], { dataset }] = [exportPart.now, given, own];
+    if (!functions) {
+      [one, two, dataset] = [stable(one), stable(two), stable(dataset)];
+      functions = await exportPart.get();
+    }
+    const held = { fitted, ...parts };
+    exportRows.set(held, { ...own, dataset, X: dataset.X });
+    return await functions[name](held, one, two);
+  } finally {
+    parts.preprocessor?.free();
+    parts.model.free();
+  }
+}
+
+/** A fitted pls(), pcr() or mlr() pipeline, or a fitted pca(), as one standalone Python 3 module: (fitted, { filename, calibration, alignment, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
 export async function exportModel(fitted, options = {}) {
   return viaExportPart("exportModel", fitted, options);
 }

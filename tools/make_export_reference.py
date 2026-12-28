@@ -10,6 +10,7 @@ weights of each paper, the orthogonal
 filters from their papers (SVD, eigenvalues of the covariance), Savitzky-Golay by
 scipy.signal.savgol_filter, the gap derivative and the moving mean by
 scipy.ndimage.correlate1d, PLS1 by NIPALS with deflation, PCR by the SVD,
+PCA by the SVD too, the largest loading of each component positive,
 leverage from the hat matrix of the centred scores (pinv), limits by
 numpy.percentile, and the T2 and Q limits of a new sample from the F quantile
 (scipy.stats) and Jackson and Mudholkar's formula on the eigenvalues of the
@@ -300,6 +301,9 @@ def fit_step(step, X, axis, y):
     if op == "FittedImputer":
         fill = (np.nanmean if step["strategy"] == "mean" else np.nanmedian)(X, axis=0)
         return (lambda Z: np.where(np.isnan(Z), fill, Z)), axis
+    if op == "pca":
+        scores = fit_model(step, X, y)[0]
+        return scores, np.arange(step["numComponents"])
     if op == "RangeSelector":
         keep = np.flatnonzero(np.any([(axis >= a) & (axis <= b) for a, b in step["ranges"]], axis=0))
     elif op == "IndexSelector":
@@ -326,12 +330,12 @@ def window(kernel, left, mode):
 
 
 def fit_model(step, Z, y):
-    """predict, scores and Q functions of the final model."""
+    """predict (the scores of a PCA), scores and Q functions of the final model."""
     if step["op"] == "mlr":
         mean, ybar = Z.mean(0), y.mean()
         b = np.linalg.lstsq(Z - mean, y - ybar, rcond=None)[0]
         return (lambda N: (N - mean) @ b + ybar), None, None
-    A = step["components"]
+    A = step.get("components", step.get("numComponents"))
     if step["op"] == "pls":
         mean, ybar = Z.mean(0), y.mean()
         sx = Z.std(0, ddof=1) if step["scale"] else np.ones(Z.shape[1])
@@ -351,11 +355,13 @@ def fit_model(step, Z, y):
         R = W @ np.linalg.inv(P.T @ W)
         b = R @ q
     else:
-        centred = step["fitIntercept"]
+        centred = step.get("fitIntercept", True)
         mean = Z.mean(0) if centred else np.zeros(Z.shape[1])
         ybar = y.mean() if centred else 0.0
         sx, sy = np.ones(Z.shape[1]), 1.0
         U, s, V = np.linalg.svd(Z - mean, full_matrices=False)
+        turn = np.sign(V[np.arange(len(V)), np.abs(V).argmax(1)])
+        U, V = U * turn, V * turn[:, None]
         R = P = V[:A].T
         b = R @ (U[:, :A].T @ (y - ybar) / s[:A])
 
@@ -365,6 +371,9 @@ def fit_model(step, Z, y):
     def residual(N):
         return ((N - mean) / sx - scores(N) @ P.T) * sx
     variance = (scores(Z) ** 2).sum(0) / (len(Z) - 1)
+    if step["op"] == "pca":
+        size = np.sqrt(variance) if step.get("whiten") else 1
+        return (lambda N: scores(N) / size), (lambda N: (scores(N) ** 2 / variance).sum(1), scores, P), residual
     return (lambda N: (N - mean) / sx @ b * sy + ybar), (lambda N: (scores(N) ** 2 / variance).sum(1), scores, P * sx[:, None]), residual
 
 
@@ -473,11 +482,15 @@ def main():
         array(gapped["gapped"]), np.array(gapped["y"]), list(range(1, 13)), array(gapped["probes"]), True)
     limits = patworks["limits"]
     X, y = array(limits["X"]), np.array(limits["y"])
-    for op in ("pls", "pcr"):
+    for op in ("pls", "pcr", "pca"):
         step = {"op": op, "components": 2, "scale": False, "fitIntercept": True}
         probes = rule_probes(step, X, y)
         cases[f"Limits_{op}"] = {"probes": probes.tolist(), **evaluate([step], X, y, list(range(1, 13)), probes, True)}
     train, test = np.array(beer["calibration"]["X"]), np.array(beer["test"]["X"])
+    # Scores as the result, and before a regression.
+    for name, steps in (("BeerPCA", [{"op": "MSC"}, {"op": "pca", "numComponents": 4}]),
+                        ("BeerScoresPLS", [{"op": "SNV"}, {"op": "pca", "numComponents": 6}, {"op": "pls", "components": 3, "scale": False}])):
+        cases[name] = {"steps": steps, **evaluate(steps, train, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], test, True)}
     for name, last in (("LimitsBeerPCR", {"op": "pcr", "components": 3, "fitIntercept": True}), ("LimitsBeerPLS", {"op": "pls", "components": 3, "scale": True})):
         cases[name] = evaluate([{"op": "SNV"}, last], train, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], test, True)
     hole = limits["gappedBeer"]

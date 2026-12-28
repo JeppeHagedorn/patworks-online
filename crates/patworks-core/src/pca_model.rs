@@ -194,7 +194,7 @@ fn centred(x: &Mat, mean: &[f64]) -> Mat {
 }
 
 /// The informative-component mask of PATworks (`scale > 1e-12 max scale`).
-fn informative(variances: &[f64]) -> Vec<bool> {
+pub(crate) fn informative(variances: &[f64]) -> Vec<bool> {
     let scale: Vec<f64> = variances.iter().map(|v| v.sqrt()).collect();
     let largest = scale.iter().cloned().fold(0.0, f64::max);
     scale.iter().map(|s| *s > 1e-12 * largest).collect()
