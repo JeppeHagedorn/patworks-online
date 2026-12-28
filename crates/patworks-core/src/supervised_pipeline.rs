@@ -1946,8 +1946,20 @@ mod tests {
             .fit_transform(&x, &y.column(0), None)
             .unwrap();
         assert_ne!(one.1, direct);
+        // The windows are chosen by both columns: their order does not matter, and the one
+        // column twice decides as it does alone.
+        let windows = r#"[{"step":"IntervalPLSSelector","Width":1,"Components":[1],"MaxIntervals":2,"NumFolds":3}]"#;
+        let swapped = Mat::new(n, 2, (0..n * 2).map(|k| y.data[k ^ 1]).collect()).unwrap();
+        let twice = Mat::new(n, 2, (0..n * 2).map(|k| y.data[k & !1]).collect()).unwrap();
+        let mask = |y: &Mat| {
+            let fitted = chain(windows).fit_transform_several(&x, y, None, None);
+            fitted.unwrap().0.selectors[0].mask.clone()
+        };
+        assert_eq!(mask(&y), mask(&swapped));
+        let alone = chain(windows).fit_transform(&x, &y.column(0), None);
+        assert_eq!(mask(&twice), alone.unwrap().0.selectors[0].mask);
         // A step of one response refuses them, and never takes the first.
-        for step in ["IntervalPLSSelector", "RecursivePLSSelector", "OPLEC"] {
+        for step in ["RecursivePLSSelector", "OPLEC"] {
             let error = several(&format!(r#"[{{"step":"{step}"}}]"#)).unwrap_err();
             assert_eq!(error.id, "patworks:regression:ResponseSize", "{step}");
             assert!(error.message.starts_with(step), "{}", error.message);
