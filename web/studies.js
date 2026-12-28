@@ -1507,7 +1507,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *                  time windows), PATworks' Splits
    *   inner          inner design { method, folds, blockSize } (default
    *                  "kfold" with min(numInnerFolds, rows) folds; with groups,
-   *                  "groups"), or any of makeSplits: its methods, labels or
+   *                  "groups", and every method but "time" keeps them whole:
+   *                  min(numInnerFolds, groups) folds), or any of makeSplits: its methods, labels or
    *                  foldIds of every row, numRepeats, testFraction,
    *                  initialTrainSize, testSize, gap, orderBy, orderAs. A time
    *                  design goes by the column that the outer one went by, else
@@ -1759,7 +1760,8 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * crossValidate's split options, or makeSplits' (its methods, labels or
    * foldIds given for every original row and sliced to each training set,
    * repeats, sizes in time), then made by makeSplits with the training rows'
-   * groups and the outer fold's seed. Designs that go by the order of the
+   * groups and the outer fold's seed; so is any other method where there are
+   * groups, but "groups" itself (the default there). Designs that go by the order of the
    * rows are made on them in that of the dataset (buildInnerSplits); a time
    * design in that of a column, `orderBy`, which is the outer design's when
    * it has one.
@@ -1793,14 +1795,16 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     }
     const own = MAKE_SPLITS_ONLY.includes(inner.method) || ["foldIds", ...NESTED_INNER_KEYS].some((key) => inner[key] !== undefined);
     return async (train, rows, context, units, numInnerFolds) => {
-      const method = inner.method ?? (own ? "kfold" : train.groups ? "groups" : "kfold");
-      const folds = inner.folds ?? (["loo", "groups", "predefined"].includes(method) && !(own && method === "groups") ? undefined : Math.min(numInnerFolds, units));
+      // (Folds of whole groups are makeSplits' too, whatever the method; "groups" holds out one group in turn.)
+      const made = own || (train.groups && ![undefined, "groups"].includes(inner.method));
+      const method = inner.method ?? (made ? "kfold" : train.groups ? "groups" : "kfold");
+      const folds = inner.folds ?? (["loo", "groups", "predefined"].includes(method) && !(made && method === "groups") ? undefined : Math.min(numInnerFolds, units));
       // The places of the training rows, for a design in order in that of the dataset.
       const places = [...rows.keys()];
       if (IN_ORDER.includes(method)) places.sort((a, b) => rows[a] - rows[b]);
       const moved = places.some((place, k) => place !== k);
       const data = moved ? train.take(places) : train;
-      if (!own) {
+      if (!made) {
         const plan = workflowFolds(data, { method, folds, blockSize: inner.blockSize, seed: context.seed });
         if (!moved) return plan;
         const foldIds = new Array(rows.length);
@@ -1815,16 +1819,16 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       if (train.groups && method !== "time") options.groups = data.groups;
       const order = inner.orderBy === undefined && ["time", "group-time"].includes(method) ? (o.splits ?? {}) : inner;
       Object.assign(options, { orderBy: order.orderBy, orderAs: inner.orderAs ?? order.orderAs });
-      let made;
+      let design;
       try {
-        made = await makeSplits(data, options);
+        design = await makeSplits(data, options);
       } catch (error) {
         if (error instanceof PatworksError && error.details?.id) throw new PatworksError(error.code, `Inner design: ${error.message}`, error.details);
         throw error;
       }
       const placed = (list) => list.map((k) => places[k]);
-      const splits = made.splits.map(({ trainIndices, testIndices, gapIndices }) => ({ trainIndices: placed(trainIndices), testIndices: placed(testIndices), ...(gapIndices && { gapIndices: placed(gapIndices) }) }));
-      return { ...planned(train, splits), ties: made.warnings };
+      const splits = design.splits.map(({ trainIndices, testIndices, gapIndices }) => ({ trainIndices: placed(trainIndices), testIndices: placed(testIndices), ...(gapIndices && { gapIndices: placed(gapIndices) }) }));
+      return { ...planned(train, splits), ties: design.warnings };
     };
   }
 

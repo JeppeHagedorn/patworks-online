@@ -1265,6 +1265,32 @@ console.log("\nnestedValidate: inner designs\n");
     check(`${method}${more.labels ? ", by makeSplits()" : ""}: folds in the order of the dataset`, alike(one.innerFoldIds, back.map(fold)), one.innerFoldIds.join());
   }
 
+  // Data with groups: every method deals whole groups, in the order in which the dataset has them.
+  {
+    const outer = [2, 0, 1].map((k) => ({ trainIndices: all.filter((i) => Math.floor(i / 4) % 3 !== k).reverse(), testIndices: all.filter((i) => Math.floor(i / 4) % 3 === k) }));
+    const dealt = async (options, data = grouped) => (await pw.nestedValidate(inner(), data, { splits: outer, innerSeed: 40, ...options })).outerFolds.map((fold) => fold.innerFoldIds);
+    // (Each training set holds six lots of four rows; `nth` is the lot's number among them.)
+    const nth = outer.map(({ trainIndices }) => trainIndices.map((i) => [...new Set(trainIndices.map((r) => Math.floor(r / 4)))].sort((a, b) => a - b).indexOf(Math.floor(i / 4))));
+    const HANDS = {
+      "contiguous": [{ folds: 3 }, (g) => Math.floor(g / 2)],
+      "venetian": [{ folds: 3 }, (g) => g % 3],
+      "venetian by blocks": [{ method: "venetian", folds: 2, blockSize: 2 }, (g) => Math.floor(g / 2) % 2],
+      "loo": [{}, (g) => g],
+    };
+    for (const [method, [options, fold]] of Object.entries(HANDS)) {
+      const ids = await dealt({ inner: { method, ...options } });
+      check(`whole groups inside, ${method}`, ids.every((list, k) => new Set(list).size === new Set(nth[k].map(fold)).size && (method === "loo" ? list.every((f, i) => list.every((h, j) => (f === h) === (nth[k][i] === nth[k][j]))) : alike(list, nth[k].map(fold)))), JSON.stringify(ids[0]));
+    }
+    const drawn = await dealt({ inner: { method: "kfold", folds: 3 } });
+    let same = true;
+    for (const [k, { trainIndices }] of outer.entries()) same &&= alike(drawn[k], (await pw.makeSplits(24, { method: "group", numFolds: 3, groups: take(lots, trainIndices), seed: 40 + k })).foldIds);
+    check("... kfold: the group folds of makeSplits() with the seed of the outer fold", same);
+    check("... as many as numInnerFolds, and no more than there are groups", (await dealt({ inner: { method: "kfold" } })).every((ids) => new Set(ids).size === 3) && (await dealt({ inner: { method: "kfold" }, numInnerFolds: 9 })).every((ids) => new Set(ids).size === 6));
+    check("... and by default one group at a time, as before", textOf(await dealt({})) === textOf(await dealt({ inner: { method: "groups" } })) && (await dealt({})).every((ids) => new Set(ids).size === 6));
+    const many = await refusal(() => dealt({ inner: { method: "venetian", folds: 7 } }));
+    check("... more folds than groups are refused", /^INVALID_SPLIT patworks:modelSelection:InvalidSplitSettings: Inner design: /.test(many), many);
+  }
+
   // Classifiers in windows, and a search that takes no such design.
   const votes = await pw.nestedValidate(among(() => [LABELLING.knn(), LABELLING.plsda()]), dated, { splits: runs, inner: windowsIn });
   check("classifiers in windows inside windows", votes.metrics.accuracy === votes.score && votes.outerFolds.every((fold) => fold.search.method === "splits") && votes.pooledPredictions.labels.length === 18);

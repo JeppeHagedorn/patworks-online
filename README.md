@@ -8616,7 +8616,11 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   `bestEstimator` is fitted (gridSearch with refit). The outer test rows are
   predicted by that estimator and scored by `scoring` ("auto": the search's
   metric) with `aggregation`. A dataset with groups must keep them together
-  at both levels (`NESTED_GROUP_LEAKAGE`). `splits` in place of the outer
+  at both levels (`NESTED_GROUP_LEAKAGE`). Inside, every method but `"time"`
+  deals whole groups, in at most as many folds as there are, as PATworks does
+  (until wave 12 `inner: { method: "kfold" }`, `"venetian"`, `"contiguous"` and
+  `"loo"` dealt rows and were then refused); without `inner` one group is held
+  out at a time, where PATworks draws `numInnerFolds` folds of groups. `splits` in place of the outer
   folds takes any design, as in `gridSearch`: the pooled score is that of
   every held-out appearance, and the result has `splitPredictions`,
   `pooledPredictions`, `pooledSampleIndices`, `splits`, `testCounts` and
