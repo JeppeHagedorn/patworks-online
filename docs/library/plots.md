@@ -257,7 +257,7 @@ print(`the longest arrow is that of ${variables[0][longest]}; ${most} lies farth
 - Not when: The variables are few and you want to see the samples too: use biplot. A variable in the middle can still be explained by the next components. Noise is drawn as large as signal, since every variable has the same weight here: a wavelength that hardly varies can lie far out by chance with few samples. Neighbouring wavelengths lie in a chain; a place on the axis is easier to find in loadings.
 - Also called: correlation circle, circle of correlations, explained variables, unit circle, martens, figure, chart
 - Needs: response
-- Model: pls, pcr
+- Model: pls
 - Compare with: loadings+LoadingsPlot, biplot, correlation, scree+ExplainedVariancePlot
 - Evidence: plots_patworks.json#loadings.correlationLoadings; plots_patworks.json#loadings.responses; plots_reference.json#loadings.pls
 
@@ -289,7 +289,7 @@ print(`LV1 and LV2 explain more than half of ${numOuter} of ${figure.tables[0].c
 - Not when: You take a large coefficient for an important wavelength: where the signal hardly varies a large one does little, so look at plots.importance too. Nor is its sign that of the band: coefficients also take away what other substances add there. After a derivative the line belongs to the derivative. How sure each one is, plots.bootstrap shows.
 - Also called: regression coefficients, b vector, beta, b-coefficients, weights of the wavelengths, figure, chart
 - Needs: response
-- Model: pls, pcr
+- Model: pls, pcr, huberPls
 - Compare with: importance, bootstrap+plotBootstrapCI, loadings+LoadingsPlot, PLS
 - Evidence: plots_patworks.json#uses.coefficients; plots_reference.json#uses.coefficients
 
@@ -303,7 +303,7 @@ print(`LV1 and LV2 explain more than half of ${numOuter} of ${figure.tables[0].c
 // The regression vector with few components and with those of the model: when does it begin to jump?
 const last = template.steps.at(-1);
 for (const components of new Set([1, last.components])) {
-  const fitted = await pw.pipeline(...template.steps.slice(0, -1), last.op === "pcr" ? pw.pcr({ components }) : pw.pls({ components })).fit(cal);
+  const fitted = await pw.pipeline(...template.steps.slice(0, -1), { ...last, components }).fit(cal);
   const figure = await pw.plots.coefficients(fitted, cal, {});
   plot(figure);
   const [places, b] = figure.tables[0].columns.map(({ values }) => Array.from(values));
@@ -467,7 +467,7 @@ const components = Math.min(2, template.steps.at(-1).components);
 const least = 2 * components + 2;
 if (some.rows < least) print(`too few samples, ${some.rows}: a bootstrap of ${components} component${components > 1 ? "s" : ""} takes ${least}`);
 else {
-  const model = pw.pipeline(...template.steps.slice(0, -1), pw.pls({ components }));
+  const model = pw.pipeline(...template.steps.slice(0, -1), { ...template.steps.at(-1), components });
   const result = await pw.bootstrapPLS(model, some, { numBootstraps: 200, resample: whole ? "groups" : "samples", groups: whole, quantities: ["reg", "vip", "loadings"] }); // whole batches when they are kept whole
   const coefficients = await pw.plots.bootstrap(result, some, { quantity: "coefficients" });
   const vip = await pw.plots.bootstrap(result, some, {});
@@ -1357,7 +1357,7 @@ for (const figure of half < all.info.component ? [await pw.plots.latentDiagnosti
 - Not when: You judge new samples: they have no influence, and are left out here. The line 4/n is a habit, not a limit. Two wrong samples together can hide each other; repeated splitting, mccvOutlierMap(), finds those. Do not leave a sample out because it stands out: find the cause first.
 - Also called: cook, leverage, outlier, williams plot, residual against leverage, jackknife, figure, chart
 - Needs: response
-- Model: pls, pcr
+- Model: pls, pcr, mlr
 - Script name: plots.regressionInfluence
 - Compare with: regressionInfluence, CooksDistance, OutlierTriagePlot, plotMCCVOutliers
 - Evidence: plots_patworks.json#outliers.influence; plots_reference.json#outliers.refitted

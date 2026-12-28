@@ -155,13 +155,15 @@ function sourceFaults(built, only = null) {
   return { same, faults };
 }
 
-/** Everything an example gave: what it printed, listed and drew, and what the call it is about gave back. Numbers to the last bit; no addresses in the engine's memory, and no times taken. */
+/** Everything an example gave: what it printed, listed and drew, and what the call it is about gave back. Numbers to the last bit; no addresses in the engine's memory, no times taken, and not when a report was made: two of them can lie on both sides of a second. */
+const STARTED = Date.now() - 1000;
 function outcome(done) {
   const seen = new Set();
   // (what a result repeats of its options, as a step or a template does, says nothing of what they do)
   return JSON.stringify([done.text, done.tables, done.plots, done.figures, done.calls.map(({ result }) => (result?.op ? null : result))], (key, value) => {
     if (/ptr|handle|^_|^(?:options|seconds)$/.test(key) || typeof value === "function") return undefined;
     if (typeof value === "number") return Object.is(value, -0) ? "-0" : Number.isFinite(value) ? value : String(value);
+    if (typeof value === "string") return value.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g, (time) => (Date.parse(time) >= STARTED ? "now" : time));
     if (value === null || typeof value !== "object") return value;
     if (seen.has(value)) return "seen";
     seen.add(value);
