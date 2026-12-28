@@ -482,7 +482,7 @@ else {
 - Title: figure of the folds of a cross-validation
 - Stage: splits
 - Purpose: Draws which samples each fold or split trains on and which it tests, and counts the batches that are on both sides.
-- Use it when: You want to be sure what an error rests on before you believe it. Give the result of a cross-validation or a design, and groupBy the batch, the day or the sample a scan is of: a column that changes from training to test inside one group means that the model was tested on what it had almost seen. Look also for samples that are never tested, or many times, and for a fold with very few samples.
+- Use it when: You want to be sure what an error rests on before you believe it. Give the result of a cross-validation or a design, and groupBy the batch, the day or the sample a scan is of: a column that changes from training to test inside one group means that the model was tested on what it had almost seen. Look also for samples never tested, or many times, and for a fold with very few. Samples that share a pixel have a mixed colour.
 - Not when: You want to know which design is best before you make one: cvSchemes puts several beside each other. The figure sees only the groups you name: without groupBy it cannot tell that two rows are scans of one tablet. That no group is torn does not make the folds like the future; for that they follow time.
 - Also called: fold map, cross validation design, leakage, data leak, train test map, which samples are tested, nested cross validation folds, figure, chart
 - Needs: response

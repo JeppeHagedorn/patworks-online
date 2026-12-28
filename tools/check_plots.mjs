@@ -4840,6 +4840,89 @@ console.log("\nWhat a review once found\n");
   const plainOf = async (more) => JSON.stringify((await pw.plots.trajectory(values, { chart: "ewma", ...more })).info);
   is("... whose options for every chart are not said to be of one", [/only with chart: "shewhart"/.test(entry), await plainOf({ chartReference: [1, 2, 3] }) !== await plainOf(), await plainOf({ target: 1 }) !== await plainOf(), await plainOf({ limitMultiplier: 1 }) !== await plainOf()], [false, true, true, true]);
 }
+// ------------------------------------------- what the reviews of both halves left
+
+console.log("\nSmall data, new samples, and results of every search\n");
+{
+  const { plots } = pw;
+  const test = beer.role("test");
+  const model = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
+
+  // New samples, without reference values, of a response that has another name, or of two.
+  const fresh = new pw.Dataset({ ...test, y: new Float64Array(20).fill(NaN), responseName: "protein" });
+  const pair = (({ y: _, responseName: __, responseUnit: ___, ...rest }) => new pw.Dataset({ ...rest, Y: new Float64Array(40).fill(NaN), responseNames: ["fat", "protein"] }))(test);
+  const drawn = await Promise.all([fresh, pair].map((d) => plots.pipeline(model, d)));
+  is("pipeline() with new samples, whatever their response is called: no errors, no note of them, no refusal", drawn.map((figure) => [faultOf(figure), figure.info.metrics, figure.note, figure.card]), Array(2).fill([null, null, undefined, []]));
+  check("... and with reference values of another response it is refused as before", /^RESPONSE_MISMATCH/.test(await refusal(() => plots.pipeline(model, new pw.Dataset({ ...test, responseName: "protein" })))));
+
+  // Why the scores of two components correlate.
+  const through = await pw.pipeline(pw.pcr({ components: 2, fitIntercept: false })).fit(cal);
+  const noteOf = async (one, d) => (await plots.correlationLoadings(one, d)).note ?? "";
+  const said = [await noteOf(through, cal), await noteOf(model, test)];
+  is("correlationLoadings() of a model without an intercept does not say that its own samples are others", [/The model was fitted without taking off the means: the scores on the two components correlate \(r = /, /not just the samples/].flatMap((text) => said.map((one) => text.test(one))), [true, false, false, true]);
+
+  // A map with a part of its samples.
+  const map = await pw.umap({ numNeighbors: 5, maxIterations: 20, transformEpochs: 10 }).fit(cal);
+  const part = await plots.embedding(map, cal.take([0, 1, 2]));
+  is("a part of the samples of a map is called that, and not 0 new ones", [part.subtitle.split("  ·  ").at(-1), part.info.numNew], ["3 of the 40 of the map: beer (calibration, n = 3)", 0]);
+
+  // Two datasets that both lack the reference values of a part.
+  const lacking = (roles, known) => new pw.Dataset({ ...cal, roles: cal.ids.map((_, i) => roles[i % 2]), y: cal.y.map((v, i) => (known(i) ? v : NaN)) });
+  const [first, second] = [lacking(["calibration", "test"], (i) => i % 2 === 0), lacking(["calibration", "test"], (i) => i % 2 === 0)];
+  const short = second.take(Array.from({ length: 10 }, (_, i) => i));
+  const notes = await Promise.all([[first, second], [first, short], [first, cal.take([1, 3])], [first, new pw.Dataset({ ...cal.take([1, 3]), roles: ["test", "test"] })]].map(async ([a, b]) => (await plots.predicted(model, a, b)).note));
+  is("samples without reference values are counted over both datasets, also where another shows that part of the study", notes, ["The 40 test samples have no reference values or no predictions, and are not shown.", "The 25 test samples have no reference values or no predictions, and are not shown.", "The 20 test samples have no reference values or no predictions, and are not shown.", "20 test samples have no reference values or no predictions, and are not shown."]);
+
+  // A dataset of ids, axis and spectra alone, as a script makes it.
+  const bare = new pw.Dataset({ ids: cal.ids, axis: Array.from(cal.axis), X: Array.from(cal.X), y: Array.from(cal.y) });
+  const ofBare = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(bare);
+  const failed = [];
+  for (const [call, options] of Object.entries({ spectra: { colorBy: "role" }, scores: { colorBy: "role" }, loadings: {}, contributions: { row: 2 }, predicted: {}, residuals: {}, qq: {}, innerRelation: {}, outlierMap: {}, distances: {}, latentDiagnostics: {}, regressionInfluence: {}, outlierTriage: {}, influence: { samples: [1] }, pipeline: {}, preprocessing: {}, trajectory: {} })) {
+    const said = await (call === "spectra" ? plots.spectra(bare, options) : plots[call](ofBare, bare, options)).then(faultOf, (error) => `${error.code}: ${error.message}`);
+    if (said) failed.push(`${call}: ${said}`);
+  }
+  is("17 figures of a dataset made without roles and source rows", failed, []);
+
+  // Every kind of split and search, on real results.
+  const studied = new pw.Dataset({ ...cal.window(1200, 1400), classes: Array.from(cal.y, (v) => (v > 12 ? "high" : v > 10.5 ? "middle" : "low")), className: "strength" });
+  const repeats = await pw.makeSplits(studied, { method: "random", numFolds: 3, numRepeats: 2 });
+  const holdOuts = await pw.makeSplits(studied, { method: "holdout", numRepeats: 3 });
+  const oneHoldOut = await pw.makeSplits(studied, { method: "holdout" });
+  const forest = pw.pipeline(pw.randomForestClassifier({ numTrees: 5 }));
+  const grown = (data, plan) => pw.gridSearch(({ numTrees, minLeafSize }) => pw.pipeline(pw.randomForestClassifier({ numTrees, minLeafSize })), { numTrees: [2, 5], minLeafSize: [1, 4] }, data, plan);
+  const nested = await pw.nestedValidate((train, inner) => grown(train, inner), studied, { splits: holdOuts, innerSplits: (train) => pw.makeSplits(train, { method: "random", numFolds: 3, numRepeats: 2 }) });
+  const inner = await plots.splits(nested, studied, { innerOf: 2 });
+  const { trainIds, innerSplits } = nested.outerFolds[1];
+  const { rows: K, cols: n, values: codes } = inner.info.roleCodes;
+  const idsWith = (k, role) => studied.ids.filter((_, i) => codes[k * n + i] === role).sort();
+  is("the inner splits of a nested validation of forests, by the samples they are of", [K, n, Array.from({ length: K }, (_, k) => [idsWith(k, 1), idsWith(k, 2)])], [6, 40, innerSplits.map((split) => [split.trainIndices, split.testIndices].map((rows) => Array.from(rows, (i) => trainIds[i]).sort()))]);
+  check("... and those of the outer test set are in none", nested.outerFolds[1].testIds.every((one) => Array.from({ length: K }, (_, k) => codes[k * n + studied.ids.indexOf(one)]).every((code) => code === 0)));
+
+  const search = await grown(studied, { splits: repeats });
+  const [settings, path, lines] = [await plots.tuning(search, studied), await plots.searchPath(search), await plots.candidates(search, studied, { componentParameter: "numTrees" })];
+  is("a search of forests over repeated folds is drawn", [settings, path, lines].map(faultOf), [null, null, null]);
+  check("... its card names the settings of the chosen one, and the spread is that of the splits", path.card[0].startsWith(`numTrees ${search.bestParameters.numTrees}  ·  minLeafSize ${search.bestParameters.minLeafSize}: `) && settings.card[1].endsWith("between the splits"), `${path.card[0]} | ${settings.card[1]}`);
+  const kinds = { forest, "plsda()": pw.pipeline(pw.plsda({ components: 2 })), "boosted trees": pw.pipeline(pw.gradientBoostingClassifier({ numTrees: 5 })) };
+  const counted = [];
+  for (const [what, template] of Object.entries(kinds)) {
+    const folds = await plots.confusion(await pw.crossValidate(template, studied, { folds: 3 }), studied);
+    const several = await pw.crossValidate(template, studied, { splits: repeats });
+    const own = await plots.confusion(several.splitPredictions[1], studied.take(repeats.splits[1].testIndices));
+    counted.push([what, faultOf(folds) ?? faultOf(own), folds.info.n ?? folds.subtitle.includes("n = 40"), /give one of its splitPredictions/.test(await refusal(() => plots.confusion(several, studied)))]);
+  }
+  is("classifiers over folds, and one split of repeated ones, are counted; all of these together are refused, with what to give", counted.map(([what, fault, all, told]) => [what, fault, Boolean(all), told]), Object.keys(kinds).map((what) => [what, null, true, true]));
+  const boosted = pw.pipeline(pw.gradientBoostingRegressor({ numTrees: 5 }));
+  const once = await pw.crossValidate(boosted, studied, { splits: oneHoldOut });
+  const left = [];
+  for (const call of ["predicted", "residuals", "blandAltman", "qq", "residualDistribution", "trajectory"]) {
+    const figure = await plots[call](once, studied);
+    if (faultOf(figure) || !/cross-validation/.test(figure.subtitle)) left.push(`${call}: ${faultOf(figure)} ${figure.subtitle}`);
+  }
+  is("one hold-out of boosted trees in six figures, each of which says that it is a cross-validation", left, []);
+  check("a search over folds of the classes: the shuffles are of classes", (await plots.permutation(await pw.permutationTest(forest, studied, { numPermutations: 5, cv: { splits: holdOuts } }))).legend[0].label === "Shuffled classes");
+  const trees = await forest.fit(studied);
+  check("influence() of a classifier: the refusal is its own", /^UNSUPPORTED_MODEL: plots\.influence\(\)/.test(await refusal(() => plots.influence(trees, studied, { samples: [1] }))), await refusal(() => plots.influence(trees, studied, { samples: [1] })));
+}
 {
   // What runs the examples of the Library sees the figures that the script cell would draw.
   const { figures, error } = await run(pw, "const f = await pw.plots.spectra(cal); plot(f, f); plot([f]);", { cal });
