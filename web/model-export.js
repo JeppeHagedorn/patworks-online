@@ -155,7 +155,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
       this.unfinished = fitted.doubts?.[0];
       const { kernel } = steps[steps.length - 1];
       const linear = kernel === "linear";
-      const { responseNames } = fitted; // (of an lssvm() of several)
+      const { responseNames } = fitted; // (of an lssvm() or an svr() of several)
       Object.assign(this, { steps, axis, axisUnit, trainIds, modelType, preprocessor, model, classes, responseNames, outputs: (classes ?? responseNames)?.length ?? 1, em: [], stopped: [] });
       /** PATworks' SVM of the report and the manifest. */
       this.svm = {
@@ -229,7 +229,7 @@ export function functions({ Dataset, FittedFeatureSchema, FittedPipeline, Patwor
     return fitted.modelType ? new FittedMachine(given) : new FittedScores(given);
   }
 
-  /** Whether `fitted` is a pipeline of several responses (responses.js; an lssvm() of them is a FittedMachine by now), and how many outputs its program has: one for each, in their order, or one for each component. */
+  /** Whether `fitted` is a pipeline of several responses (responses.js; an lssvm() or an svr() of them is a FittedMachine by now), and how many outputs its program has: one for each, in their order, or one for each component. */
   const isSeveral = (fitted) => Boolean(severalPart.now?.isFitted(fitted));
   const outputsOf = (fitted) => (isSeveral(fitted) ? fitted.responseNames.length : fitted.outputs ?? 1);
   const operationOf = (fitted) => (fitted instanceof FittedScores || fitted instanceof FittedSpectra ? "transform" : fitted instanceof FittedMachine && fitted.classes ? "decision" : "predict");

@@ -369,7 +369,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
       const test = o.test;
       if (test !== undefined && !(test instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "test must be a dataset.");
       const referencesOf = (data, called) => {
-        if (several) return severalPart.now.referencesOf({ model: true, axis: fitted.axis, responseNames: several }, data, "summarizeWorkflow()", { called });
+        if (several) return severalPart.now.referencesOf({ model: true, axis: fitted.axis, steps: fitted.steps, responseNames: several }, data, "summarizeWorkflow()", { called });
         checkReferences(fitted, data, called);
         return data.y;
       };

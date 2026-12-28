@@ -321,6 +321,258 @@ console.log("PATworks' own test values (models_patworks.json)");
   irisPca.dispose();
 }
 
+// ---- HotellingT2, QResiduals and DModX of a pca(), and of steps that end in it.
+{
+  console.log("\nT², Q and DModX of pca()");
+  // OutliersReferenceTest: chemotools' values with PATworks' documented departures (tests/OutliersReferenceTest.m), AbsTol 2e-9 or RelTol 5e-9.
+  const outliers = JSON.parse(readFileSync(fixtures + "outliers_reference.json", "utf8"));
+  const tolerance = { abs: 2e-9, rel: 5e-9 };
+  const NAMES = { "jackson-mudholkar": "q", "chi-square": "qChiSquare", percentile: "qPercentile" };
+  for (const c of outliers.cases.filter((c) => c.modelKind === "pca" && c.detectorKind !== "Leverage")) {
+    const [train, reference, fresh] = [c.Xtrain, c.Xcal, c.Xtest].map((X, k) => dataset(["train", "reference", "new"][k], X));
+    const steps = c.prefix.map(({ kind, features }) => (kind === "StandardScaler" ? pw.standardScale() : pw.step("IndexSelector", { Features: features.map((j) => j - 1) })));
+    const last = pw.pca({ numComponents: c.modelOptions.NumComponents });
+    const model = steps.length ? await pw.fitSteps([...steps, last], train) : await last.fit(train);
+    const confidence = c.detectorOptions.Confidence ?? 0.95;
+    const [ofCal, ofNew] = [await model.diagnostics(reference, { confidence, calibration: reference }), await model.diagnostics(fresh, { confidence, calibration: reference })];
+    const values = (d, key) => d.rows.map((row) => row[key]);
+    let ok;
+    if (c.detectorKind === "HotellingT2") {
+      ok = within([ofNew.limits.t2], [(num(c.criticalValue[0]) * (c.numSamples + 1)) / c.numSamples], tolerance) && within(values(ofCal, "t2"), c.calStats, tolerance) && within(values(ofNew, "t2"), c.testStats, tolerance);
+    } else if (c.detectorKind === "QResiduals") {
+      ok = within([ofNew.limits[NAMES[c.detectorOptions.Method ?? "jackson-mudholkar"]]], c.criticalValue, tolerance) && within(values(ofCal, "q"), c.calStats, tolerance) && within(values(ofNew, "q"), c.testStats, tolerance);
+    } else {
+      const own = reference.rows - c.numComponents - 1;
+      const factor = Math.sqrt(own / (c.numSamples - c.numComponents - 1));
+      const scaled = (list) => flat(list).map((v) => factor * v);
+      ok = within(values(ofCal, "dmodx"), scaled(c.calStats), tolerance) && within(values(ofNew, "dmodx"), scaled(c.testStats), tolerance) && within(ofNew.dmodx, scaled(c.testStats), tolerance);
+      if (c.numModelFeatures === c.numComponents) ok &&= Number.isNaN(ofNew.limits.dmodx) && ofNew.warnings.some((text) => text.includes("DModX limit is undefined: 7 components describe all 7 variables"));
+    }
+    check(`${c.name}: PATworks' ${c.detectorKind} of new and of reference rows, and its limit`, ok, JSON.stringify([ofNew.limits, c.criticalValue]));
+    model.dispose();
+  }
+  // tools/make_outlier_reference.py: scikit-learn, SciPy.
+  const independent = JSON.parse(readFileSync(fixtures + "outliers_independent.json", "utf8"));
+  const [cal, test] = [beer.role("calibration"), beer.role("test")];
+  let far = 0;
+  for (const c of independent.cases.filter((c) => c.model === "pca")) {
+    const last = pw.pca({ numComponents: c.components });
+    const model = c.preprocess === "snv" ? await pw.fitSteps([pw.snv(), last], cal) : await last.fit(cal);
+    const [own, fresh] = [await model.diagnostics(undefined, { confidence: c.confidence }), await model.diagnostics(test, { confidence: c.confidence })];
+    const { limits } = fresh;
+    const of = (d, key) => d.rows.map((row) => row[key]);
+    for (const [a, e] of [[of(own, "t2"), c.t2Cal], [of(fresh, "t2"), c.t2Test], [of(own, "q"), c.qCal], [of(fresh, "q"), c.qTest], [of(own, "dmodx"), c.dmodxCal], [of(fresh, "dmodx"), c.dmodxTest], [[limits.t2], [c.t2PredictionLimit]], [[limits.t2Calibration], [c.t2CalibrationLimit]], [[limits.q], [c.qJacksonMudholkar]], [[limits.qChiSquare], [c.qChiSquare]], [[limits.qPercentile], [c.qPercentile]], [[limits.dmodx], [c.dmodxLimit]]]) far = Math.max(far, relWorst(a, e));
+    model.dispose();
+  }
+  check(`beer, raw and after snv(), 4 and 8 components, two confidences: scikit-learn's and SciPy's values and limits (${sci(far)} <= 1e-8)`, far <= 1e-8);
+  // AuditNumericsFixesTest: one residual direction, in units from 1e-100 to 1e100; the calibration rows of a Hadamard matrix.
+  const [box, jackson] = [(2 / 3) * 1.3859038243496777 ** 2 * 2, (2 / 3) * (1 - 2 / 9 + 1.6448536269514722 * Math.sqrt(2 / 9)) ** 3];
+  for (const scale of [1, 1e-100, 1e-50, 1e50, 1e100]) {
+    const model = await pw.pca({ numComponents: 1 }).fit(dataset("one direction", [[3, 0], [-3, 0], [0, 1], [0, -1]].map((row) => row.map((v) => v * scale))));
+    const { limits, rows } = await model.diagnostics(dataset("new", [[0, scale], [0, 5 * scale]]));
+    check(`Q limits in units of ${scale}: their closed forms, and one of two new rows beyond`, within([limits.q / scale ** 2, limits.qChiSquare / scale ** 2], [jackson, box], { rel: 1e-12 }) && !rows[0].beyond && rows[1].beyond, JSON.stringify(limits));
+    model.dispose();
+  }
+  const hadamard = (n) => (n === 1 ? [[1]] : [1, -1].flatMap((sign) => hadamard(n / 2).map((row) => row.concat(row.map((v) => sign * v)))));
+  const spread = [20, 2, ...Array(39).fill(0.4)];
+  const flagged = await pw.pca({ numComponents: 1 }).fit(dataset("hadamard", hadamard(64).map((row) => row.slice(1, 42).map((v, j) => v * spread[j]))));
+  const own = await flagged.diagnostics();
+  check("a limit above the Q of its own calibration rows (10.24): 24.440671063997865", within([own.limits.q], [24.440671063997865], { rel: 1e-6 }) && own.rows.every((row) => Math.abs(row.q - 10.24) <= 1e-6 && row.qRatio < 1));
+  flagged.dispose();
+
+  // The same numbers by the other route there is: a pcr() has the PCA of its spectra.
+  const template = pw.pca({ numComponents: 4 });
+  const model = await template.fit(cal);
+  const twin = await pw.pipeline(pw.pcr({ components: 4 })).fit(cal);
+  const alike = (a, b) => ["t2", "q", "dmodx", "t2Ratio", "qRatio", "dmodxRatio"].reduce((most, key) => Math.max(most, relWorst(a.rows.map((row) => row[key]), b.rows.map((row) => row[key]))), relWorst(Object.values(a.limits), Object.values(b.limits)));
+  const [found, theirs] = [await model.diagnostics(test, { confidence: 0.9 }), await twin.diagnostics(test, { confidence: 0.9 })];
+  const [ownRows, theirOwn] = [await model.diagnostics(cal, { cohort: "calibration" }), await twin.diagnostics()];
+  check(`new and calibration rows as a pcr() of the same spectra judges them (${sci(Math.max(alike(found, theirs), alike(ownRows, theirOwn)))} <= 1e-10)`, alike(found, theirs) <= 1e-10 && alike(ownRows, theirOwn) <= 1e-10 && found.confidence === 0.9 && found.components === 4 && found.cohort === "new" && ownRows.cohort === "calibration");
+  check("rows says what hotellingT2, qResiduals and dmodx say", same64(found.rows.map((r) => r.t2), found.hotellingT2) && same64(found.rows.map((r) => r.q), found.qResiduals) && same64(found.rows.map((r) => r.dmodx), found.dmodx));
+  const uncentred = await model.diagnostics(test, { meanCentered: false });
+  const [n, a, p] = [cal.rows, 4, cal.cols];
+  check("meanCentered: false gives the calibration rows one more degree of freedom", within(uncentred.dmodx, (await model.diagnostics(test)).dmodx.map((v) => v * Math.sqrt((n - a) / (n - a - 1))), { rel: 1e-12 }) && uncentred.limits.dmodx > 1 && uncentred.limits.t2 !== found.limits.t2);
+
+  // latentDiagnostics.m: a PCA's path is that of the pcr(), and its end is diagnostics().
+  const [path, theirPath] = [await model.latentDiagnostics(undefined, { test, validation: cal }), await twin.latentDiagnostics(undefined, { test, validation: cal })];
+  const pathApart = Math.max(...["qLimit", "t2Limit"].map((key) => relWorst(path[key], theirPath[key])), ...["calibration", "test", "validation"].flatMap((set) => ["q", "t2", "t2Increment"].map((key) => relWorst(path[set][key], theirPath[set][key]))));
+  check(`latentDiagnostics(): Q, T² and their limits with 1 to 4 components as of the pcr() (${sci(pathApart)} <= 1e-10)`, pathApart <= 1e-10 && path.kind === "pca" && path.componentLabel === "PC" && path.stableComponents === 4);
+  const atEnd = await model.diagnostics(test);
+  check("... at the last one those of diagnostics(), the limit of Q its percentile", within(path.test.q.map((row) => row[3]), atEnd.qResiduals, { rel: 1e-9 }) && within(path.test.t2.map((row) => row[3]), atEnd.hotellingT2, { rel: 1e-9 }) && within([path.qLimit[3]], [atEnd.limits.qPercentile], { rel: 1e-9 }));
+  const chosen = await model.latentDiagnostics(test, { components: [3, 1], confidence: 0.8 });
+  check("... of chosen counts, with other rows for the limits", same64(chosen.components, [3, 1]) && chosen.calibration.q.length === test.rows && same64(chosen.calibration.q.map((row) => row[0]), path.test.q.map((row) => row[2])));
+
+  // Whitened scores and an EM fit have the same plane; gaps in new rows.
+  const white = await pw.pca({ numComponents: 4, whiten: true }).fit(cal);
+  check("a whitened PCA has the same statistics and limits", alike(await white.diagnostics(test), atEnd) <= 1e-10);
+  const holed = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => (k % 1931 === 7 ? NaN : v)) });
+  const em = await pw.pca({ numComponents: 4, missingX: "em" }).fit(holed);
+  const filled = holed.X.slice();
+  em.missingEntries.forEach(({ row, column }, k) => (filled[row * cal.cols + column] = em.imputedValues[k]));
+  const completed = new pw.Dataset({ ...cal, X: filled });
+  const ofGaps = await em.diagnostics(new pw.Dataset({ ...test, X: Float64Array.from(test.X, (v, k) => (k === 5 || k === 9 ? NaN : v)) }), { missingX: "tsr" });
+  check("fitted with gaps: the limits are those of the imputed calibration rows", alike(await em.diagnostics(), await em.diagnostics(completed, { cohort: "calibration" })) === 0 && alike(await em.diagnostics(test), await em.diagnostics(test, { calibration: completed })) === 0);
+  check("a new row with gaps has no DModX and says how many", ofGaps.rows[0].numMissing === 2 && Number.isNaN(ofGaps.rows[0].dmodx) && ofGaps.rows[0].q === ofGaps.qResiduals[0] && !("numMissing" in ofGaps.rows[1]) && Number.isFinite(ofGaps.rows[1].dmodx));
+  // As many components as the rows allow, and rows that are all the same.
+  const every = await pw.pca().fit(cal.take([0, 1, 2, 3, 4]));
+  const exact = await every.diagnostics(test);
+  check("all components of 5 rows: 4 count for T², Q and the calibration limit have none, and warnings say so", exact.warnings.length === 2 && Number.isFinite(exact.limits.t2) && Number.isNaN(exact.limits.t2Calibration) && Number.isNaN(exact.limits.q) && exact.rows.every((row) => row.qRatio !== row.qRatio), JSON.stringify([exact.limits, exact.warnings]));
+
+  // Steps that end in a PCA: the PCA of what the others give.
+  const range = pw.selectRange({ start: 600, end: 1200 });
+  const steps = await pw.fitSteps([range, pw.snv(), template], cal);
+  const before = await pw.fitSteps([range, pw.snv()], cal);
+  const alone = await template.fit(before.transformed);
+  const rowsBefore = await before.transform(test);
+  const [chained, single] = [await steps.diagnostics(test), await alone.diagnostics(rowsBefore)];
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  check("fitSteps([..., pca()]).diagnostics(): the PCA of the preprocessed spectra, bit for bit", same(chained, single) && same(await steps.diagnostics(), await alone.diagnostics()) && same64(chained.scores, (await steps.transform(test)).X));
+  check("... and its latentDiagnostics()", same(await steps.latentDiagnostics(undefined, { test }), await alone.latentDiagnostics(undefined, { test: rowsBefore })) && same(await steps.latentDiagnostics(test, { validation: cal, components: [2] }), await alone.latentDiagnostics(rowsBefore, { validation: before.transformed, components: [2] })));
+  const [split, plain] = [await steps.modelContributions(test), await alone.modelContributions(rowsBefore)];
+  check("... and its modelContributions(), at the wavelengths and columns of the data", same(split.qAmplitude, plain.qAmplitude) && same(split.t2Contributions, plain.t2Contributions) && same64(split.axis, before.axis === null ? [] : rowsBefore.axis) && split.columns.every((j, k) => cal.axis[j] === split.axis[k]) && split.columns[0] > 0);
+  const twinSteps = await pw.pipeline(range, pw.snv(), pw.pcr({ components: 4 })).fit(cal);
+  check("... which are those of a pipeline that ends in pcr()", alike(chained, await twinSteps.diagnostics(test)) <= 1e-9 && relWorst(split.qContributions, (await twinSteps.modelContributions(test)).qContributions) <= 1e-9);
+  const twice = await pw.fitSteps([pw.pca({ numComponents: 6 }), pw.pca({ numComponents: 2 })], cal);
+  const ofComputed = await twice.modelContributions(test);
+  check("behind computed features the contributions have their names", ofComputed.axis === null && ofComputed.columns === null && ofComputed.names.join() === "pca0,pca1,pca2,pca3,pca4,pca5" && ofComputed.qAmplitude[0].length === 6);
+  const imputing = await pw.fitSteps([pw.fittedImputerStep(), template], holed);
+  check("behind an imputer spectra with gaps are filled by it, the calibration spectra too", (await imputing.diagnostics(holed)).rows.every((row) => Number.isFinite(row.dmodx)) && (await imputing.diagnostics()).rows.length === 40);
+  const robust = await pw.fitSteps([pw.snv(), pw.robustPca({ numComponents: 2 })], cal);
+  const snvCal = (await pw.fitSteps([pw.snv()], cal)).transformed;
+  const robustAlone = await pw.robustPca({ numComponents: 2 }).fit(snvCal);
+  check("steps that end in robustPca(): its own diagnostics() and latentDiagnostics()", same(await robust.diagnostics(cal), await robustAlone.diagnostics(snvCal)) && same(await robust.latentDiagnostics(), await robustAlone.latentDiagnostics()));
+  const later = await pw.fitSteps([pw.snv(), pw.robustPca({ numComponents: 5 }), pw.standardScale(), pw.pca({ numComponents: 2 })], cal);
+  const scores = (await pw.fitSteps([pw.snv(), pw.robustPca({ numComponents: 5 }), pw.standardScale()], cal)).transformed;
+  check("a pca() behind a step of a later family", same((await later.diagnostics()).rows, (await (await pw.pca({ numComponents: 2 }).fit(scores)).diagnostics()).rows) && (await later.modelContributions(test)).names.length === 5);
+
+  // A step that centres each batch by its own mean needs the batches in these questions too, in the engine's chain and in one with a later step.
+  const batched = (d, names) => new pw.Dataset({ ...d, groups: d.ids.map((_, i) => names[i % names.length]), groupName: "batch" });
+  const [calBatches, testBatches] = [batched(cal, ["b", "a", "c"]), batched(test, ["c", "b"])]; // (in another order, so that the codes of new rows count)
+  const byBatch = pw.groupCenterStep({ mode: "within" });
+  const grid = pw.interpolateAxisStep({ commonXAxis: Array.from({ length: 40 }, (_, j) => 1100 + 20 * j) });
+  for (const [what, list, ending] of [
+    ["alone", [byBatch], template], ["behind snv()", [pw.snv(), byBatch], template], ["before snv()", [byBatch, pw.snv()], template],
+    ["behind a later step", [grid, byBatch], template], ["behind it and before snv()", [grid, byBatch, pw.snv()], template], ["before rotatedPca()", [byBatch], pw.rotatedPca({ numComponents: 3 })],
+  ]) {
+    const chain = await pw.fitSteps([...list, ending], calBatches);
+    const only = await pw.fitSteps(list, calBatches);
+    const [centred, fresh] = [only.transformed, await only.transform(testBatches)];
+    const after = await ending.fit(centred);
+    const [d, e] = [await chain.modelContributions(testBatches), await after.modelContributions(fresh)];
+    const path = ending !== template || same(await chain.latentDiagnostics(undefined, { test: testBatches }), await after.latentDiagnostics(undefined, { test: fresh }));
+    check(`groupCenterStep() in mode "within" ${what}: diagnostics(), latentDiagnostics() and modelContributions() of the centred spectra, bit for bit`, same(await chain.diagnostics(testBatches), await after.diagnostics(fresh)) && same(await chain.diagnostics(), await after.diagnostics()) && path && same(d.qAmplitude, e.qAmplitude) && same(d.t2Contributions, e.t2Contributions));
+    const without = await outcome(() => chain.diagnostics(test));
+    check("... and new rows without batches are refused", /MissingGroupLabels/.test(without.error?.message), shown(without.error));
+    for (const one of [chain, only, after]) one.dispose();
+  }
+  const level = await pw.pca({ numComponents: 2 }).fit(new pw.Dataset({ ...cal, X: new Float64Array(cal.X.length).fill(1) }));
+  const [none] = (await level.diagnostics()).warnings;
+  check("spectra that do not differ: no T² limit because no component could be extracted, not for want of rows", /^The T² limit is undefined: no component could be extracted, so/.test(none), none);
+
+  const refused = [
+    ["other rows as the calibration rows", () => model.diagnostics(test, { cohort: "calibration" }), "NOT_CALIBRATION"],
+    ["other rows for the limits of the own ones", () => model.diagnostics(undefined, { calibration: test }), "INVALID_OPTION"],
+    ["missingX for the own rows", () => model.diagnostics(undefined, { missingX: "tsr" }), "INVALID_OPTION"],
+    ["confidence 1", () => model.diagnostics(test, { confidence: 1 }), "INVALID_OPTION"],
+    ["a cohort there is not", () => model.diagnostics(test, { cohort: "old" }), "INVALID_OPTION"],
+    ["meanCentered as a number", () => model.diagnostics(test, { meanCentered: 1 }), "INVALID_OPTION"],
+    ["an option there is not", () => model.diagnostics(test, { limits: true }), "INVALID_OPTION"],
+    ["one row for the limits", () => model.diagnostics(test, { calibration: cal.take([0]) }), "TOO_FEW_ROWS"],
+    ["gaps in the rows for the limits", () => model.diagnostics(test, { calibration: holed }), "NON_FINITE"],
+    ["gaps for latentDiagnostics()", () => em.latentDiagnostics(holed), "NON_FINITE"],
+    ["a fifth of 4 components", () => model.latentDiagnostics(undefined, { components: [5] }), "INVALID_OPTION"],
+    ["steps that end in none", () => before.diagnostics(test), "UNSUPPORTED_MODEL"],
+    ["another axis", () => steps.diagnostics(rowsBefore), "AXIS_MISMATCH"],
+  ];
+  for (const [what, run, code] of refused) {
+    const { error } = await outcome(run);
+    check(`refused, ${what}: ${code}`, error?.code === code, shown(error));
+  }
+  check("a fitted pca() keeps its calibration spectra", model.calibration.X.length === cal.X.length);
+  for (const one of [model, steps, later, robust]) one.dispose();
+  check("... until dispose()", model.calibration === null);
+  const gone = await Promise.all([model, steps, later, robust].flatMap((one) => [outcome(() => one.diagnostics(test)), outcome(() => one.latentDiagnostics())]));
+  check("after dispose(): STALE_HANDLE", gone.every(({ error }) => error?.code === "STALE_HANDLE"), gone.map(({ error }) => shown(error)).join("; "));
+}
+
+// ---- PLS.transform's second output and PLS.inverseTransform, of one response and of several.
+{
+  console.log("\nScores of the responses, and both blocks from their scores: pls()");
+  const cases = JSON.parse(readFileSync(fixtures + "pls2_patworks_reference.json", "utf8")).cases.filter((c) => c.options.DType !== "single");
+  const pickSpectra = ({ y, responseName, responseUnit, ...rest }) => rest;
+  const several = (name, X, Y) => new pw.Dataset({ ...pickSpectra(dataset(name, X)), Y: Float64Array.from(Y.flat()), responseNames: Y[0].map((_, j) => `y${j + 1}`), responseUnits: Y[0].map(() => "") });
+  const tolerance = { abs: 1e-9, rel: 2e-9 };
+  for (const c of cases.filter((c) => c.maxStableComponents > 0)) {
+    const [k, q] = [c.numComponents, c.Ytrain[0].length];
+    const of = (name, X, Y) => (q > 1 ? several(name, X, Y) : dataset(name, X, { y: Y.flat() }));
+    const [train, fresh] = [of("train", c.Xtrain, c.Ytrain), of("new", c.Xtest, c.Ytest)];
+    const model = await pw.pipeline(pw.pls({ components: k, scale: c.scale, algorithm: c.algorithm })).fit(train);
+    const { xWeights } = await model.latentVariables();
+    const sign = Array.from({ length: k }, (_, a) => (c.xWeights.reduce((sum, row, j) => sum + row[a] * xWeights[j * k + a], 0) < 0 ? -1 : 1));
+    const { scores, yScores, columns } = await model.transform(fresh, { yScores: true });
+    const signed = (values) => Array.from(values, (v, at) => v * sign[at % k]);
+    const back = await model.inverseTransform(scores, { yScores });
+    const ok = within(signed(scores), c.testXScores, tolerance) && within(signed(yScores), c.testYScores, tolerance) && within(back.X, c.reconstructedX, tolerance) && within(back.Y, c.reconstructedY, tolerance);
+    check(`${c.name}: PATworks' scores of both blocks and what is rebuilt from them`, ok && columns === k && back.rows === c.Xtest.length && back.cols === c.Xtest[0].length && same64(back.axis, fresh.axis), sci(Math.max(worst(signed(yScores), c.testYScores), worst(back.X, c.reconstructedX), worst(back.Y, c.reconstructedY))));
+    model.dispose();
+  }
+  const [cal, test] = [beer.role("calibration"), beer.role("test")];
+  const range = pw.selectRange({ start: 600, end: 1200 });
+  for (const algorithm of ["ikpls1", "ikpls2", "simpls", "dspls"]) {
+    const model = await pw.pipeline(range, pw.snv(), pw.pls({ components: 4, algorithm, scale: true })).fit(cal);
+    const { scores, yScores } = await model.transform(test, { yScores: true });
+    // One response: u = (y - mean) / SD / (q q') q, from the definition of a pseudo-inverse.
+    const { yLoadings, xScores } = await model.latentVariables();
+    const mean = cal.y.reduce((a, b) => a + b) / cal.rows;
+    const sd = Math.sqrt(cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (cal.rows - 1));
+    const length = yLoadings.reduce((sum, v) => sum + v * v, 0);
+    const u = Array.from(test.y).flatMap((v) => Array.from(yLoadings, (l) => (((v - mean) / sd) * l) / length));
+    // What is left of the spectra is what diagnostics() calls Q.
+    const back = await model.inverseTransform(scores, { yScores });
+    const seen = (await pw.fitSteps([range, pw.snv()], cal)).transform(test);
+    const { X, axis } = await seen;
+    const q = Array.from({ length: test.rows }, (_, i) => back.X.subarray(i * back.cols, (i + 1) * back.cols).reduce((sum, v, j) => sum + (X[i * back.cols + j] - v) ** 2, 0));
+    const { rows } = await model.diagnostics(test);
+    check(`${algorithm}: the scores of the references by their formula, which give these again; Q is what the rebuilt spectra lack`, relWorst(yScores, u) <= 1e-12 && relWorst(back.Y, test.y) <= 1e-12 && relWorst(q, rows.map((row) => row.q)) <= 1e-9 && same64(back.axis, axis) && back.columns.every((j, at) => cal.axis[j] === axis[at]));
+    const some = await model.inverseTransform(Array.from({ length: test.rows }, (_, i) => scores.slice(i * 4, i * 4 + 2)));
+    const flatly = await model.inverseTransform(scores.filter((_, at) => at % 4 < 2), { columns: 2 });
+    const fewer = await pw.pipeline(range, pw.snv(), pw.pls({ components: 2, algorithm, scale: true })).fit(cal);
+    check("... from the first two components: as the model of two", same64(some.X, flatly.X) && relWorst(some.X, (await fewer.inverseTransform((await fewer.transform(test)).scores)).X) <= 1e-12 && !("Y" in some));
+    check("... { yScores: false } is transform() without the option", JSON.stringify(await model.transform(test, { yScores: false })) === JSON.stringify(await model.transform(test)) && xScores.length === 160);
+    for (const one of [model, fewer]) one.dispose();
+  }
+  // MissingY: a row without its reference has scores of the spectra alone (PLS.scoreResponses), or is refused.
+  const lacking = new pw.Dataset({ ...test, y: test.y.map((v, i) => (i === 1 ? NaN : v)) });
+  const [strict, lenient] = [await pw.pipeline(pw.pls({ components: 3 })).fit(cal), await pw.pipeline(pw.pls({ components: 3, missingY: "omit" })).fit(cal)];
+  const holes = await lenient.transform(lacking, { yScores: true });
+  check('missingY: "omit": NaN for the row without a reference, the others as ever', holes.yScores.every((v, at) => Number.isNaN(v) === (Math.floor(at / 3) === 1)) && holes.scores.every(Number.isFinite));
+  const pcr = await pw.pipeline(pw.pcr({ components: 2 })).fit(cal);
+  for (const [what, run, code] of [
+    ["a missing reference", () => strict.transform(lacking, { yScores: true }), "NON_FINITE"],
+    ["an infinite one", () => lenient.transform(new pw.Dataset({ ...test, y: test.y.map((v, i) => (i ? v : Infinity)) }), { yScores: true }), "NON_FINITE"],
+    ["yScores as a word", () => strict.transform(test, { yScores: "yes" }), "INVALID_OPTION"],
+    ["yScores of a pcr()", () => pcr.transform(test, { yScores: true }), "UNSUPPORTED_MODEL"],
+    ["inverseTransform() of a pcr()", () => pcr.inverseTransform([[1, 2]]), "UNSUPPORTED_MODEL"],
+    ["more scores than components", () => strict.inverseTransform([[1, 2, 3, 4]]), "SHAPE_MISMATCH"],
+    ["rows of two lengths", () => strict.inverseTransform([[1, 2], [1]]), "SHAPE_MISMATCH"],
+    ["no scores", () => strict.inverseTransform([]), "SHAPE_MISMATCH"],
+    ["numbers that fill no rows", () => strict.inverseTransform([1, 2, 3, 4]), "SHAPE_MISMATCH"],
+    ["a score that is no number", () => strict.inverseTransform([[1, NaN]]), "NON_FINITE"],
+    ["scores and yScores of other numbers of samples", () => strict.inverseTransform([[1, 2, 3], [1, 2, 3]], { yScores: [[1, 2, 3]] }), "SHAPE_MISMATCH"],
+    ["what transform() gave, whole", async () => strict.inverseTransform(await strict.transform(test)), "INVALID_OPTION"],
+    ["an option there is not", () => strict.inverseTransform([[1]], { rows: 1 }), "INVALID_OPTION"],
+  ]) {
+    const { error } = await outcome(run);
+    check(`refused, ${what}: ${code}`, error?.code === code, shown(error));
+  }
+  const linear = await pw.pipeline(pw.pca({ numComponents: 3 }), pw.mlr()).fit(cal);
+  const [plainly, withY] = [await outcome(() => linear.transform(test)), await outcome(() => linear.transform(test, { yScores: true }))];
+  check("yScores of an mlr(): refused as its transform() is, as a model without scores", withY.error?.code === "UNSUPPORTED_MODEL" && withY.error.message === plainly.error.message && /mlr\(\) regresses on the variables themselves/.test(withY.error.message), shown(withY.error));
+  linear.dispose();
+  strict.dispose();
+  check("after dispose(): STALE_HANDLE", (await outcome(() => strict.inverseTransform([[1]]))).error?.code === "STALE_HANDLE" && (await outcome(() => strict.transform(test, { yScores: true }))).error?.code === "STALE_HANDLE");
+}
+
 // ---- MissingDataTest / MissingDataFitTest assertions on deterministic rank-3 data.
 {
   const m = patworks.missing;

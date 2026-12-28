@@ -16,8 +16,9 @@ pub struct GaussianProcessModel(GaussianProcess);
 
 #[wasm_bindgen]
 impl GaussianProcessModel {
-    /// Fit on rows x cols spectra and one response. "auto" is an empty
-    /// `length_scale`, or NaN for the two SDs.
+    /// Fit on rows x cols spectra and one response, of several the one in place
+    /// `response`, from 0. "auto" is an empty `length_scale`, or NaN for the
+    /// two SDs.
     #[allow(clippy::too_many_arguments)]
     pub fn fit(
         x: &[f64],
@@ -36,6 +37,7 @@ impl GaussianProcessModel {
         scale: bool,
         max_iterations: f64,
         tolerance: f64,
+        response: usize,
     ) -> Result<GaussianProcessModel, JsError> {
         let given = |v: f64| (!v.is_nan()).then_some(v);
         let options = GpOptions {
@@ -52,7 +54,7 @@ impl GaussianProcessModel {
             max_iterations: whole("maxIterations", max_iterations, 1)?,
             tolerance,
         };
-        GaussianProcess::fit(&matrix_of(x, rows, cols)?, y, &options)
+        GaussianProcess::fit_response(&matrix_of(x, rows, cols)?, y, &options, response)
             .map(GaussianProcessModel)
             .map_err(js_error)
     }

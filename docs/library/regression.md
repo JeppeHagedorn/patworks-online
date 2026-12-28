@@ -490,7 +490,7 @@ else await (whole ? weigh(true).catch(alone) : weigh(false));
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
-| views | A list with the steps of each view; [] is the spectra as they are. No steps that look at the reference values | | [[pw.snv()], [a derivative]] |
+| views | A list with the steps of each view; [] is the spectra as they are. Any step will do that is not fitted yet; a selector learns from the training samples alone, in every fold | | [[pw.snv()], [a derivative]] |
 | components | How many components each view gets, in the order of the views; 0 leaves a view out | components | [2, 2], then [3, 1] and [1, 3] |
 
 <!-- expect: SNV alone: RMSECV \d+\.\d{4} with \d components?, \d+\.\d{4} at best of \d -->

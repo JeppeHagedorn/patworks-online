@@ -6,30 +6,42 @@
 // bayesian_cls.rs, in the module of the later families) has the arithmetic.
 // No DOM.
 
-export function functions({ Dataset, FittedRegressor, FittedStandalone, PatworksError, Predictions, checkDataset, engine, engineCall, finiteNumber, matrixOf, member, mixtureMatrix, onlyOptions, regressorError, regressorFailure, regressorFlag, regressorRows, requireFinite, requireFiniteSpectra, sameAxis, scoreResponse, shown, wave7Options, wholeAtLeast, wholeNumber }) {
+export function functions({ Dataset, FittedRegressor, FittedStandalone, PatworksError, Predictions, checkDataset, engine, engineCall, families, finiteNumber, matrixOf, member, mixtureMatrix, onlyOptions, regressorError, regressorFailure, regressorFlag, regressorRows, requireFiniteSpectra, sameAxis, scoreResponse, severalPart, shown, wave7Options, wholeAtLeast, wholeNumber }) {
   /** "auto" as the engine takes it. */
   const start = (value) => (value === "auto" ? NaN : value);
 
   /** The noise SD, over the SD of the response, below which a Gaussian process passes through its calibration samples. */
   const ALMOST_NONE = 1e-3;
 
+  /**
+   * A process for each response, with kernel settings of its own. Of several
+   * `details` has what they share, whether all converged, and perResponse: an
+   * entry for each with what is its own, as `details` of one response has it.
+   */
   class FittedGaussianProcess extends FittedRegressor {
     constructor(steps, model, dataset, prepared) {
       super(steps, model, dataset, prepared);
-      const { ard, maxIterations, optimize } = steps[steps.length - 1];
-      const { converged, jitter, lengthScale, noiseSD, optimization, logMarginalLikelihood, yScale } = this.details;
+      let { rows } = dataset;
+      families.everyResponse(this, dataset, (own, _, name) => {
+        this.#learned(own, name, steps[steps.length - 1], rows);
+        rows = Infinity;
+      });
+    }
+
+    /** What to say of the settings that were found: `name` begins it. What ard: true asks of the `rows` is said once, not of every response. */
+    #learned({ converged, jitter, lengthScale, noiseSD, optimization, logMarginalLikelihood, yScale }, name, { ard, maxIterations, optimize }, rows) {
       if (!converged) {
         const best = optimization.reduce((a, b) => (b.value < a.value ? b : a));
         this.warnings.push(
           best.stopReason === "iteration-limit"
-            ? `The search for the kernel settings still improved after ${maxIterations} steps; the last ones are kept. A larger maxIterations lets it go on.`
-            : `The search for the kernel settings found no better ones after ${best.iterations} steps although the slope of the likelihood is still ${Number(best.projectedGradientNorm).toPrecision(2)}. They are kept (log marginal likelihood ${logMarginalLikelihood.toPrecision(6)}); another seed or more numRestarts may find better ones.`,
+            ? `${name}The search for the kernel settings still improved after ${maxIterations} steps; the last ones are kept. A larger maxIterations lets it go on.`
+            : `${name}The search for the kernel settings found no better ones after ${best.iterations} steps although the slope of the likelihood is still ${Number(best.projectedGradientNorm).toPrecision(2)}. They are kept (log marginal likelihood ${logMarginalLikelihood.toPrecision(6)}); another seed or more numRestarts may find better ones.`,
         );
       }
-      if (ard && optimize && lengthScale.length + 2 >= dataset.rows) this.warnings.push(`ard: true gives each of the ${lengthScale.length} variables a length scale of its own, which ${dataset.rows} samples cannot settle: the model may fit chance. Put pca() with a few components in front, or use ard: false.`);
+      if (ard && optimize && lengthScale.length + 2 >= rows) this.warnings.push(`ard: true gives each of the ${lengthScale.length} variables a length scale of its own, which ${rows} samples cannot settle: the model may fit chance. Put pca() with a few components in front, or use ard: false.`);
       // (Not whether it ended at minNoiseSD: that may be the error that repeat analyses gave, and the slope vanishes a little above it.)
-      if (optimize && noiseSD < ALMOST_NONE * yScale) this.warnings.push(`The search took the reference values as almost free of error (a noise SD of ${noiseSD.toPrecision(2)}, ${(noiseSD / yScale).toPrecision(2)} of the response's SD): the model passes through practically all of them, and the SDs of predictions may be too small. If repeat analyses show a larger error, give that as minNoiseSD, or as noiseSD with optimize: false.`);
-      if (jitter) this.warnings.push(`Two or more calibration spectra are the same to rounding for this kernel, so ${jitter.toPrecision(2)} (in squared SDs of the response) was added to the noise variance to solve for the model. A larger noiseSD or minNoiseSD avoids it.`);
+      if (optimize && noiseSD < ALMOST_NONE * yScale) this.warnings.push(`${name}The search took the reference values as almost free of error (a noise SD of ${noiseSD.toPrecision(2)}, ${(noiseSD / yScale).toPrecision(2)} of the response's SD): the model passes through practically all of them, and the SDs of predictions may be too small. If repeat analyses show a larger error, give that as minNoiseSD, or as noiseSD with optimize: false.`);
+      if (jitter) this.warnings.push(`${name}Two or more calibration spectra are the same to rounding for this kernel, so ${jitter.toPrecision(2)} (in squared SDs of the response) was added to the noise variance to solve for the model. A larger noiseSD or minNoiseSD avoids it.`);
     }
 
     /**
@@ -37,7 +49,8 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
      * limits that hold a new measurement with probability `coverage` (0.95) if
      * the model is right: { ids, values, sd, lower, upper, coverage, quantile,
      * includeNoise }, and the warnings of the steps before it where they have
-     * some. includeNoise: false is for the mean of many repeated
+     * some. Of several responses the numbers are row by row (rows x cols), and
+     * .response("Fat") gives those of one. includeNoise: false is for the mean of many repeated
      * reference values instead of a single one.
      */
     async predictInterval(dataset, options = {}) {
@@ -47,10 +60,12 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
       checkDataset(dataset, "the data of predictInterval()");
       const X = regressorRows(this, dataset);
       const n = dataset.rows;
-      const out = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.predictInterval(X, n, coverage, includeNoise)));
-      const [values, sd, lower, upper] = [0, 1, 2, 3].map((k) => out.slice(k * n, (k + 1) * n));
+      const each = (this.model.each ?? [this.model]).map((model) => engineCall("PREDICT_FAILED", () => model.predictInterval(X, n, coverage, includeNoise)));
+      const q = each.length;
+      const [values, sd, lower, upper] = [0, 1, 2, 3].map((k) => Float64Array.from({ length: n * q }, (_, at) => each[at % q][k * n + Math.floor(at / q)]));
       const warnings = this.preprocessor?.rowWarnings ?? [];
-      return { ids: dataset.ids.slice(), values, sd, lower, upper, coverage, quantile: out[4 * n], includeNoise, ...(warnings.length ? { warnings: warnings.slice() } : {}) };
+      const found = { ids: dataset.ids.slice(), values, sd, lower, upper, ...families.shapeOf(this, n), coverage, quantile: each[0][4 * n], includeNoise, ...(warnings.length ? { warnings: warnings.slice() } : {}) };
+      return this.responseNames ? severalPart.now.withLimits(found) : found;
     }
 
     /**
@@ -58,28 +73,37 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
      * residuals (reference - prediction), the squares of these, the residuals
      * over the SDs (beyond 2 or 3 the sample does not fit the model) and the
      * metrics (as evaluate() gives them; null without samples), with the
-     * kernel settings.
+     * kernel settings. Of several responses the numbers of the rows are row by
+     * row (rows x cols), the squares summed over a row, and metrics (null where
+     * a reference is missing) and settings in perResponse, an entry for each.
      */
     async diagnostics(dataset) {
       if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "diagnostics() of a gaussianProcess() pipeline needs samples with reference values: diagnostics(dataset).");
-      requireFinite(dataset, { response: true });
-      const reference = Float64Array.from(dataset.y); // before the await
+      const reference = families.referencesOf(this, dataset, "diagnostics()", !this.responseNames); // before the await
       const { ids, values: predictions, sd: predictionSD } = await this.predictInterval(dataset);
       const residuals = reference.map((v, i) => v - predictions[i]);
-      const { lengthScale, signalSD, noiseSD, logMarginalLikelihood, converged } = this.details;
+      const { perResponse, converged: all } = this.details;
+      const cols = perResponse?.length ?? 1;
+      const own = ({ lengthScale, signalSD, noiseSD, logMarginalLikelihood, converged }, j) => {
+        const [truth, predicted] = [reference, predictions].map((values) => families.columnOf(values, cols, j));
+        return {
+          metrics: ids.length && truth.every(Number.isFinite) ? scoreResponse(truth, predicted) : null, // (none of no samples, as those of svr())
+          lengthScale: lengthScale.slice(),
+          signalSD,
+          noiseSD,
+          logMarginalLikelihood,
+          converged,
+        };
+      };
       return {
         ids,
         predictions,
         predictionSD,
         residuals,
-        squaredResiduals: residuals.map((e) => e * e),
+        squaredResiduals: families.squaredRows(residuals, cols),
         standardizedResiduals: residuals.map((e, i) => e / predictionSD[i]),
-        metrics: ids.length ? scoreResponse(reference, predictions) : null, // (none of no samples, as those of svr())
-        lengthScale: lengthScale.slice(),
-        signalSD,
-        noiseSD,
-        logMarginalLikelihood,
-        converged,
+        ...families.shapeOf(this, ids.length),
+        ...(perResponse ? { converged: all, perResponse: perResponse.map((details, j) => ({ response: details.response, ...own(details, j) })) } : own(this.details, 0)),
       };
     }
   }
@@ -245,12 +269,13 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
     },
     models: {
       GaussianProcess: {
-        fit: (o, { X, y, rows, cols }) =>
+        fit: (o, { X, y, rows, cols, response = 0 }) =>
           engine().GaussianProcessModel.fit(
             X, y, rows, cols, o.kernel, o.ard, Float64Array.from(o.lengthScale === "auto" ? [] : [o.lengthScale].flat()), start(o.signalSD), start(o.noiseSD),
-            o.optimize, o.minNoiseSD, o.numRestarts, o.seed, o.scale, o.maxIterations, o.tolerance,
+            o.optimize, o.minNoiseSD, o.numRestarts, o.seed, o.scale, o.maxIterations, o.tolerance, response,
           ),
         Fitted: FittedGaussianProcess,
+        each: ["xMean", "xScale"],
       },
     },
   };

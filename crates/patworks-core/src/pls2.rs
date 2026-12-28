@@ -612,59 +612,24 @@ impl Pls2 {
     /// output of PATworks' `transform(X, Y)`).
     pub fn transform_y(&self, y: &Mat) -> Result<Mat> {
         self.check_responses(y, y.rows)?;
-        let rotations = self.y_rotations();
-        let count = self.num_components;
-        let mut out = Mat::zeros(y.rows, count);
-        for i in 0..y.rows {
-            let target = out.row_mut(i);
-            for (k, v) in y.row(i).iter().enumerate() {
-                let scaled = (v - self.y_mean[k]) / self.y_std[k];
-                for (t, r) in target.iter_mut().zip(rotations.row(k)) {
-                    *t += scaled * r;
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    fn check_scores(&self, scores: &Mat) -> Result<()> {
-        if scores.cols > self.num_components {
-            return Err(Error::new(
-                "patworks:regression:ScoreSize",
-                "A score matrix cannot exceed the fitted component count.",
-            ));
-        }
-        if !scores.is_finite() {
-            return Err(Error::new(
-                "MATLAB:validators:mustBeFinite",
-                "Scores must be finite (no NaN or Inf).",
-            ));
-        }
-        Ok(())
+        Ok(response_scores(
+            y,
+            &self.y_loadings,
+            &self.y_mean,
+            &self.y_std,
+        ))
     }
 
     /// X reconstructed from n x k scores (k <= A):
     /// `T P(:, 1:k)' .* XStd + XMean`.
     pub fn inverse_transform(&self, scores: &Mat) -> Result<Mat> {
-        self.check_scores(scores)?;
-        Ok(reconstruct(
-            scores,
-            &self.x_loadings,
-            &self.x_std,
-            &self.x_mean,
-        ))
+        from_scores(scores, &self.x_loadings, &self.x_std, &self.x_mean)
     }
 
     /// Responses reconstructed from n x k response scores (k <= A):
     /// `U Q(:, 1:k)' .* YStd + YMean`.
     pub fn inverse_transform_y(&self, scores: &Mat) -> Result<Mat> {
-        self.check_scores(scores)?;
-        Ok(reconstruct(
-            scores,
-            &self.y_loadings,
-            &self.y_std,
-            &self.y_mean,
-        ))
+        from_scores(scores, &self.y_loadings, &self.y_std, &self.y_mean)
     }
 
     /// Coefficients in original units (q x p) for the leading `components` LVs.
@@ -1073,6 +1038,41 @@ fn relative_pinv_transposed(loadings: &Mat) -> Mat {
         }
     }
     out
+}
+
+/// n x A response scores of a PLS with these q x A loadings:
+/// `((Y - mean) ./ std) pinv(Q')`. A row with a NaN has NaN alone.
+pub fn response_scores(y: &Mat, y_loadings: &Mat, y_mean: &[f64], y_std: &[f64]) -> Mat {
+    let rotations = relative_pinv_transposed(y_loadings);
+    let mut out = Mat::zeros(y.rows, y_loadings.cols);
+    for i in 0..y.rows {
+        let target = out.row_mut(i);
+        for (k, v) in y.row(i).iter().enumerate() {
+            let scaled = (v - y_mean[k]) / y_std[k];
+            for (t, r) in target.iter_mut().zip(rotations.row(k)) {
+                *t += scaled * r;
+            }
+        }
+    }
+    out
+}
+
+/// One block of a PLS, spectra or responses, from n x k scores, k at most
+/// the A columns of its loadings.
+pub fn from_scores(scores: &Mat, loadings: &Mat, std: &[f64], mean: &[f64]) -> Result<Mat> {
+    if scores.cols > loadings.cols {
+        return Err(Error::new(
+            "patworks:regression:ScoreSize",
+            "A score matrix cannot exceed the fitted component count.",
+        ));
+    }
+    if !scores.is_finite() {
+        return Err(Error::new(
+            "MATLAB:validators:mustBeFinite",
+            "Scores must be finite (no NaN or Inf).",
+        ));
+    }
+    Ok(reconstruct(scores, loadings, std, mean))
 }
 
 /// `S L(:, 1:k)' .* std + mean` for n x k scores `S`.

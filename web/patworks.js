@@ -227,9 +227,9 @@ function viaExtras(run, self, args) {
 }
 
 /** viaExtras for what fits `steps` on the dataset `args` begin with: it waits for the modules and files these need, and for no others. */
-function viaSteps(steps, run, self, args) {
+function viaSteps(steps, run, self, args, more = []) {
   const extra = steps.some((s) => (isAnyModel(s) ? declaredModel(s) : declared(s)).module === "extra");
-  return onceHere([...(extra ? [extraPart] : []), ...laterFiles(steps), ...severalFile(args[0])], run, self, args);
+  return onceHere([...(extra ? [extraPart] : []), ...laterFiles(steps), ...severalFile(args[0]), ...(extra ? more : [])], run, self, args);
 }
 
 /** The part that knows several responses, where `dataset` has them: for onceHere. */
@@ -2458,6 +2458,7 @@ function fittedSource(source) {
  * axis (selectRange's kept columns, bandNormalize in axis units).
  */
 function requireFittedAxis(fitted, dataset, what) {
+  if (takesAnyAxis(fitted)) return;
   if (dataset.cols !== fitted.axis.length) {
     throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${fitted.axis.length} variables; ${what} have ${dataset.cols}.`, { id: "patworks:estimator:FeatureMismatch" });
   }
@@ -2740,6 +2741,9 @@ export function normalizationReport(...args) {
 
 class FittedSteps {
   #handle;
+  #ending = null;
+  #fittedOn = null;
+  #counted; // whether its output stands at no wavelength
 
   constructor(steps, handle, dataset, prepared) {
     this.#handle = handle;
@@ -2748,21 +2752,62 @@ class FittedSteps {
     this.axisUnit = dataset.axisUnit;
     this.trainIds = dataset.ids.slice();
     // Computed features stand at no wavelength: their dataset counts them, as FittedStep's of band features.
-    this.outputAxis = Float64Array.from(prepared.features ?? prepared.axis, (v, k) => (prepared.features ? k : v));
+    const { features, axis } = prepared;
+    // (Those of interpolateAxisStep() are spectra still, on another axis.)
+    this.#counted = features?.some((f) => f.branch !== null || f.column !== null || f.axis === null) ?? false;
+    this.outputAxis = Float64Array.from(this.#counted ? features.keys() : axis);
     this.kept = prepared.kept ? prepared.kept.slice() : null;
-    this.features = prepared.features;
+    this.features = features;
     this.warnings = filterWarnings(handle);
     this.transformed = this.#output(dataset, prepared.X);
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
     keepRows(this, dataset, undefined, () => this.#parts());
+    const last = declared(steps[steps.length - 1]).item;
+    if (last === "pca" || handle.endsInModel) this.#fittedOn = new Dataset({ ...dataset, X: Float64Array.from(dataset.X) }); // the rows that set the limits of its model
   }
 
   /** For an export: the steps, or where they end in a PCA copies of it and of those before it. */
   #parts() {
     if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
-    if (declared(this.steps[this.steps.length - 1]).item !== "pca") return { preprocessor: this.#handle, release: holdEngine(this) };
+    return declared(this.steps[this.steps.length - 1]).item === "pca" ? this.#scores() : { preprocessor: this.#handle, release: holdEngine(this) };
+  }
+
+  /** Those copies. */
+  #scores() {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
     if (!this.#handle.lastScores) this.#handle.portable(); // (a step of a later family: it refuses)
     return { preprocessor: this.steps.length > 1 ? this.#handle.beforeScores() : null, model: this.#handle.lastScores() };
+  }
+
+  /** The questions about the model that the steps end in: see modelOfSteps() in families.js. */
+  #last() {
+    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
+    if (!this.#fittedOn) throw new PatworksError("UNSUPPORTED_MODEL", `This is about the model that fitted steps end in, pca(), rotatedPca(), sparsePca() or robustPca(); the last of these is ${this.steps[this.steps.length - 1].op}.`);
+    return (this.#ending ??= familiesPart.now.modelOfSteps(this.#handle, this.steps, this.#fittedOn, () => this.#scores(), (dataset) => this.#through(dataset, "The steps")));
+  }
+
+  /** Refuse what these steps cannot take. */
+  #through(dataset, what) {
+    checkDataset(dataset, what);
+    if (!sameAxis(dataset.axis, this.axis) && !takesAnyAxis(this)) {
+      throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
+    }
+    requireFinite(dataset, { missing: gapFiller(resolvePlan(this.steps, "fitSteps")) });
+  }
+
+  /** diagnostics() of the PCA that the steps end in (pca(), rotatedPca(), sparsePca(), robustPca()), of the spectra of `dataset` before the first step: the others are applied to them, and Q and what is rebuilt are in the units they leave. */
+  async diagnostics(...given) {
+    return this.#last().diagnostics(...given);
+  }
+
+  /** latentDiagnostics() of that PCA (not of a rotated or sparse one, as in PATworks), likewise. */
+  async latentDiagnostics(...given) {
+    return this.#last().latentDiagnostics(...given);
+  }
+
+  /** modelContributions() of that PCA, likewise: `axis` and `columns` say which of the data's variables reach it, or `names` of computed ones. */
+  async modelContributions(...given) {
+    return this.#last().modelContributions(...given);
   }
 
   /** Whether dispose() was called (transform then refuses, STALE_HANDLE). */
@@ -2776,7 +2821,7 @@ class FittedSteps {
   }
 
   #output(dataset, X) {
-    return new Dataset({ ...dataset, axis: this.outputAxis.slice(), ...(this.features ? { axisName: "feature", axisUnit: "" } : {}), X: Float64Array.from(X), source: sourceAfter(dataset, this.steps) });
+    return new Dataset({ ...dataset, axis: this.outputAxis.slice(), ...(this.#counted ? { axisName: "feature", axisUnit: "" } : {}), X: Float64Array.from(X), source: sourceAfter(dataset, this.steps) });
   }
 
   /**
@@ -2788,11 +2833,7 @@ class FittedSteps {
    */
   async transform(dataset) {
     if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
-    checkDataset(dataset, "transform()");
-    if (!sameAxis(dataset.axis, this.axis)) {
-      throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
-    }
-    requireFinite(dataset, { missing: gapFiller(resolvePlan(this.steps, "fitSteps")) });
+    this.#through(dataset, "transform()");
     try {
       const X = chainRows(this.#handle, dataset.X, dataset);
       this.rowWarnings = rowWarnings(this.#handle).slice();
@@ -2830,6 +2871,9 @@ class FittedSteps {
   // ---- end wave 8
 
   dispose() {
+    this.#ending?.free();
+    this.#ending = null;
+    this.#fittedOn = null;
     freeEngine(this, { preprocessor: this.#handle });
     this.#handle = null;
   }
@@ -2860,7 +2904,7 @@ export function fitSteps(...args) {
     const prepared = fitPreprocessing(steps, dataset, plan.response);
     return new FittedSteps(steps, prepared.handle, dataset, prepared);
   };
-  return Array.isArray(args[0]) ? viaSteps(args[0], run, null, args) : run(...args);
+  return Array.isArray(args[0]) ? viaSteps(args[0], run, null, args, [familiesPart]) : run(...args);
 }
 
 // ---- GroupCenter
@@ -3387,7 +3431,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PLS_ALGORITHMS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, kernelTable, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, needsRows, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ checkFoldGroups, checkSplitGroups, classMetric, ClassPredictions, heldLabels, nativeScore, requireClasses, SCORINGS, unassignedHeld, ClassifierPipeline, Dataset, FittedNeighborRegression, FittedPipeline, FittedRegressor, MODELS, PLS_ALGORITHMS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, countedResponses, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, extraPart, filterWarnings, fitPreprocessing, fitRegressorModel, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, influenceOf, interpolation, keepRows, kernelTable, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, nativeError, needsRows, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, readInfluence, recordCalibrationDigest, refitFailure, refitFolds, regressorError, resolvePlan, responsePositions, rowBlock, rowsApart, rowsOf2, outlierTable, scoredCV, scoreResponse, scriptName, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, studentizedOf, unstable, viaCopies, withGaps, workflowFolds, xengine, LATER, laterInput }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -3581,11 +3625,14 @@ function checkGiven({ model }, dataset) {
   if (!(ArrayBuffer.isView(dataset?.X) && dataset.rows >= 0)) throw new PatworksError("INVALID_OPTION", `A fitted model needs the rows to work on as a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)); got ${dataset === undefined ? "nothing" : describeWorkflow(dataset)}.`);
 }
 
-/** Refuse a disposed model, and data on another axis than its calibration rows. */
+/** Whether its first step puts the spectra on an axis of its own, from any other (PATworks' acceptsAnyInputWidth). */
+const takesAnyAxis = ({ steps }) => stepName(steps?.[0]?.op) === "XAxisInterpolator";
+
+/** Refuse a disposed model, and data on another axis than its calibration rows, unless the first step takes any. */
 function checkAxis(fitted, dataset) {
   checkGiven(fitted, dataset);
   const { axis, axisUnit } = fitted;
-  if (sameAxis(dataset.axis, axis)) return;
+  if (sameAxis(dataset.axis, axis) || takesAnyAxis(fitted)) return;
   throw new PatworksError(
     "AXIS_MISMATCH",
     `The model was fitted on ${axis.length} variables, ${axis[0]}–${axis[axis.length - 1]} ${axisUnit}; these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
@@ -3808,17 +3855,7 @@ class FittedPipeline {
     });
     const { limits } = out;
     const { t2: T2, q: Q, dmodx: D } = own ? out.own : out.other;
-    const t2Limit = own ? limits.t2Calibration : limits.t2;
-    const result = ids.map((id, i) => {
-      const row = { id, cohort: own ? "calibration" : "new", t2: T2[i], q: Q[i], dmodx: D[i] };
-      if (gapped?.counts[i]) Object.assign(row, { q: gapped.q[i], dmodx: NaN, numMissing: gapped.counts[i] });
-      row.t2Ratio = row.t2 / t2Limit;
-      row.qRatio = row.q / limits.q;
-      row.dmodxRatio = row.dmodx / limits.dmodx;
-      // NaN when a limit is undefined (too few rows, an exact fit): not "beyond".
-      row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
-      return row;
-    });
+    const result = ids.map((id, i) => outlierRow(id, own, T2[i], gapped?.counts[i] ? gapped.q[i] : Q[i], D[i], limits, gapped?.counts[i]));
     const warnings = [...undefinedLimits(this, limits, own), ...told, ...(gapped?.warnings ?? [])];
     return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(warnings.length ? { warnings } : {}) };
   }
@@ -3972,14 +4009,14 @@ function notAStep(item, last = false) {
   const kind = item.constructor?.name ?? "Object";
   const name = typeof op === "string" && op !== kind ? `${op} (${kind})` : kind;
   const model = item instanceof EnsembleTemplate || item instanceof FittedEnsemble || item instanceof ConformalTemplate || item instanceof FittedConformal || Array.isArray(item.steps) || Array.isArray(item.members);
-  const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer || item instanceof RegistrationTemplate || item instanceof PiecewiseRegistrationTemplate || item instanceof FittedRegistration;
+  const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer;
   const asStep = item instanceof LssTemplate || item instanceof FittedLss ? "loadingSpaceStandardizationStep()" : item instanceof MetadataFunctionTemplate || item instanceof FittedMetadataFunction ? "metadataFunctionStep()" : null;
   const advice = asStep
     ? `it is fitted and applied on its own. As a step of a pipeline it is ${asStep}.`
     : model
     ? `it is a model of its own, built from whole pipelines, and cannot be a step of one; give it the pipelines it combines${last ? " (it is fitted on its own)" : ""}.`
     : transfer
-      ? "a transfer or registration is fitted on its own: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
+      ? "a transfer is fitted on its own, on the standards of two instruments: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
       : typeof item.fit === "function" || typeof item.transform === "function"
         ? "it is fitted and applied on its own: fit it, and fit the pipeline on what its transform() returns."
         : typeof item.fitPaired === "function"
@@ -4604,6 +4641,8 @@ export function crossValidate(...args) {
     }
     if (template instanceof MixturePipeline) return scoredCV(await (await refitPart.get()).crossValidateMixture(template, dataset, options, plan), dataset, scorer);
     if (template instanceof NeighborRegressionPipeline) return scoredCV(await (await refitPart.get()).crossValidateNeighbors(template, dataset, options, plan), dataset, scorer);
+    // pls(), pcr() and mlr() behind a step that the engine's loops do not know: every fold is fitted here, once for all counts.
+    if (template instanceof Pipeline && plan.loop === "refit" && plan.model.engine) return (await severalPart.get()).crossValidate(template, dataset, o, folds);
     // Wave-7 regressors and ensembles: refitted on every training fold (see their section).
     // So is pls() with missingX: "em": the engine's loops know no imputation.
     if (template instanceof RegressorPipeline || template instanceof EnsembleTemplate || plan.loop === "refit") return scoredCV(await (await refitPart.get()).refitCrossValidate(template, dataset, options, plan), dataset, scorer);
@@ -7474,241 +7513,6 @@ class FittedLss {
  * temperature may be any measured continuous variable.
  */
 export const loadingSpaceStandardization = (options = {}) => new LssTemplate(options);
-
-// ------------------------------------------------------ registration
-
-/** The dataset's axis and units as registration needs them (PATworks: XAxis and XAxisUnits). */
-function registrationContext(dataset, what) {
-  checkDataset(dataset, what);
-  if (typeof dataset.axisUnit !== "string" || dataset.axisUnit.trim() === "") {
-    throw adaptationFail("patworks:adaptation:RegistrationUnits", `${what}: registration needs the axis units (dataset.axisUnit), e.g. "nm".`);
-  }
-  requireFiniteSpectra(dataset, what);
-}
-
-function checkRegisteredAxis(fitted, dataset, what) {
-  registrationContext(dataset, what);
-  if (!sameAxis(dataset.axis, fitted.axis)) throw adaptationFail("patworks:adaptation:RegistrationAxis", "Prediction coordinates must equal the fitted axis.");
-  if (dataset.axisUnit !== fitted.axisUnit) throw adaptationFail("patworks:adaptation:RegistrationUnits", `Prediction axis units changed (${shown(fitted.axisUnit)} at fit, ${shown(dataset.axisUnit)} here).`);
-}
-
-function referenceOption(value, what) {
-  if (value === null) return new Float64Array(0);
-  if (!(Array.isArray(value) || ArrayBuffer.isView(value)) || !Array.from(value).every((v) => typeof v === "number" && Number.isFinite(v)) || value.length === 0) {
-    throw adaptationFail("MATLAB:validators:mustBeFinite", `reference of ${what} must be null (the mean calibration spectrum) or a list of finite numbers, one per variable.`);
-  }
-  return Float64Array.from(value);
-}
-
-const REGISTRATION_DEFAULTS = { maxShift: 1, reference: null, searchPoints: 21, shiftTolerance: 1e-5 };
-
-class RegistrationTemplate {
-  constructor(options) {
-    const what = "spectralRegistration()";
-    const o = adaptationOptions(what, options, REGISTRATION_DEFAULTS);
-    if (!positiveFinite(o.maxShift)) throw adaptationFail("MATLAB:validators:mustBePositive", `maxShift of ${what} must be a positive finite number; got ${shown(o.maxShift)}.`);
-    if (!adaptationWhole(o.searchPoints, 3)) throw adaptationFail("MATLAB:validators:mustBeGreaterThanOrEqual", `searchPoints of ${what} must be a whole number of at least 3; got ${shown(o.searchPoints)}.`);
-    if (!positiveFinite(o.shiftTolerance)) throw adaptationFail("MATLAB:validators:mustBePositive", `shiftTolerance of ${what} must be a positive finite number; got ${shown(o.shiftTolerance)}.`);
-    referenceOption(o.reference, what);
-    this.options = Object.freeze({ ...o, reference: o.reference === null ? null : Object.freeze(Array.from(o.reference)) });
-    Object.freeze(this);
-  }
-
-  describe() {
-    return { op: "SpectralRegistration", version: 1, ...this.options, reference: this.options.reference?.slice() ?? null };
-  }
-
-  /** Fit on calibration spectra (a dataset with axis units): the reference is their mean unless given. */
-  fit(...args) {
-    const run = async (dataset) => {
-      registrationContext(dataset, "fit()");
-      const o = this.options;
-      const handle = adaptationCall(
-        () => xengine().RegistrationModel.fit(dataset.X, dataset.rows, dataset.cols, dataset.axis, o.maxShift, referenceOption(o.reference, "spectralRegistration()"), o.searchPoints, o.shiftTolerance),
-        "FIT_FAILED",
-      );
-      return new FittedRegistration(this, handle, dataset, "SpectralRegistration");
-    };
-    return viaExtras(run, this, args);
-  }
-}
-
-class FittedRegistration {
-  #handle;
-
-  constructor(template, handle, dataset, op, names) {
-    this.#handle = handle;
-    this.op = op;
-    this.options = template.options;
-    this.axis = Float64Array.from(dataset.axis);
-    this.axisUnit = dataset.axisUnit;
-    this.outputAxis = Float64Array.from(handle.outputAxis);
-    this.referenceSpectrum = Float64Array.from(handle.referenceSpectrum);
-    if (names) {
-      this.anchorNames = names;
-      this.referencePositions = Array.from(handle.referencePositions);
-    }
-  }
-
-  #live() {
-    if (!this.#handle) throw new PatworksError("STALE_HANDLE", "This fitted registration was disposed.");
-    return this.#handle;
-  }
-
-  #run(dataset, strict) {
-    const handle = this.#live();
-    checkRegisteredAxis(this, dataset, strict ? "transform()" : "register()");
-    const out = adaptationCall(() => (this.anchorNames ? handle.register(dataset.X, dataset.rows, strict) : handle.register(dataset.X, dataset.rows)), "TRANSFORM_FAILED");
-    try {
-      return { data: new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(out.X), source: sourceAfter(dataset, [{ op: this.anchorNames ? "PiecewiseSpectralRegistration" : "SpectralRegistration" }]) }), details: JSON.parse(out.json) };
-    } finally {
-      out.free();
-    }
-  }
-
-  /** Aligned spectra on outputAxis (MaxShift cropped at each end). */
-  async transform(dataset) {
-    return this.#run(dataset, true).data;
-  }
-
-  /**
-   * Aligned spectra and per-spectrum diagnostics: SpectralRegistration gives
-   * { data, shifts, objective, atBoundary, outputAxis, axisUnit };
-   * PiecewiseSpectralRegistration gives { data (NaN rows for unresolved
-   * anchors), anchorNames, referencePositions, observedPositions,
-   * displacements, anchorStatus, candidatePositions, validRows, outputAxis,
-   * axisUnit }, rows as lists in the dataset's row order.
-   */
-  async register(dataset) {
-    const { data, details } = this.#run(dataset, false);
-    const common = { ids: dataset.ids.slice(), outputAxis: Float64Array.from(this.outputAxis), axisUnit: this.axisUnit };
-    if (!this.anchorNames) return { data, shifts: details.shifts, objective: details.objective, atBoundary: details.atBoundary, ...common };
-    const na = this.anchorNames.length;
-    const observed = details.positions.map((row) => row.map(nanOf));
-    const status = rowList(details.status, dataset.rows, na);
-    return {
-      data,
-      anchorNames: this.anchorNames.slice(),
-      referencePositions: this.referencePositions.slice(),
-      observedPositions: observed,
-      displacements: observed.map((row) => row.map((v, k) => v - this.referencePositions[k])),
-      anchorStatus: status,
-      candidatePositions: rowList(details.candidates, dataset.rows, na),
-      validRows: status.map((row) => row.every((s) => s === "matched")),
-      ...common,
-    };
-  }
-
-  describe() {
-    const axis = this.axis;
-    return {
-      op: this.op,
-      version: 1,
-      ...this.options,
-      reference: this.options.reference?.slice() ?? null,
-      axis: { count: axis.length, first: axis[0], last: axis[axis.length - 1], unit: this.axisUnit, values: Array.from(axis) },
-    };
-  }
-
-  dispose() {
-    this.#handle?.free();
-    this.#handle = null;
-  }
-}
-
-/**
- * Constant axis shift of each spectrum against a reference
- * (patworks.adaptation.SpectralRegistration): fit(calibration) takes the mean
- * spectrum as reference; transform(data) finds the shift within ±maxShift
- * axis units that best matches it (grid of searchPoints shifts, then
- * fminbnd) and resamples, dropping maxShift at each end of the axis;
- * register(data) adds the shifts. { maxShift: 1, reference: null,
- * searchPoints: 21, shiftTolerance: 1e-5 }. Needs dataset.axisUnit.
- */
-export const spectralRegistration = (options = {}) => new RegistrationTemplate(options);
-
-const PIECEWISE_DEFAULTS = { anchorWindows: null, maxShift: 1, polarity: "max", minProminence: 0, anchorNames: null, reference: null };
-
-/** A scalar or one value per anchor (PATworks' perAnchor). */
-function perAnchor(value, count, check, what) {
-  const list = Array.isArray(value) ? value.slice() : [value];
-  if (list.length === 1) return Array(count).fill(list[0]).map((v) => check(v));
-  if (list.length !== count) throw adaptationFail("patworks:adaptation:AnchorSettings", `${what}: supply a scalar or one value per anchor (${count}).`);
-  return list.map((v) => check(v));
-}
-
-class PiecewiseRegistrationTemplate {
-  constructor(options) {
-    const what = "piecewiseSpectralRegistration()";
-    const o = adaptationOptions(what, options, PIECEWISE_DEFAULTS);
-    const windows = o.anchorWindows;
-    const pairs = Array.isArray(windows) && windows.every((w) => Array.isArray(w) && w.length === 2 && w.every((v) => typeof v === "number" && Number.isFinite(v)));
-    if (!pairs || windows.length < 2 || windows.some((w) => w[0] >= w[1]) || windows.some((w, k) => k > 0 && w[0] <= windows[k - 1][1])) {
-      throw adaptationFail("patworks:adaptation:AnchorWindows", "anchorWindows: supply at least two disjoint [low, high] anchor windows in increasing physical order.");
-    }
-    const n = windows.length;
-    const names = o.anchorNames ?? Array.from({ length: n }, (_, k) => `Anchor ${k + 1}`);
-    if (!Array.isArray(names) || names.length !== n || !names.every((s) => typeof s === "string" && s.trim() !== "") || new Set(names).size !== n) {
-      throw adaptationFail("patworks:adaptation:AnchorNames", "anchorNames: supply one distinct name per anchor window.");
-    }
-    if (!positiveFinite(o.maxShift)) throw adaptationFail("MATLAB:validators:mustBePositive", `maxShift of ${what} must be a positive finite number; got ${shown(o.maxShift)}.`);
-    const polarity = perAnchor(o.polarity, n, (v) => {
-      if (v !== "max" && v !== "min") throw adaptationFail("MATLAB:validators:mustBeMember", `polarity must be "max" or "min"; got ${shown(v)}.`);
-      return v;
-    }, "polarity");
-    const minProminence = perAnchor(o.minProminence, n, (v) => {
-      if (!(typeof v === "number" && Number.isFinite(v) && v >= 0)) throw adaptationFail("MATLAB:validators:mustBeNonnegative", `minProminence must be a finite number of at least 0; got ${shown(v)}.`);
-      return v;
-    }, "minProminence");
-    referenceOption(o.reference, what);
-    this.options = Object.freeze({
-      anchorWindows: Object.freeze(windows.map((w) => Object.freeze(w.slice()))),
-      maxShift: o.maxShift,
-      polarity: Object.freeze(polarity),
-      minProminence: Object.freeze(minProminence),
-      anchorNames: Object.freeze(names.slice()),
-      reference: o.reference === null ? null : Object.freeze(Array.from(o.reference)),
-    });
-    Object.freeze(this);
-  }
-
-  describe() {
-    const o = this.options;
-    return { op: "PiecewiseSpectralRegistration", version: 1, ...o, anchorWindows: o.anchorWindows.map((w) => w.slice()), polarity: o.polarity.slice(), minProminence: o.minProminence.slice(), anchorNames: o.anchorNames.slice(), reference: o.reference?.slice() ?? null };
-  }
-
-  /** Fit on calibration spectra: locate the anchor peaks of their mean (or of `reference`). */
-  fit(...args) {
-    const run = async (dataset) => {
-      registrationContext(dataset, "fit()");
-      const o = this.options;
-      const handle = adaptationCall(
-        () =>
-          xengine().PiecewiseRegistrationModel.fit(
-            dataset.X, dataset.rows, dataset.cols, dataset.axis, Float64Array.from(o.anchorWindows.flat()), o.maxShift,
-            JSON.stringify(o.polarity), Float64Array.from(o.minProminence), referenceOption(o.reference, "piecewiseSpectralRegistration()"), JSON.stringify(o.anchorNames),
-          ),
-        "FIT_FAILED",
-      );
-      return new FittedRegistration(this, handle, dataset, "PiecewiseSpectralRegistration", o.anchorNames.slice());
-    };
-    return viaExtras(run, this, args);
-  }
-}
-
-/**
- * Peak-anchored registration whose shift varies along the axis
- * (patworks.adaptation.PiecewiseSpectralRegistration): one peak (or dip)
- * per anchor window, found within ±maxShift of its reference position; the
- * displacement is interpolated linearly between anchors (constant beyond the
- * outer ones). transform(data) refuses a spectrum with a missing or
- * ambiguous anchor (UNRESOLVED_ANCHOR); register(data) gives NaN rows and the
- * anchor statuses instead. { anchorWindows: [[low, high], ...] (required, at
- * least two, disjoint, increasing), maxShift: 1, polarity: "max" | "min" (or
- * one per window), minProminence: 0 (or one per window), anchorNames,
- * reference: null }.
- */
-export const piecewiseSpectralRegistration = (options = {}) => new PiecewiseRegistrationTemplate(options);
 
 // ----------------------------------- metadata functions (JavaScript only)
 
@@ -11888,7 +11692,7 @@ function idPositions(dataset, ids, name) {
 function modelInput(fitted, dataset, what, { response = false, missing = false } = {}) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
-  if (!sameAxis(dataset.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+  if (!sameAxis(dataset.axis, fitted.axis) && !takesAnyAxis(fitted)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
   if (response) checkReferences(fitted, dataset);
   requireFinite(dataset, { response, missing: missing && startsWithImputer(fitted) });
   return applySteps(fitted.preprocessor, fitted.steps, dataset);
@@ -12153,64 +11957,67 @@ Object.assign(FittedPipeline.prototype, {
    * returned count (scores: per component), or null when not given.
    */
   async latentDiagnostics(reference, options = {}) {
-    onlyOptions("latentDiagnostics()", options, ["test", "validation", "components", "confidence"]);
-    reference = stableUntilLoaded(reference);
-    const { components, confidence = 0.95 } = options;
-    const test = stableUntilLoaded(options.test);
-    const validation = stableUntilLoaded(options.validation);
-    requireLatent(this, "latentDiagnostics()");
-    checkConfidence(confidence);
-    const counts = componentCounts("components", components);
-    const own = reference === undefined || reference === null;
-    const X = own ? (extraPart.now ? this.calibration.X : this.calibration.X.slice()) : modelInput(this, reference, "latentDiagnostics()", { missing: true });
-    const rows = own ? this.calibration.rows : reference.rows;
-    const ids = own ? this.calibration.ids : reference.ids;
-    const cohort = (dataset) => (dataset === undefined ? [new Float64Array(0), 0] : [modelInput(this, dataset, "latentDiagnostics()", { missing: true }), dataset.rows]);
-    const [testX, testRows] = cohort(test);
-    const [validationX, validationRows] = cohort(validation);
-    return withExtrasModel(this, (model) =>
-      diagnosticsCall(
-        "DIAGNOSTICS_FAILED",
-        () => model.latentDiagnostics(X, rows, testX, testRows, validationX, validationRows, counts, confidence),
-        (v, codes, text) => {
-          const meta = JSON.parse(text);
-          const k = v[0];
-          let at = 2;
-          const take = (count) => v.slice(at, (at += count));
-          const returned = Array.from(take(k));
-          const qLimit = take(k);
-          const t2Limit = take(k);
-          const read = (cohortIds) => {
-            const m = v[at++];
-            const [q, t2, t2Increment, scores] = [0, 1, 2, 3].map(() => {
-              const out = Array.from({ length: m }, (_, i) => v.slice(at + i * k, at + (i + 1) * k));
-              at += m * k;
-              return out;
-            });
-            return { ids: cohortIds, q, t2, t2Increment, scores };
-          };
-          const calibration = read(ids.slice());
-          const testOut = read(test?.ids.slice() ?? []);
-          const validationOut = read(validation?.ids.slice() ?? []);
-          return {
-            kind: meta.kind,
-            componentLabel: meta.label,
-            confidence,
-            components: returned,
-            validComponents: Array.from(codes, Boolean),
-            invalidReasons: meta.reasons,
-            qLimit,
-            t2Limit,
-            stableComponents: v[1],
-            calibration,
-            test: test === undefined ? null : testOut,
-            validation: validation === undefined ? null : validationOut,
-          };
-        },
-      ),
-    );
+    const own = () => (extraPart.now ? this.calibration : { ...this.calibration, X: this.calibration.X.slice() });
+    return latentPath(reference, options, own, (dataset) => modelInput(this, dataset, "latentDiagnostics()", { missing: true }), (run) => withExtrasModel(this, run), () => requireLatent(this, "latentDiagnostics()"));
   },
 });
+
+/** latentDiagnostics() of any model: `own()` its calibration rows, `rowsOf(dataset)` the X of others as it sees them, `use(run)` runs on the engine's model, and `check()` refuses a model that has none. */
+function latentPath(reference, options, ownRows, rowsOf, use, check) {
+  onlyOptions("latentDiagnostics()", options, ["test", "validation", "components", "confidence"]);
+  reference = stableUntilLoaded(reference);
+  const { components, confidence = 0.95 } = options;
+  const test = stableUntilLoaded(options.test);
+  const validation = stableUntilLoaded(options.validation);
+  check();
+  checkConfidence(confidence);
+  const counts = componentCounts("components", components);
+  const { X, rows, ids } = reference === undefined || reference === null ? ownRows() : { X: rowsOf(reference), rows: reference.rows, ids: reference.ids };
+  const cohort = (dataset) => (dataset === undefined ? [new Float64Array(0), 0] : [rowsOf(dataset), dataset.rows]);
+  const [testX, testRows] = cohort(test);
+  const [validationX, validationRows] = cohort(validation);
+  return use((model) =>
+    diagnosticsCall(
+      "DIAGNOSTICS_FAILED",
+      () => model.latentDiagnostics(X, rows, testX, testRows, validationX, validationRows, counts, confidence),
+      (v, codes, text) => {
+        const meta = JSON.parse(text);
+        const k = v[0];
+        let at = 2;
+        const take = (count) => v.slice(at, (at += count));
+        const returned = Array.from(take(k));
+        const qLimit = take(k);
+        const t2Limit = take(k);
+        const read = (cohortIds) => {
+          const m = v[at++];
+          const [q, t2, t2Increment, scores] = [0, 1, 2, 3].map(() => {
+            const out = Array.from({ length: m }, (_, i) => v.slice(at + i * k, at + (i + 1) * k));
+            at += m * k;
+            return out;
+          });
+          return { ids: cohortIds, q, t2, t2Increment, scores };
+        };
+        const calibration = read(ids.slice());
+        const testOut = read(test?.ids.slice() ?? []);
+        const validationOut = read(validation?.ids.slice() ?? []);
+        return {
+          kind: meta.kind,
+          componentLabel: meta.label,
+          confidence,
+          components: returned,
+          validComponents: Array.from(codes, Boolean),
+          invalidReasons: meta.reasons,
+          qLimit,
+          t2Limit,
+          stableComponents: v[1],
+          calibration,
+          test: test === undefined ? null : testOut,
+          validation: validation === undefined ? null : validationOut,
+        };
+      },
+    ),
+  );
+}
 
 // A matrix given as { X, rows, cols } or as an array of rows.
 function matrixInput(value, name) {
@@ -15043,6 +14850,7 @@ function checkPreprocessingSteps(steps, route, what) {
     }
   }
   resolvePlan(steps, route);
+  steps.filter(laterEntry).forEach(resolvedLater); // (what is wrong with one is said now, not in the fit)
   return Object.freeze(steps.slice());
 }
 
@@ -15114,7 +14922,9 @@ export function lssvm(options = {}) {
 /**
  * SPORT: sequential preprocessing through orthogonalisation. `views` lists
  * preprocessings of the same spectra ([] for the spectra as they reach the
- * model), `components` one LV count per view (default 1 each; 0 skips one).
+ * model), of any steps that are not fitted yet: they learn from the training
+ * rows in every fit, selectors and filters with their reference values.
+ * `components`: one LV count per view (default 1 each; 0 skips one).
  */
 export function sport(options = {}) {
   const f = "sport()";
@@ -15140,7 +14950,7 @@ function checkRegressorStep(step) {
 }
 
 /** Fit the model of `step` on prepared rows (extras module loaded); `responses`: how many values of `y` a row has, unless it is one. */
-function fitRegressorModel(step, X, y, rows, cols, axis, responses) {
+function fitRegressorModel(step, X, y, rows, cols, responses) {
   const R = xengine().RegressorModel;
   const width = (s) => (s === "auto" ? NaN : s);
   switch (step.op) {
@@ -15152,10 +14962,6 @@ function fitRegressorModel(step, X, y, rows, cols, axis, responses) {
       return R.fitLssvm(X, y, rows, cols, step.gamma, step.kernel, width(step.kernelScale), step.degree, step.coef0, step.scale, step.cacheSizeMB);
     case "LocallyWeightedPLS":
       return R.fitLwPls(X, y, rows, cols, step.components, fromInfinity(step.numNeighbors), fromInfinity(step.localization), step.distanceSpace, step.distance, step.numGlobalComponents ?? NaN, step.scale, responses);
-    case "SPORT": {
-      const views = step.views.map((view) => (view.length ? JSON.parse(engineSteps(view)) : null));
-      return R.fitSport(X, y, rows, cols, Float64Array.from(axis ?? []), JSON.stringify(views), Float64Array.from(step.components));
-    }
     default:
       throw new PatworksError("UNSUPPORTED_PIPELINE", `Unknown regressor ${shown(step.op)}.`);
   }
@@ -15163,7 +14969,7 @@ function fitRegressorModel(step, X, y, rows, cols, axis, responses) {
 
 /** Data on the model's axis; another width is PATworks' FeatureMismatch. */
 function checkModelAxis(fitted, dataset) {
-  if (sameAxis(dataset.axis, fitted.axis)) return;
+  if (sameAxis(dataset.axis, fitted.axis) || takesAnyAxis(fitted)) return;
   const details = dataset.cols !== fitted.axis.length ? { id: "patworks:estimator:FeatureMismatch" } : undefined;
   throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${fitted.axis.length} variables${details ? `; these data have ${dataset.cols}` : ", on another axis than these data"}.`, details);
 }
@@ -15185,13 +14991,12 @@ class FittedRegressor {
     this.components = last.components ?? null;
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
-    this.responseName = dataset.responseName;
-    this.responseUnit = dataset.responseUnit;
+    Object.assign(this, responsesOf(dataset));
     this.trainIds = dataset.ids.slice();
     setLayout(this, prepared);
     // The fitted model's properties (PATworks' names in camelCase): see README.
     this.details = Object.freeze(JSON.parse(model.details()));
-    this.warnings = prepared.handle?.laterWarnings?.slice() ?? [];
+    this.warnings = [...(prepared.handle?.laterWarnings ?? []), ...((last.op === "SPORT" && model.warnings) || [])];
     const d = this.details;
     if (last.op === "HuberPLS" && !d.converged) this.warnings.push(`The Huber weights did not settle in ${d.numIterations} passes (weight change ${d.weightChange}); the last fit is kept.`);
     if ((last.op === "HuberPLS" || last.op === "KernelPLS") && d.numComponentsFitted < last.components) {
@@ -15221,9 +15026,9 @@ class FittedRegressor {
     onlyOptions("predict()", others, []);
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows)) : []);
-    if (LATER[this.modelType]) familiesPart.now.requirePredicted(this.modelType, values, dataset, Number.isFinite);
-    return predictionsOf(dataset.ids.slice(), values, this, rowWarnings(this.preprocessor));
+    const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows, dataset)) : []);
+    if (LATER[this.modelType]) familiesPart.now.requirePredicted(this.modelType, values, dataset, Number.isFinite, this.responseNames?.length);
+    return predictionsOf(dataset.ids.slice(), values, this, [...rowWarnings(this.preprocessor), ...rowWarnings(this.model)]);
   }
 
   /** Scores of `dataset` (HuberPLS, KernelPLS): { ids, scores (rows x columns, row-major), columns }. */
@@ -15259,7 +15064,7 @@ class FittedRegressor {
   async contributions(dataset) {
     if (this.modelType !== "SPORT") throw new PatworksError("UNSUPPORTED_MODEL", "contributions() is for a pipeline ending with sport().");
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(this.#viewed(dataset, () => this.model.contributions(X, dataset.rows)));
+    const values = Float64Array.from(this.#viewed(dataset, () => this.model.contributions(X, dataset.rows, dataset)));
     return { ids: dataset.ids.slice(), values, views: this.steps[this.steps.length - 1].views.length, intercept: this.details.yMean };
   }
 
@@ -15295,7 +15100,7 @@ class RegressorPipeline {
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
-        model = later ? later.models[last.op].fit(last, laterInput(dataset, prepared), watch) : fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis ?? []);
+        model = later ? later.models[last.op].fit(last, laterInput(dataset, prepared), watch) : last.op === "SPORT" ? familiesPart.now.fitViews(last, laterInput(dataset, prepared)) : fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols);
       } catch (error) {
         prepared.handle?.free();
         throw regressorError(error, "FIT_FAILED", dataset, later?.codes);
@@ -15378,7 +15183,7 @@ export function sbc(options = {}) {
   });
 }
 
-/** A fitted SBC or DomainInvariantPLS: details, predict(dataset), dispose(). */
+/** A fitted SBC or DomainInvariantPLS: details, predict(dataset), dispose(); of an SBC also noiseLoadings. */
 class FittedStandalone {
   constructor(kind, model, dataset, prepared) {
     this.modelType = kind;
@@ -15413,6 +15218,12 @@ class FittedStandalone {
     return new Predictions(dataset.ids.slice(), Float64Array.from(values), this.responseName, this.responseUnit);
   }
 
+  /** NoiseLoadings of an SBC: the directions of the noise that its model keeps, the strongest first (details.noiseEigenvalues), variables x directions, row-major; after `scale` in units of the scaled variables. Their signs mean nothing. */
+  get noiseLoadings() {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
+    return this.modelType === "SBC" ? this.model.noiseLoadings : undefined;
+  }
+
   dispose() {
     this.model?.free();
     this.preprocessor?.free();
@@ -15429,7 +15240,7 @@ class FittedStandalone {
  * differs in the unlabelled `target` dataset (another instrument, season,
  * plant): pw.domainInvariantPls({ components, regularization }).fit(source,
  * target). `preprocessing` (steps) is fitted on the source and applied to
- * both. predict(dataset, { domain }) centres on the target mean by default.
+ * both, each with its own groups and columns about the samples. predict(dataset, { domain }) centres on the target mean by default.
  */
 export function domainInvariantPls(options = {}) {
   const f = "domainInvariantPls()";
@@ -15443,7 +15254,7 @@ export function domainInvariantPls(options = {}) {
     options: resolved,
     describe: () => ({ op: "DomainInvariantPLS", version: 1, ...resolved, preprocessing: steps.length ? resolveSteps(steps) : [] }),
     fit: (...args) =>
-      viaExtras(async (source, target) => {
+      onceHere([extraPart, ...laterFiles(steps)], async (source, target) => {
         checkDataset(source, "the source of domainInvariantPls().fit(source, target)");
         if (target === undefined || target === null) throw regressorFailure("patworks:regression:TransferTarget", "Pass a separate unlabeled adaptation dataset as the target: fit(source, target).");
         checkDataset(target, "the target of domainInvariantPls().fit(source, target)");
@@ -15456,11 +15267,11 @@ export function domainInvariantPls(options = {}) {
         const prepared = fitPreprocessing(steps, source, planOf(steps, "domainInvariantPls").response);
         let model;
         try {
-          // Without the target's groups, which no step here reads yet (contract.js: groupsInTarget).
-          const tX = applySteps(prepared.handle, steps, new Dataset({ ...target, groups: null }));
+          const tX = applySteps(prepared.handle, steps, target);
           model = xengine().RegressorModel.fitDiPls(prepared.X, source.y, source.rows, prepared.cols, tX, target.rows, resolved.components, resolved.regularization);
         } catch (error) {
           prepared.handle?.free();
+          if (!target.groups && /:MissingGroupLabels\)$/.test(error.message)) error.message = `The target spectra: ${error.message}`; // (the source had its groups)
           throw regressorError(error, "FIT_FAILED");
         }
         return new FittedStandalone("DomainInvariantPLS", model, source, { handle: prepared.handle, steps });
@@ -16056,7 +15867,7 @@ function gappedStatistics(fitted, given) {
 function checkModelData(fitted, dataset, what, response = false) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
-  if (!sameAxis(dataset.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+  if (!sameAxis(dataset.axis, fitted.axis) && !takesAnyAxis(fitted)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
   if (!response) return;
   checkReferences(fitted, dataset);
   const ids = dataset.ids.filter((_, i) => !Number.isFinite(dataset.y[i]));
@@ -16069,6 +15880,17 @@ function needsRows(dataset, what) {
 }
 
 // ---------------------------------------------------------------- methods of fitted pls(), pcr(), mlr() pipelines
+
+/** One row of diagnostics(): of a spectrum with gaps (`numMissing`) DModX is NaN. */
+function outlierRow(id, own, t2, q, dmodx, limits, numMissing) {
+  const row = { id, cohort: own ? "calibration" : "new", t2, q, dmodx: numMissing ? NaN : dmodx, ...(numMissing ? { numMissing } : {}) };
+  row.t2Ratio = t2 / (own ? limits.t2Calibration : limits.t2);
+  row.qRatio = q / limits.q;
+  row.dmodxRatio = row.dmodx / limits.dmodx;
+  // NaN when a limit is undefined (too few rows, an exact fit): not "beyond".
+  row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
+  return row;
+}
 
 /**
  * A sentence for each of T², Q and DModX that has no limit in diagnostics()
@@ -16083,7 +15905,7 @@ function undefinedLimits(fitted, limits, own) {
   const said = (what, why, so) => `${what} is undefined: ${why}, so ${so}. (patworks:outliers:UndefinedDecision)`;
   const out = [];
   if (!Number.isFinite(own ? limits.t2Calibration : limits.t2)) {
-    const why = fitted.maxStableComponents === 0 ? "no component could be extracted" : `${rows} are too few for ${a} component${many ? "s" : ""}`;
+    const why = fitted.maxStableComponents === 0 ? "no component could be extracted" : `${fitted.numSamples ? `the ${fitted.numSamples} calibration rows` : rows} are too few for ${a} component${many ? "s" : ""}`;
     out.push(said("The T² limit", why, "no sample is flagged by T²"));
   }
   const exact = Number.isNaN(limits.q);
@@ -16113,9 +15935,13 @@ Object.assign(FittedPipeline.prototype, {
    * With FittedImputer first, NaN spectra are filled by it, as in predict()
    * (PATworks Pipeline.transform); infinite values are refused.
    * `missingX` as in predict(). Returns { ids, scores (rows x columns,
-   * row-major), columns }, and `warnings` as predict() has them.
+   * row-major), columns }, and `warnings` as predict() has them. Of a pls()
+   * { yScores: true } adds `yScores`, the scores of the reference values (the
+   * second output in PATworks): NaN for a sample without them where the
+   * model was fitted with missingY: "omit".
    */
   async transform(dataset, options = {}) {
+    if (options?.yScores !== undefined) return viaPart(familiesPart, "bothScores", [this, dataset, options]);
     if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "transform() gives the scores of pls() and pcr(); mlr() regresses on the variables themselves.");
     checkModelData(this, dataset, "transform()");
     const given = estimatorRows(this, dataset, "transform()", options);
@@ -16128,12 +15954,25 @@ Object.assign(FittedPipeline.prototype, {
   },
 
   /**
+   * PLS.inverseTransform, of a pls() or plsda(): spectra as the model takes
+   * them, after the steps, from scores of its first components (a list of rows,
+   * or the numbers row by row with their `columns`): { X, rows, cols, axis,
+   * columns }. { yScores } adds Y, the responses or class indicators (rows x
+   * responses) from their scores.
+   */
+  async inverseTransform(scores, options = {}) {
+    return viaPart(familiesPart, "blocksFrom", [this, scores, options]);
+  },
+
+  /**
    * The latent variables of the model. pls(): { algorithm, numComponents,
    * maxStableComponents, xScores (n x A), xWeights, xRotations, xLoadings
    * (p x A, row-major), yLoadings (A), explainedXVarianceRatio,
    * explainedYVarianceRatio }; the score scale follows the algorithm
    * (PATworks "Score scale": ikpls1/ikpls2 unnormalised, simpls/dspls
-   * orthonormal). pcr(): { numComponents, xScores, xLoadings,
+   * orthonormal). plsda(): the same, yLoadings classes x A, with `classes`,
+   * `coefficients` (classes x variables) and `intercept` of the class
+   * indicators that its PLS predicts. pcr(): { numComponents, xScores, xLoadings,
    * explainedVariance, explainedVarianceRatio, singularValues,
    * scoreCoefficients (PATworks ScoreCoefficients) }.
    */
@@ -16150,23 +15989,25 @@ Object.assign(FittedPipeline.prototype, {
         scoreCoefficients: Float64Array.from(model.scoreCoefficients()),
       }));
     }
-    if (this.modelType !== "pls1") throw new PatworksError("UNSUPPORTED_MODEL", "latentVariables() is for pls() and pcr() pipelines; mlr() has no latent variables.");
+    if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "latentVariables() is for pls(), pcr() and plsda() pipelines; mlr() has no latent variables.");
+    const { classes } = this;
     return withExtrasModel(this, (model) => {
       const v = model.latentState();
       const [n, p, a] = v;
       let at = 3;
       const take = (count) => v.slice(at, (at += count));
       return {
-        algorithm: this.algorithm,
+        algorithm: classes ? `ikpls${this.steps[this.steps.length - 1].algorithm}` : this.algorithm,
         numComponents: a,
         maxStableComponents: this.maxStableComponents,
         xWeights: take(p * a),
         xRotations: take(p * a),
         xLoadings: take(p * a),
-        yLoadings: take((this.responseNames?.length ?? 1) * a),
+        yLoadings: take((classes ?? this.responseNames ?? [0]).length * a),
         xScores: take(n * a),
         explainedXVarianceRatio: take(a),
         explainedYVarianceRatio: take(a),
+        ...(classes && { classes: classes.slice(), coefficients: Float64Array.from(model.coef), intercept: Float64Array.from(model.intercept) }),
       };
     });
   },
@@ -16214,6 +16055,8 @@ Object.assign(FittedPipeline.prototype, {
     return extraPart.now ? run(extraPart.now) : extras().then(run);
   },
 });
+
+for (const name of ["transform", "inverseTransform", "latentVariables"]) FittedClassifier.prototype[name] = FittedPipeline.prototype[name];
 
 /** PATworks' CovarianceFactor of a pls() fitted with missingX: "em" or storeCovariance: true (variables x columns, row-major; F F' is the covariance of the scaled spectra), computed when read; else null. */
 Object.defineProperty(FittedPipeline.prototype, "covarianceFactor", {
@@ -16445,7 +16288,7 @@ function pcaOptions(options) {
   for (const key of ["whiten", "storeCovariance"]) {
     if (typeof o[key] !== "boolean") throw modelsFail("MATLAB:validators:mustBeA", `${key} of pca() must be true or false; got ${shown(o[key])}.`);
   }
-  if (o.solver === "randomized") throw modelsFail("MATLAB:validators:mustBeMember", 'Solver "randomized" is left out: "auto" does its work, the leading components alone, with a bound on the error and without random numbers. Use that, "full" or "covariance_eigh".');
+  if (o.solver === "randomized") throw modelsFail("MATLAB:validators:mustBeMember", 'Solver "randomized" is left out: it finds the components nearly, and "auto" (the default) finds the leading ones exactly, without random numbers. Use that, "full" or "covariance_eigh".');
   if (!PCA_SOLVERS.includes(o.solver)) throw modelsFail("MATLAB:validators:mustBeMember", `solver of pca() must be one of ${PCA_SOLVERS.join(", ")}; got ${shown(o.solver)}.`);
   checkEmOptions("pca()", o);
   return Object.freeze(o);
@@ -16490,12 +16333,13 @@ class PcaTemplate {
       const handle = modelsCall("FIT_FAILED", () => xengine().PcaEstimator.fit(dataset.X, dataset.rows, dataset.cols, JSON.stringify(this.options)));
       return new FittedPca(this, handle, dataset);
     };
-    return viaExtras(run, this, args);
+    return onceHere([extraPart, familiesPart], run, this, args);
   }
 }
 
 class FittedPca {
   #handle;
+  #judge;
   constructor(template, handle, dataset) {
     this.#handle = handle;
     this.options = template.options;
@@ -16532,6 +16376,11 @@ class FittedPca {
     this.maxAbsObserved = num(d.maxAbsObserved);
     this.covarianceFactorColumns = d.covarianceFactorColumns;
     this.warnings = d.warnings.slice();
+    // The rows that set the limits, their gaps as they were imputed; not listed among its properties.
+    const X = Float64Array.from(dataset.X);
+    d.missingEntries.forEach(([row, column], k) => (X[row * dataset.cols + column] = this.imputedValues[k]));
+    Object.defineProperty(this, "calibration", { value: { X, rows: dataset.rows, ids: this.trainIds }, writable: true });
+    this.#judge = familiesPart.now.outlierJudge(this, this.calibration, (data) => this.#rows(data, "diagnostics()"), (X, rows, centred, confidence) => this.#live().outlierLimits(X, rows, centred, confidence));
     keepRows(this, dataset, undefined, () => ({ model: this.#live().copy() }));
   }
 
@@ -16605,17 +16454,43 @@ class FittedPca {
    * residuals (NaN at gaps), qResiduals (over the observed variables),
    * hotellingT2 (over the components above the numerical rank), columns,
    * warnings }; matrices row-major. `missingX` as transform().
+   *
+   * With them what patworks.outliers' HotellingT2, QResiduals and DModX say,
+   * as diagnostics() of a pls() pipeline: `limits` at `confidence` (0.95),
+   * `rows` (each with its t2, q, dmodx, their shares of the limits and
+   * `beyond`), `dmodx`, `components` and `cohort`. Without a dataset, or with
+   * { cohort: "calibration" } and the calibration rows, these are judged as the
+   * model's own. `calibration`: other rows for the limits of Q and DModX to
+   * come from (PATworks' XCAL). `meanCentered` (true): see DModX.
    */
   async diagnostics(dataset, options = {}) {
-    const missing = missingOption("diagnostics()", options);
-    const X = this.#rows(dataset, "diagnostics()");
-    const out = modelsCall("DIAGNOSTICS_FAILED", () => this.#live().diagnostics(X, dataset.rows, missing));
+    this.#live();
+    const { X, rows, ids, missingX, judge } = this.#judge(dataset, options, ["missingX"]);
+    const missing = missingOption("diagnostics()", missingX === undefined ? {} : { missingX });
+    const out = modelsCall("DIAGNOSTICS_FAILED", () => this.#live().diagnostics(X, rows, missing));
     return unpack(out, (v, codes) => {
-      const [m, a, p] = [dataset.rows, this.numComponentsFitted, this.axis.length];
+      const [m, a, p] = [rows, this.numComponentsFitted, this.axis.length];
       let at = 0;
       const take = (count) => v.slice(at, (at += count));
-      return { ids: dataset.ids.slice(), scores: take(m * a), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: a, warnings: codes[0] ? [ILL_CONDITIONED(a)] : [] };
+      const found = { ids: ids.slice(), scores: take(m * a), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: a };
+      const { warnings, ...judged } = judge(found);
+      return { ...found, ...judged, warnings: [...(codes[0] ? [ILL_CONDITIONED(a)] : []), ...warnings] };
     });
+  }
+
+  /**
+   * Q and T² of every row with the first 1, 2, ... components, their limits
+   * percentiles of the `reference` rows (default: the calibration rows):
+   * (reference, { test, validation, components, confidence }), as
+   * latentDiagnostics() of a pls() pipeline gives them.
+   */
+  async latentDiagnostics(reference, options = {}) {
+    const rowsOf = (dataset) => {
+      const X = this.#rows(dataset, "latentDiagnostics()");
+      requireFinite(dataset);
+      return X;
+    };
+    return latentPath(reference, options, () => this.calibration, rowsOf, (run) => run(this.#live()), () => this.#live());
   }
 
   /**
@@ -16638,12 +16513,18 @@ class FittedPca {
     return { op: "PCA", version: 1, ...this.options };
   }
 
-  /** Release the engine's copy of the model. */
+  /** Release the engine's copy of the model, and the calibration spectra kept here. */
   dispose() {
     this.#handle?.free();
-    this.#handle = null;
+    this.#handle = this.#judge = this.calibration = null;
     dropRows(this);
   }
+}
+
+/** The FittedPca of a pca() step of fitted steps: the engine's `model`, and the rows that reached it. */
+function fittedPca(step, model, dataset) {
+  const { op, version, ...options } = resolveSteps([step])[0];
+  return new FittedPca({ options: pcaOptions(options) }, model, dataset);
 }
 
 /**
@@ -17655,6 +17536,7 @@ function fittedPls(model, what) {
   const refuse = (message) => {
     throw new PatworksError("INVALID_OPTION", `${what} needs a ${message}. (patworks:featureSelection:InvalidModel)`, { id: "patworks:featureSelection:InvalidModel" });
   };
+  if (model?.base && model.rotation) refuse("model as it was before its components were turned: its base. A rotation changes neither coefficients nor predictions, but deals the explained response out among the components anew, so their VIP would follow from the rotation that was chosen");
   if (!(model instanceof FittedPipeline || model instanceof FittedClassifier || (isSeveral(model) && model.modelType in MODELS))) refuse(`fitted pls() or plsda() pipeline (await pw.pipeline(..., pw.pls(...)).fit(dataset)); got ${describeWorkflow(model)}`);
   if (!model.model) throw new PatworksError("STALE_HANDLE", `${what}: this fitted pipeline was disposed.`);
   if (model.modelType !== "pls1" && model.modelType !== "plsda") refuse(`pipeline ending with pls() or plsda(); this one ends with ${MODELS[model.modelType].name}`);
@@ -19272,11 +19154,11 @@ const familyNeeds = () => ({
   ClassPredictions, Dataset, FittedNativeClassifier, FittedRegressor, PatworksError, Predictions,
   checkDataset, engineCall, errorOption, fitPreprocessing, onlyOptions, preparedRows, regressorError, regressorFailure, regressorRows, requireFinite, requireFiniteSpectra, rowsApart, shown, stable,
   engine: () => morePart.now,
-  families: familiesPart.now,
+  families: familiesPart.now, severalPart,
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, learnedBy, leavingColumns, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, saidOf, answerNames, asksFor, withheld, withY }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, learnedBy, leavingColumns, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, saidOf, answerNames, asksFor, withheld, withY, requireFinite, severalPart, applySteps, checkConfidence, checkReferences, fittedPca, layoutOf, modelsCall, outlierRow, shown, undefinedLimits, withExtrasModel, xengine }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
@@ -19290,11 +19172,13 @@ function laterStep(step) {
 }
 /** The same of a model or a step. */
 const laterEntry = (step) => (stepName(step?.op) === null ? LATER[step?.op] : laterStep(step));
-/** The part files that `steps` (a model at their end or not) need. */
-const laterFiles = (steps) => [...new Set(steps.map(laterEntry).filter(Boolean))].map((entry) => entry.part);
+/** The part files that `steps` (a model at their end or not) need; the views of sport() are steps too. */
+const laterFiles = (steps) => [...new Set(steps.flatMap((step) => (step?.op === "SPORT" ? [familiesPart, ...laterFiles((step.views ?? []).flat())] : (laterEntry(step)?.part ?? []))))];
 /** A model or step of theirs, however it was written, as its factory makes it. */
 function resolvedLater(step) {
   const { op, version = 1, ...options } = step;
+  // (What fit() of a registration gives has an op too.)
+  if (typeof step.register === "function") throw new PatworksError("UNSUPPORTED_PIPELINE", `This ${op} is not a step: it is fitted already. Give the registration without fit(), which is then fitted on the rows of every fit, or use the spectra that its transform() returns.`);
   if (version !== 1) throw new PatworksError("INVALID_OPTION", `This engine reads version 1 of ${op}; got version ${shown(version)}.`);
   return laterEntry(step).factory(options);
 }
@@ -19489,8 +19373,8 @@ const imputePart = familyPart("The imputer of gaps from a PCA", () => import("./
  */
 export const pcaImputerStep = later(imputePart, "pcaImputerStep()", "PCAImputer", { numComponents: [2, whole(1)], maxIterations: [500, whole(1)], tolerance: [1e-8, number({ positive: true })] });
 
-// (The steps that read columns about the samples. What contract.js says of a step brings the extras module that LSS needs.)
-const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, columnNumbers, columnSamples, findColumn, fitPreprocessing, metadataColumns, metadataOutput, nuisanceValues, numbersOf, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }));
+// (The steps that read columns about the samples, or the axis. What contract.js says of a step brings the extras module that LSS and the registrations need.)
+const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, checkDataset, columnNumbers, columnSamples, findColumn, fitPreprocessing, formatG, interpolateAxis, metadataColumns, metadataOutput, nanOf, nuisanceValues, numbersOf, requireFiniteSpectra, resolveMetadataFunction, rowList, sameAxis, sampleCodes, shown, someOf, sourceAfter, xengine }));
 
 const columnName = (f, name, value, id) => {
   if (typeof value !== "string" || !value.trim()) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be the name of a column about the samples; got ${shown(value)}.${id ? ` (${id})` : ""}`, id && { id });
@@ -19634,6 +19518,109 @@ function metadataStep(o) {
  */
 export const metadataFunctionStep = later(columnsPart, "metadataFunctionStep()", "MetadataFunctionTransformer", { func: [null], metadataFields: [[]], validate: [true, yesNo], preserveFeatures: [true, yesNo] }, metadataStep);
 
+/** Refuse what is no list of finite numbers, by `message` and PATworks' id. */
+const numberList = (value, message, id) => {
+  if (!(Array.isArray(value) && value.length && value.every((v) => typeof v === "number" && Number.isFinite(v)))) throw adaptationFail(id, message);
+};
+const maxShiftOption = [1, (f, name, value) => {
+  if (!positiveFinite(value)) throw adaptationFail("MATLAB:validators:mustBePositive", `${name} of ${f} must be a positive finite number; got ${shown(value)}.`);
+}];
+const referenceOption = [null, (f, name, value) => {
+  if (value !== null) numberList(value, `${name} of ${f} must be null (the mean calibration spectrum) or a list of finite numbers, one per variable.`, "MATLAB:validators:mustBeFinite");
+}];
+/** A registration: the step of `factory`, which is also fitted on its own, with its settings as `options`. */
+const registration = (factory) => (given) => {
+  const { op, version, ...options } = factory(given);
+  const alone = {
+    options: Object.freeze(options),
+    describe: () => structuredClone({ op, version, ...options }),
+    fit: (...args) => viaPart(columnsPart, "fitRegistration", [{ op, ...options }, ...args]),
+  };
+  const step = { op, version, ...options };
+  for (const [name, value] of Object.entries(alone)) Object.defineProperty(step, name, { value });
+  return Object.freeze(step);
+};
+/**
+ * Constant axis shift of each spectrum against a reference
+ * (patworks.adaptation.SpectralRegistration): a step that takes the mean
+ * training spectrum as reference, in every fold anew, finds for each spectrum
+ * the shift within ±maxShift axis units that best matches it (grid of
+ * searchPoints shifts, then fminbnd) and resamples, dropping maxShift at each
+ * end of the axis. Alone: fit(calibration), then transform(data), or
+ * register(data), which adds the shifts. { maxShift: 1, reference: null,
+ * searchPoints: 21, shiftTolerance: 1e-5 }. Needs dataset.axisUnit.
+ */
+export const spectralRegistration = registration(later(columnsPart, "spectralRegistration()", "SpectralRegistration", {
+  maxShift: maxShiftOption, reference: referenceOption,
+  searchPoints: [21, (f, name, value) => {
+    if (!adaptationWhole(value, 3)) throw adaptationFail("MATLAB:validators:mustBeGreaterThanOrEqual", `${name} of ${f} must be a whole number of at least 3; got ${shown(value)}.`);
+  }],
+  shiftTolerance: [1e-5, maxShiftOption[1]],
+}));
+
+/** A scalar or one value per anchor (PATworks' perAnchor). */
+function perAnchor(value, count, check, what) {
+  const list = Array.isArray(value) ? value : [value];
+  if (list.length !== 1 && list.length !== count) throw adaptationFail("patworks:adaptation:AnchorSettings", `${what}: supply a scalar or one value per anchor (${count}).`);
+  list.forEach(check);
+  return list.length === 1 ? Array(count).fill(list[0]) : list;
+}
+function anchored(o) {
+  const windows = o.anchorWindows;
+  const pairs = Array.isArray(windows) && windows.every((w) => Array.isArray(w) && w.length === 2 && w.every((v) => typeof v === "number" && Number.isFinite(v)));
+  if (!pairs || windows.length < 2 || windows.some((w) => w[0] >= w[1]) || windows.some((w, k) => k > 0 && w[0] <= windows[k - 1][1])) {
+    throw adaptationFail("patworks:adaptation:AnchorWindows", "anchorWindows: supply at least two disjoint [low, high] anchor windows in increasing physical order.");
+  }
+  const n = windows.length;
+  const names = o.anchorNames ?? windows.map((_, k) => `Anchor ${k + 1}`);
+  if (!Array.isArray(names) || names.length !== n || !names.every((s) => typeof s === "string" && s.trim() !== "") || new Set(names).size !== n) {
+    throw adaptationFail("patworks:adaptation:AnchorNames", "anchorNames: supply one distinct name per anchor window.");
+  }
+  const polarity = perAnchor(o.polarity, n, (v) => {
+    if (v !== "max" && v !== "min") throw adaptationFail("MATLAB:validators:mustBeMember", `polarity must be "max" or "min"; got ${shown(v)}.`);
+  }, "polarity");
+  const minProminence = perAnchor(o.minProminence, n, (v) => {
+    if (!(typeof v === "number" && Number.isFinite(v) && v >= 0)) throw adaptationFail("MATLAB:validators:mustBeNonnegative", `minProminence must be a finite number of at least 0; got ${shown(v)}.`);
+  }, "minProminence");
+  return { ...o, polarity, minProminence, anchorNames: names };
+}
+/**
+ * Peak-anchored registration whose shift varies along the axis
+ * (patworks.adaptation.PiecewiseSpectralRegistration), as a step or alone: one
+ * peak (or dip) per anchor window, found within ±maxShift of its reference
+ * position; the displacement is interpolated linearly between anchors
+ * (constant beyond the outer ones). A spectrum with a missing or ambiguous
+ * anchor is refused (UNRESOLVED_ANCHOR) by a pipeline and by transform(data);
+ * register(data) gives NaN rows and the anchor statuses instead.
+ * { anchorWindows: [[low, high], ...] (required, at least two, disjoint,
+ * increasing), maxShift: 1, polarity: "max" | "min" (or one per window),
+ * minProminence: 0 (or one per window), anchorNames, reference: null }.
+ */
+export const piecewiseSpectralRegistration = registration(later(columnsPart, "piecewiseSpectralRegistration()", "PiecewiseSpectralRegistration", {
+  anchorWindows: [null], maxShift: maxShiftOption, polarity: ["max"], minProminence: [0], anchorNames: [null], reference: referenceOption,
+}, anchored));
+
+const fillOption = ["NaN", (f, name, value) => {
+  if (value === null || (typeof value === "number" && Number.isFinite(value))) return undefined;
+  if (Number.isNaN(value) || value === "NaN") return "NaN";
+  throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a finite number, null for the spectrum's own end value, or "NaN" (nothing is filled in, and a grid that needs it is refused); got ${shown(value)}. (patworks:adaptation:InvalidFill)`, { id: "patworks:adaptation:InvalidFill" });
+}];
+/**
+ * interpolateAxis() as a step (patworks.adaptation.XAxisInterpolator in a
+ * Pipeline): every spectrum is read off at the values `commonXAxis`, by
+ * `method` "cubic" (default), "pchip" or "linear". As the first step it takes
+ * new spectra on any axis in the same unit, of another instrument say; else
+ * they must be on that of the calibration. `left` and `right` as there: the
+ * default leaves nothing to fill in, so a grid that reaches beyond the spectra
+ * is refused. A recipe holds the grid.
+ */
+export const interpolateAxisStep = later(columnsPart, "interpolateAxisStep()", "XAxisInterpolator", { commonXAxis: [null], method: ["cubic", choice("cubic", "pchip", "linear")], left: fillOption, right: fillOption }, (o) => {
+  const { commonXAxis: grid } = o;
+  numberList(grid, "commonXAxis of interpolateAxisStep() must be a list of finite numbers.", "patworks:adaptation:InvalidAxis");
+  if (grid.length < 2 || !grid.every((v, j) => !j || (v !== grid[j - 1] && v > grid[j - 1] === grid[1] > grid[0]))) throw adaptationFail("patworks:adaptation:InvalidAxis", "CommonXAxis needs at least two strictly monotonic coordinates.");
+  return o;
+});
+
 /** groupCenterStep() with a groupField. */
 const groupCenterByColumn = later(columnsPart, "groupCenterStep()", "GroupCenter", { mode: ["within", choice(...GROUP_CENTER_CHOICES.mode)], pooledScale: [false, yesNo], unseenGroup: ["error", choice(...GROUP_CENTER_CHOICES.unseenGroup)], groupField: [null, (f, name, value) => columnName(f, name, value, "patworks:preprocessing:InvalidMetadataField"), "metadataField"] });
 
@@ -19659,7 +19646,8 @@ const machineOptions = {
  * between samples / √2), `degree` (3) and `coef0` (1); `scale` (true).
  * `tolerance` (1e-3), `maxIterations` (100000) and `cacheSizeMB` (128) are the
  * solver's. For whole spectra put pca() scores in front. A fitted one
- * has diagnostics(dataset) and, in `details`, the solution.
+ * has diagnostics(dataset) and, in `details`, the solution. Several responses
+ * get a machine each.
  */
 export const svr = later(svmPart, "svr()", "SVR", { type: ["epsilon", choice("epsilon", "nu")], boxConstraint: [1, number({ positive: true })], epsilon: [0.1, number({ nonNegative: true })], nu: [0.5, share], ...machineOptions });
 /**
@@ -19709,7 +19697,7 @@ export const svmda = later(
 export const oneClassSvm = later(svmPart, "oneClassSvm()", "OneClassSVM", { nu: [0.05, share], ...machineOptions, kernelScale: ["auto", (f, name, value) => kernelWidth(value, "patworks:outliers:KernelScale")] });
 
 // ---- projection
-const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, oneResponseModel, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
+const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
 const rotationRules = {
   method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
   gamma: [null, (f, name, value) => {
@@ -19747,8 +19735,8 @@ export const rotatedPca = Object.assign(orAlone(later(projectionPart, "rotatedPc
   fromPca: async (...args) => viaPart(projectionPart, "rotatedFromPca", args, false),
 });
 /**
- * A fitted pls(), pcr() or plsda() pipeline with its components turned by
- * `rotation`, components x components (patworks.decomposition.RotatedPredictor;
+ * A fitted pls(), pcr() (of one response or several) or plsda() pipeline with
+ * its components turned by `rotation`, components x components (patworks.decomposition.RotatedPredictor;
  * orthomax() finds one): scores, loadings and weights in the new coordinates,
  * the predictions as they were. It uses the pipeline: dispose of that one last.
  */
@@ -20112,7 +20100,8 @@ const kernelStart = (f, name, value) => {
  * noise SD stays above `minNoiseSD` (1e-4). A fitted one has
  * predictInterval(dataset, { coverage, includeNoise }), diagnostics(dataset)
  * and, in `details`, what was found and every search. The time goes with the
- * cube of the number of samples: a few hundred at most.
+ * cube of the number of samples: a few hundred at most. Several responses get
+ * a process each.
  */
 export const gaussianProcess = later(regressionPart, "gaussianProcess()", "GaussianProcess", {
   kernel: ["squaredexponential", choice("squaredexponential", "matern32", "matern52")], ard: [false, yesNo], lengthScale: ["auto", kernelStart], signalSD: ["auto", kernelStart], noiseSD: ["auto", kernelStart],
@@ -20230,7 +20219,7 @@ export { reports as report };
 // ============================================================ end of later families
 
 // ============================================================ plots (wave 12)
-const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions, pcr, pipeline, placeOf: responsePlace, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }));
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions, pipeline, placeOf: responsePlace, predictionMetrics: async (y, predictions) => metricsWith(await extras(), y, predictions), preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }));
 /**
  * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
  * plots.<name>(dataset or result, options) gives a promise of plain data, with

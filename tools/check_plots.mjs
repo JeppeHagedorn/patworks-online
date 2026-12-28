@@ -2786,16 +2786,16 @@ console.log("\nplots.outlierMap(): PATworks' own tests, NumPy on the beers, and 
   const { limits: known } = await classes.diagnostics(fresh);
   is("a plsda() has its limits without the samples it was fitted on, every kind of them", [ofFresh.info.t2Limit, ofFresh.info.qLimit, percentile.info.qLimit, column(ofFresh.tables[0], "Q").length], [known.t2, known.q, known.qPercentile, fresh.rows]);
   within("... and the samples it was fitted on, given as calibration, set the same", Math.abs(reset.info.qLimit / known.q - 1), 1e-12);
-  const moved = cal.withSamples([]);
   const pca = await pw.pca({ numComponents: 2 }).fit(cal);
-  const others = new pw.Dataset({ ...moved, X: cal.X.map((v) => v + 0.1) });
+  const alone = await outlierMap(pca, fresh, { qLimitMethod: "chi-square" });
+  const { limits: kept, rows: judged } = await pca.diagnostics(fresh);
+  is("a PCA has its limits without the samples it was fitted on too: those of its diagnostics()", [alone.info.t2Limit, alone.info.qLimit, Array.from(column(alone.tables[0], "T2"))], [kept.t2, kept.qChiSquare, judged.map((row) => row.t2)]);
+  is("spectra that are all the same have none", /^UNSUPPORTED_MODEL.*all the same, and have no limits/.test(await refusal(async () => outlierMap(await pw.pca({ numComponents: 1 }).fit(new pw.Dataset({ ids: ["a", "b", "c"], axis: [1, 2], X: [1, 2, 1, 2, 1, 2] })), fresh))), true);
   is("calls are refused, each with its reason", await unrefused(outlierMap, {
     "a model with intervals": [[await pw.splitConformal(pw.pipeline(pw.pls({ components: 2 }))).fit(cal), cal], new RegExp(`^UNSUPPORTED_MODEL.*\\(${cases.map.error}\\)`)],
     "a gaussianProcess()": [[await pw.pipeline(pw.gaussianProcess({ optimize: false })).fit(cal.take([0, 1, 2, 3, 4, 5])), cal], /^UNSUPPORTED_MODEL.*has none/],
     "a number": [[3, cal], /^UNSUPPORTED_MODEL.*got 3/],
     "a model that is not fitted": [[pw.pipeline(pw.pls({ components: 2 })), cal], /^NOT_FITTED/],
-    "a PCA without the samples it was fitted on": [[pca, beer.role("test")], /^NOT_CALIBRATION.*pw\.pca\(\) does not keep them.*C1/],
-    "... or with others by their names": [[pca, others], /^NOT_CALIBRATION/],
     "a limit that is none": [[ofTests, data(), { qLimitMethod: "box" }], /must be "jackson-mudholkar", "chi-square", "percentile"; got "?box/],
     "a confidence of 95": [[ofTests, data(), { confidence: 95 }], /between 0 and 1; got 95/],
     "half a name": [[ofTests, data(), { numLabels: 0.5 }], /whole number from 0; got 0\.5/],
@@ -2909,7 +2909,6 @@ console.log("\nplots.latentDiagnostics(): PATworks' own tests, NumPy on the beer
     "none": [[threePls, cal, { components: 0 }], /got 0.*\(patworks:plotting:DiagnosticComponent\)/],
     "a plsda()": [[await pw.pipeline(pw.plsda({ components: 2 })).fit(levels), levels], /^UNSUPPORTED_MODEL.*\(patworks:diagnostics:InvalidModel\)/],
     "mlr()": [[await pw.pipeline(pw.mlr()).fit(flat), flat], /^UNSUPPORTED_MODEL/],
-    "a PCA without the samples it was fitted on": [[await pw.pca({ numComponents: 2 }).fit(cal), beer.role("test")], /^NOT_CALIBRATION/],
     "a model that is not fitted": [[pw.pipeline(pw.pls({ components: 2 })), cal], /^NOT_FITTED/],
     "no dataset": [[threePls], /takes a dataset/],
     "PATworks' other name": [[threePls, cal, { initialComponent: 2 }], /initialComponent/],

@@ -1,6 +1,6 @@
 //! `patworks.regression.GaussianProcess`: Gaussian process regression of one
-//! response, with the standard deviation of every prediction (Rasmussen and
-//! Williams 2006, chapters 2, 4 and 5).
+//! response (of several: a model for each), with the standard deviation of
+//! every prediction (Rasmussen and Williams 2006, chapters 2, 4 and 5).
 //!
 //! On standardised variables, and on the response less its mean and over its
 //! SD, the model is a zero-mean Gaussian process with covariance
@@ -16,7 +16,9 @@
 //!   `randn` on a substream of `mrg32k3a`, which cannot be reproduced here;
 //!   this port draws them with the polar method on `mt19937ar`
 //!   ([`RandomState`]; seeds 0 and 5489 are one stream). The first start has no
-//!   random part, so without restarts the search is PATworks';
+//!   random part, so without restarts the search is PATworks'. Each of several
+//!   responses has draws of its own, as there: the substream of its number is
+//!   here the draws that follow those of the responses before it;
 //! - squared distances are sums of squared differences, where PATworks expands
 //!   `|a|^2 + |b|^2 - 2 a'b` and cuts off below 0: the same number, without the
 //!   cancellation. With one length scale they are computed once per fit;
@@ -217,6 +219,17 @@ fn check_options(o: &GpOptions) -> Result<()> {
 
 impl GaussianProcess {
     pub fn fit(x: &Mat, y: &[f64], options: &GpOptions) -> Result<GaussianProcess> {
+        GaussianProcess::fit_response(x, y, options, 0)
+    }
+
+    /// The model of the response in place `response`, from 0, of several: its
+    /// random starts are not those of the others.
+    pub fn fit_response(
+        x: &Mat,
+        y: &[f64],
+        options: &GpOptions,
+        response: usize,
+    ) -> Result<GaussianProcess> {
         check_options(options)?;
         check_xy(x, y)?;
         let (n, p) = (x.rows, x.cols);
@@ -256,7 +269,7 @@ impl GaussianProcess {
         let mut searches = Vec::new();
         let mut converged = true;
         if options.optimize {
-            let (own, starts, bounds) = starts(theta0, options);
+            let (own, starts, bounds) = starts(theta0, options, response);
             theta = own;
             let mut best = f64::INFINITY;
             for start in starts {
@@ -483,7 +496,7 @@ pub(crate) fn backward(r: &Mat, b: &mut [f64]) {
 /// The settings to begin with, the starts of the search and its bounds.
 type Starts = (Vec<f64>, Vec<Vec<f64>>, [Vec<f64>; 2]);
 
-fn starts(mut theta0: Vec<f64>, options: &GpOptions) -> Starts {
+fn starts(mut theta0: Vec<f64>, options: &GpOptions, response: usize) -> Starts {
     let lengths = theta0.len() - 2;
     let least = options.min_noise_sd.ln();
     theta0[lengths + 1] = theta0[lengths + 1].max(least);
@@ -496,6 +509,9 @@ fn starts(mut theta0: Vec<f64>, options: &GpOptions) -> Starts {
         upper[k] = upper[k].max(*v);
     }
     let mut stream = RandomState::new(options.seed);
+    for _ in 0..response * options.num_restarts * theta0.len() {
+        stream.standard_normal(); // (those of the responses before it)
+    }
     let mut all = vec![theta0.clone()];
     for _ in 0..options.num_restarts {
         let moved = theta0.iter().enumerate().map(|(k, v)| {

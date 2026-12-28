@@ -865,6 +865,53 @@ const venetian = { method: "venetian", folds: 5 };
   }
 }
 
+// ------------------------------------------------------------------ the PLS inside
+console.log("\nThe latent variables, coefficients and rebuilt spectra of a fitted plsda()");
+{
+  for (const c of patworks.models) {
+    const model = await pw.pipeline(pw.plsda({ components: c.numComponents, scale: c.scale, algorithm: c.algorithm })).fit(dataset("train", c.Xtrain, c.labels));
+    const latent = await model.latentVariables();
+    const k = c.numComponents;
+    const s = signs(latent.xWeights, c.xWeights, k);
+    // (The oracle's intercept is that of centred spectra; PATworks gives the one that adds to spectra as they are.)
+    const { scores, columns } = await model.transform(dataset("new", c.Xtest, null));
+    const far = Math.max(gap(signed(latent.xWeights, s), c.xWeights), gap(latent.coefficients, c.coef), gap(latent.intercept, c.intercept.map(([mean], j) => mean - c.coef[j].reduce((sum, b, i) => sum + b * c.xMean[0][i], 0))), gap(signed(scores, s), c.testXScores));
+    check(`${c.name}: PATworks' weights, coefficients, intercept and scores of new rows (${far.toExponential(1)} <= 2e-10)`, far <= 2e-10 && same(latent.classes, c.classes) && columns === k && latent.algorithm === `ikpls${c.algorithm}` && latent.yLoadings.length === c.classes.length * k);
+    model.dispose();
+  }
+  // The same model by another door: a pls() of several responses, the indicators of the classes.
+  const model = await pw.pipeline(pw.snv(), pw.plsda({ components: 3 })).fit(cal);
+  const classes = model.classes;
+  const Y = Float64Array.from(cal.classes.flatMap((label) => classes.map((one) => Number(one === label))));
+  const { y, responseName, responseUnit, ...rest } = cal;
+  const twin = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(new pw.Dataset({ ...rest, Y, responseNames: classes.map(String) }));
+  const [own, theirs] = [await model.latentVariables(), await twin.latentVariables()];
+  const keys = ["xScores", "xWeights", "xRotations", "xLoadings", "yLoadings", "explainedXVarianceRatio", "explainedYVarianceRatio"];
+  check("as a pls() of the class indicators: every number of latentVariables()", keys.every((key) => gap(own[key], theirs[key]) <= 1e-12) && gap(own.coefficients, twin.coef) <= 1e-11 && gap(own.intercept, twin.intercept) <= 1e-11);
+  const { scores } = await model.transform(test);
+  check("transform(): the scores that predict() gives", gap(scores, (await model.predict(test)).scores) === 0);
+  const [back, other] = [await model.inverseTransform(scores), await twin.inverseTransform(scores)];
+  const { rows } = await model.diagnostics(test);
+  const seen = pw.preprocess(test, [pw.snv()]);
+  const q = rows.map((_, i) => back.X.subarray(i * back.cols, (i + 1) * back.cols).reduce((sum, v, j) => sum + (seen.X[i * back.cols + j] - v) ** 2, 0));
+  check("inverseTransform(): the spectra that Q is measured from, and those of the pls()", gap(back.X, other.X) <= 1e-12 && gap(q, rows.map((row) => row.q)) <= 1e-12 && gap(back.axis, test.axis) === 0);
+  // Indicators from indicator scores: with as many components as the indicators have directions they come back.
+  const u = (await twin.transform(new pw.Dataset({ ...rest, Y, responseNames: classes.map(String) }), { yScores: true })).yScores;
+  check("... and the class indicators from their own scores", gap((await model.inverseTransform(own.xScores, { yScores: u })).Y, Y) <= 1e-9);
+  const coefficients = Array.from(test.ids, (_, i) => classes.map((_, k) => own.intercept[k] + seen.X.subarray(i * seen.cols, (i + 1) * seen.cols).reduce((sum, v, j) => sum + v * own.coefficients[k * seen.cols + j], 0)));
+  check("the coefficients give the class values of the pls()", gap(coefficients, (await twin.predict(test)).values) <= 1e-9);
+  const holed = new pw.Dataset({ ...test, X: test.X.map((v, k) => (k === 3 ? NaN : v)) });
+  const em = await pw.pipeline(pw.plsda({ components: 2, missingX: "em" })).fit(new pw.Dataset({ ...cal, X: cal.X.map((v, k) => (k === 7 ? NaN : v)) }));
+  check("a new row with gaps has scores after a fit that takes them", gap((await em.transform(holed)).scores, (await em.predict(holed)).scores) === 0);
+  let outcome = await rejects(() => model.transform(test, { yScores: true }), "UNSUPPORTED_MODEL");
+  check("yScores are refused: PATworks takes no labels there", outcome === true, outcome);
+  model.dispose();
+  for (const run of [() => model.latentVariables(), () => model.transform(test), () => model.inverseTransform(scores)]) {
+    outcome = await rejects(run, "STALE_HANDLE");
+    check("after dispose(): STALE_HANDLE", outcome === true, outcome);
+  }
+}
+
 // ------------------------------------------------------------------ API rules
 console.log("\nAPI rules");
 {

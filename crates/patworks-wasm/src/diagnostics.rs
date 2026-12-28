@@ -8,6 +8,7 @@
 //! method documents; `web/patworks.js` unpacks them. Counts cross as JS
 //! numbers (f64) and are checked by `whole`, so 2^32 + 2 cannot wrap to 2.
 
+use super::models::PcaEstimator;
 use super::{js_error, matrix_of, whole, JsError, MlrModel, PcaModel, PcrModel, Pls2Model, PlsModel};
 use patworks_core as core;
 use patworks_core::influence::{CooksDistance, Influence, RefitPlan, Regression};
@@ -606,33 +607,42 @@ macro_rules! studentized_method {
 studentized_method!(PlsModel, Pls);
 studentized_method!(Pls2Model, Pls2);
 
-#[wasm_bindgen]
-impl PcaModel {
-    /// latentDiagnostics of the PCA (see `PlsModel.latentDiagnostics`).
-    #[wasm_bindgen(js_name = latentDiagnostics)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn latent_diagnostics(
-        &self,
-        x: &[f64],
-        rows: f64,
-        test: &[f64],
-        test_rows: f64,
-        validation: &[f64],
-        validation_rows: f64,
-        components: &[f64],
-        confidence: f64,
-    ) -> Result<Diagnostics, JsError> {
-        latent(
-            Latent::Pca(&self.0),
-            self.0.mean.len(),
-            x,
-            rows,
-            test,
-            test_rows,
-            validation,
-            validation_rows,
-            components,
-            confidence,
-        )
-    }
+/// latentDiagnostics of a PCA (see `PlsModel.latentDiagnostics`).
+macro_rules! pca_latent_method {
+    ($model:ident, |$m:ident| $pca:expr) => {
+        #[wasm_bindgen]
+        impl $model {
+            #[wasm_bindgen(js_name = latentDiagnostics)]
+            #[allow(clippy::too_many_arguments)]
+            pub fn latent_diagnostics(
+                &self,
+                x: &[f64],
+                rows: f64,
+                test: &[f64],
+                test_rows: f64,
+                validation: &[f64],
+                validation_rows: f64,
+                components: &[f64],
+                confidence: f64,
+            ) -> Result<Diagnostics, JsError> {
+                let $m = self;
+                let pca = $pca;
+                latent(
+                    Latent::Pca(pca),
+                    pca.mean.len(),
+                    x,
+                    rows,
+                    test,
+                    test_rows,
+                    validation,
+                    validation_rows,
+                    components,
+                    confidence,
+                )
+            }
+        }
+    };
 }
+
+pca_latent_method!(PcaModel, |m| &m.0);
+pca_latent_method!(PcaEstimator, |m| &m.0.pca);

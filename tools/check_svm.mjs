@@ -653,13 +653,12 @@ console.log("\nBehind the steps that fill gaps, read columns and compute feature
     check(`${name} before each of the three: as the step alone and the machine behind it, in a fold too`, !wrong.length, wrong.join("; "));
   }
 
-  // Several responses: the machine that learns one says so, the others learn none of them.
+  // Several responses: a machine for each (SVMFamilyTest.m, svrFitsOneModelPerResponse; check_responses.mjs holds every method and route to the bit).
   const two = several(data);
-  const refused = await refusal(() => pw.pipeline(pw.svr()).fit(two));
-  check("svr() takes one response, and says how to choose it and that PATworks takes several", /^SEVERAL_RESPONSES: svr\(\) /.test(refused) && refused.includes('data.response("Moisture")') && refused.includes("PATworks takes several"), refused);
-  check("... and each by itself is fitted", said(await (await pw.pipeline(pw.svr()).fit(two.response("Moisture"))).predict(two)) === said(await (await pw.pipeline(pw.svr()).fit(data)).predict(data)));
+  const each = await pw.pipeline(pw.svr()).fit(two);
+  check("svr() fits a machine for each of several responses: the first is that of the response alone", String((await each.predict(two)).response("Moisture").values) === String((await (await pw.pipeline(pw.svr()).fit(data)).predict(data)).values) && each.details.perResponse.map(({ response }) => response).join() === "Moisture,Double");
   const looks = await refusal(async () => (await pw.pipeline(pw.svr()).fit(data)).diagnostics(two));
-  check("... diagnostics() of samples with two is refused by that name", looks.startsWith("SEVERAL_RESPONSES"), looks);
+  check("... of a machine of one, diagnostics() of samples with two is refused by that name", looks.startsWith("SEVERAL_RESPONSES"), looks);
   const beside = await (await pw.pipeline(pw.svmda()).fit(two)).diagnostics(two);
   check("svmda() learns none: the same with two", String(beside.labels) === String((await (await pw.pipeline(pw.svmda()).fit(data)).diagnostics(data)).labels));
 
@@ -714,9 +713,9 @@ console.log("\nBehind the steps that fill gaps, read columns and compute feature
   const figure = await pw.plots.predicted(curve, data);
   const { rmse } = await pw.evaluate(data, await curve.predict(data));
   check("pw.plots.predicted() draws svr(), with its error", Math.abs(figure.info.metrics[0].rmse - rmse) < 1e-12 && /SVR/.test(figure.figure ? JSON.stringify([figure.title, figure.subtitle]) : ""), JSON.stringify([figure.title, figure.subtitle, figure.info.metrics]));
-  for (const [machine, model] of [["SVMDA", classed], ["OneClassSVM", boundary]]) {
+  for (const [machine, model, what] of [["SVMDA", classed, "predicts classes. plots.confusion() shows"], ["OneClassSVM", boundary, "predicts whether a sample belongs"]]) {
     const no = await refusal(() => pw.plots.predicted(model, data));
-    check(`... ${machine} predicts no numbers to draw, said so`, no.startsWith("UNSUPPORTED_MODEL: ") && no.includes(`${machine} predicts none`), no);
+    check(`... ${machine} predicts no numbers to draw, said so`, no.startsWith("UNSUPPORTED_MODEL: ") && no.includes(`${machine} ${what}`), no);
   }
   for (const [machine, model] of [["SVR", curve], ["SVMDA", classed], ["OneClassSVM", boundary]]) {
     const no = await refusal(() => pw.plots.scores(model, data));

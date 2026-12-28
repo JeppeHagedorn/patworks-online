@@ -47,8 +47,11 @@
  *   holdsFittedModel  it carries a model fitted before, on all its rows
  *   nuisance    options that are matrices, passed beside the JSON
  *   output      "same" columns, a fixed "subset", a "chosen" (learned)
- *               subset, or new "features", which stand at no wavelength
+ *               subset, "resampled" ones (read off between the measured, at a
+ *               place of the axis each), or new "features", which stand at no
+ *               wavelength
  *   axis        "kept", or "gone" where no output has a wavelength any more
+ *   unit        whether it needs the unit of the axis (dataset.axisUnit)
  *   mixesRows   the output of a row depends on the rows beside it
  *   asEngines   of a step that one of its options makes "later": what it is
  *               without that option, for the advice of a refusal; else null
@@ -59,7 +62,7 @@
  * Only a step with learns "none" and without mixesRows may run once before
  * the folds of a cross-validation (leadingSteps).
  */
-const DEFAULTS = { item: "plain", module: "start", learns: "none", response: "none", responses: 1, rows: [], columns: [], columnsAt: "fit+predict", missing: "refuses", holdsFittedModel: false, nuisance: [], output: "same", axis: "kept", mixesRows: false, asEngines: null };
+const DEFAULTS = { item: "plain", module: "start", learns: "none", response: "none", responses: 1, rows: [], columns: [], columnsAt: "fit+predict", missing: "refuses", holdsFittedModel: false, nuisance: [], output: "same", axis: "kept", unit: false, mixesRows: false, asEngines: null };
 
 const SO_FAR = "one so far";
 
@@ -91,6 +94,7 @@ const composite = { item: "composite", module: "extra", output: "features" };
  */
 const laterStep = { item: "later", module: "more", learns: "x" };
 const ifEmpty = (option, yes, no) => (s) => (given(s[option]) ? no : yes);
+const aligned = { ...laterStep, module: "extra", learns: ifEmpty("reference", "x", "none"), output: "resampled", unit: true };
 
 export const STEPS = {
   SNV: rowwise,
@@ -184,6 +188,10 @@ export const STEPS = {
   PCAImputer: { ...laterStep, missing: "accepts" },
   // Its designed set is xExternal, or the rows it is fitted on.
   LoadingSpaceStandardization: { ...laterStep, module: "extra", learns: ifEmpty("xExternal", "x", "none"), nuisance: ["xExternal"], columns: (s) => [s.temperatureField ?? "Temperature", ...(given(s.xExternal) ? [] : [s.sampleIDField ?? "SampleID"])] },
+  // Their columns stand on the axis: its ends cut off, or at the places of commonXAxis.
+  SpectralRegistration: aligned,
+  PiecewiseSpectralRegistration: aligned,
+  XAxisInterpolator: { ...laterStep, module: "start", learns: "none", output: "resampled" },
   // (What a function of one's own learns from the rows it gets is not known; the helpers take each row by itself.)
   MetadataFunctionTransformer: { ...laterStep, module: "start", learns: (s) => (typeof s.func === "string" ? "none" : "x"), output: (s) => (s.preserveFeatures === false ? "features" : "same"), axis: (s) => (s.preserveFeatures === false ? "gone" : "kept"), columns: (s) => Object.values(typeof s.metadataFields === "string" ? [s.metadataFields] : (s.metadataFields ?? [])) },
   // ---- svm
@@ -401,17 +409,17 @@ export const MODELS = {
   // ---- envelope
   PredictorEnvelope: laterRegressor,
   // ---- robust
-  RobustPLS: laterRegressor,
+  RobustPLS: { ...laterRegressor, responses: "several" },
   // ---- explain
   // ---- impute
   // ---- svm
-  SVR: { ...laterRegressor, responses: SO_FAR },
+  SVR: { ...laterRegressor, responses: "several" },
   SVMDA: laterClassifier,
   OneClassSVM: laterDetector,
   // ---- projection
   // ---- maps
   // ---- multiway
-  NPLS: laterRegressor,
+  NPLS: { ...laterRegressor, responses: "several" },
   // ---- imaging
   // ---- trees
   GradientBoostingRegressor: laterRegressor,
@@ -419,7 +427,7 @@ export const MODELS = {
   GradientBoostingClassifier: laterClassifier,
   RandomForestClassifier: laterClassifier,
   // ---- regression
-  GaussianProcess: laterRegressor,
+  GaussianProcess: { ...laterRegressor, responses: "several" },
 };
 
 /** The models a pipeline may end with, and those the refitting workflows take, for messages. (Those of the later families are too many to name: the Library has them all.) */
@@ -517,7 +525,7 @@ export const REFUSALS = {
     opens: null,
   },
 
-  /** The steps around it take complete spectra only. */
+  /** The steps around it take complete spectra only, and pcaImputerStep() before it gives the same scores of the calibration. */
   gapsInPca: {
     code: "INVALID_STEP",
     id: "MATLAB:validators:mustBeFinite",
@@ -567,8 +575,6 @@ export const REFUSALS = {
   },
 
   // ---- raised by the engine in the fit
-  /** domainInvariantPls applies its steps to the target spectra without their groups, which by default would have to be groups of the source. */
-  groupsInTarget: { code: "INVALID_STEP", id: null, reason: "rows", applies: (s) => s.rows.some((f) => f.at === "fit+predict"), message: (s, _, where) => `${s.as} with mode "within" does not get the groups of the target spectra in ${where}. Take mode "centroid", or centre each dataset first, with pw.groupCenter(). (patworks:preprocessing:MissingGroupLabels)`, upstream: false, opens: null },
   noResponseInPca: { code: "INVALID_STEP", id: "patworks:preprocessing:MissingResponse", reason: "no-response", applies: (s) => s.response === "numeric", message: () => "This projection requires calibration responses Y. (patworks:preprocessing:MissingResponse)", upstream: true, opens: null, by: "engine" },
   /** The library is on the wavelengths. The engine compares widths, which a composite can leave as they were. */
   libraryAfterFeatures: {
@@ -737,15 +743,6 @@ export const REFUSALS = {
     upstream: true,
     opens: null,
   },
-  chainInView: {
-    ...invalid,
-    id: "patworks:regression:SpectralView",
-    reason: "chain",
-    applies: isChained,
-    message: (s) => `SPORT views take the plain preprocessing steps (pw.snv(), pw.step("SavGol", ...)); ${onlyPlain(s)} is not ported in views (selectors, orthogonal filters and the baselines and smoothers of pw.fitStep run in pipelines). (patworks:regression:SpectralView)`,
-    upstream: false,
-    opens: null,
-  },
   /** The later families' steps are fitted between the engine's chains (families.js), so a route that hands the whole chain to the engine cannot hold one. */
   laterInEngine: {
     ...unsupported,
@@ -902,10 +899,10 @@ export const ROUTES = {
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["laterInEngine", "filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
   fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
-  sportView: { model: null, refuse: ["samplesInView", "fittedInView", "chainInView"], where: "a sport() view" },
+  sportView: { model: null, refuse: ["samplesInView", "fittedInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
   multiBlockRegressor: { model: null, responses: "several", refuse: [], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
-  domainInvariantPls: { model: null, refuse: ["laterInEngine", "samplesInView", "fittedInView", "groupsInTarget"], where: "domainInvariantPls()" },
+  domainInvariantPls: { model: null, refuse: ["samplesInView", "fittedInView"], where: "domainInvariantPls()" },
 };
 
 /** The models with missingX: "em". */

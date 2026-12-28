@@ -1270,7 +1270,7 @@ for (const { component, r2, n } of figure.info.lines) print(`LV${component}: R²
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| calibration | Other samples whose spectra set the limit of Q, a dataset. For a PCA with new samples alone: the samples it was fitted on | | none | leave out |
+| calibration | Other samples whose spectra set the limit of Q, a dataset | | none | leave out |
 | confidence | The share of good samples that each limit should hold | | 0.95 | 0.95 |
 | qLimitMethod | How the limit of Q is made: "jackson-mudholkar", "chi-square" or "percentile" of the samples the model was fitted on | | "jackson-mudholkar" | "jackson-mudholkar" |
 | colorBy | Colours the samples: "response", "role", "group", "class", the name of a column of the file, or a list with one value per sample. Text and at most 10 different whole numbers are groups; other numbers lie on a scale | | none | "role": are the new samples like the others? |

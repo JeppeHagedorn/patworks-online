@@ -2,7 +2,7 @@ use super::*;
 use crate::class_metrics::Labels;
 use crate::mt19937::Mt19937;
 use crate::preprocess::portable::{decode, encode};
-use crate::regressors::kernel::KernelKind;
+use crate::regressors::kernel::{KernelKind, KernelSpec};
 use crate::regressors::lssvm::{Lssvm, LssvmOptions};
 use crate::supervised_pipeline::{Chain, FittedChain};
 use crate::svm::svmda::{Penalty, Svmda, SvmdaOptions};
@@ -1297,6 +1297,60 @@ fn models_of_one_response_are_joined() {
     assert!(joined(vec![firsts[0].clone(), away]).is_err());
     assert!(joined(vec![firsts[0].clone(), firsts[2].clone()]).is_err());
     assert!(joined(vec![]).is_err());
+}
+
+/// Machines with support vectors of their own: each row once, whoever needs it.
+#[test]
+fn machines_with_other_support_vectors_are_joined() {
+    let spec = KernelSpec {
+        kind: KernelKind::Rbf,
+        scale: 1.5,
+        degree: 3,
+        offset: 0.0,
+    };
+    let scale = Stage::Scale {
+        center: vec![0.0; 2],
+        scale: vec![1.0; 2],
+    };
+    let of = |centers: &[f64], coef: &[f64], bias: f64| {
+        let model = Stage::Kernel {
+            spec,
+            centers: centers.to_vec(),
+            coef: coef.to_vec(),
+            bias: vec![bias],
+            gain: vec![2.0],
+            mean: vec![0.5],
+        };
+        vec![scale.clone(), model]
+    };
+    let machines = [
+        of(&[1.0, 2.0, 3.0, 4.0], &[0.3, -0.7], 0.1),
+        of(&[3.0, 4.0, 5.0, 6.0, 7.0, 8.0], &[1.1, 0.2, -0.4], 0.2),
+        of(&[], &[], 0.3),
+        of(&[7.0, 8.0], &[0.9], 0.4),
+    ];
+    let x = Mat::new(3, 2, vec![1.0, 2.5, 4.0, 4.5, 6.5, 7.0]).unwrap();
+    let alone: Vec<Vec<f64>> = [0, 1, 3]
+        .map(|k| {
+            let program = Program::new(2, machines[k].clone()).unwrap();
+            (0..3)
+                .map(|i| program.run(x.row(i)).unwrap()[0])
+                .collect()
+        })
+        .to_vec();
+    let stages = joined(machines.to_vec()).unwrap();
+    let Stage::Kernel { centers, coef, .. } = &stages[1] else {
+        panic!("a sum over a kernel");
+    };
+    assert_eq!((centers.len(), coef.len()), (8, 16));
+    let program = Program::new(2, stages).unwrap();
+    for i in 0..3 {
+        let all = program.run(x.row(i)).unwrap();
+        assert_eq!(all[2], 2.0 * 0.3 + 0.5);
+        for (own, k) in alone.iter().zip([0, 1, 3]) {
+            assert!((all[k] - own[i]).abs() < 1e-14);
+        }
+    }
 }
 
 /// A calibration row that the engine takes and the program would not.

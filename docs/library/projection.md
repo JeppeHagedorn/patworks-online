@@ -47,7 +47,7 @@ print(`together they hold ${(100 * shares.reduce((a, b) => a + b)).toFixed(2)} %
 - Stage: explore
 - Purpose: PCA with its components turned so that each has large loadings at few wavelengths. Residuals, T² and Q stay the same.
 - Use it when: You want to say what a component is, or to give a model scores that each stand for a region of the spectrum. It is PCA and orthomax in one step, and works in a pipeline. A PCA that is fitted already is turned by pw.orthomax(fitted), or by a rotation of your own with pw.rotatedPca.fromPca(fitted, rotation).
-- Not when: You look for groups in a score plot: the first two components no longer hold the most variation, and turned scores are correlated, so the plot shows a slanted cloud. (T² takes that into account.) You want fewer wavelengths: small loadings are not zero, SparsePCA makes zeros. Behind mlr() or another linear model it changes no prediction. Other numbers of components give other components, not one more.
+- Not when: You look for groups in a score plot: the first two components no longer hold the most variation, and turned scores are correlated, so the plot shows a slanted cloud. (T² and its limit, in diagnostics, take that into account.) You want fewer wavelengths: small loadings are not zero, SparsePCA makes zeros. Behind mlr() or another linear model it changes no prediction. Other numbers of components give other components, not one more.
 - Also called: varimax PCA, rotated principal components, rotated scores, simple structure, factor rotation, interpretable components
 - Needs: nothing
 - Compare with: PCA, orthomax, SparsePCA, MCR
@@ -90,7 +90,7 @@ for (let c = 0; c < numComponents; c++) {
 - Title: rotated PLS, PCR or PLS-DA
 - Stage: model
 - Purpose: A fitted PLS, PCR or PLS-DA in turned components: other scores, loadings and weights, the same predictions.
-- Use it when: You want to explain a model you already trust. Its later components are corrections of the earlier ones and seldom show one band each; turned ones often do. pw.orthomax(fitted) finds the rotation and gives this; pw.rotatedPredictor(fitted, rotation) takes a rotation of your own. T² and Q stay as they were, and explainedYVarianceRatio says how much of the response each turned component carries.
+- Use it when: You want to explain a model you already trust. Its later components are corrections of the earlier ones and seldom show one band each; turned ones often do. pw.orthomax(fitted) finds the rotation and gives this; pw.rotatedPredictor(fitted, rotation) takes a rotation of your own. T², Q and their limits stay as they were, and explainedYVarianceRatio says how much of the response each turned component carries, of several responses together.
 - Not when: You want better predictions: they are the same to the last digit, and so is the error. You want to know whether fewer components would do: the turned ones have no order, and the shares are those of the old ones dealt out anew, not what a smaller model explains. Choose the number of components first. For which wavelengths matter as a whole, VIP and the coefficients need no rotation.
 - Also called: rotated PLS, varimax PLS, rotated latent variables, rotated PCR, interpretable PLS, rotated weights
 - Needs: response
@@ -125,7 +125,7 @@ for (let c = 0; c < k; c++) {
 - Stage: explore
 - Purpose: PCA whose loadings are exactly zero at most wavelengths, so that each component points at a few.
 - Use it when: You want to know which few wavelengths carry the variation, as for a sensor with some channels, or components that are easy to name. l1Bound sets how few: a component explains less the tighter it is. Lower it while the share of the variation hardly falls.
-- Not when: You want to predict or to choose wavelengths for a calibration: it never sees the response; use a selector for PLS. Neighbouring wavelengths say nearly the same, and which of them stay is partly chance: read a region, not a single wavelength. The components are not at right angles, their scores are correlated, and what one explains counts only beyond the earlier ones. For simple loadings without zeros take RotatedPCA.
+- Not when: You want to predict or to choose wavelengths for a calibration: it never sees the response; use a selector for PLS. Neighbouring wavelengths say nearly the same, and which of them stay is partly chance: read a region, not a single wavelength. The components are not at right angles, their scores are correlated (diagnostics takes that into account, and has the limits of T² and Q), and what one explains counts only beyond the earlier ones. For simple loadings without zeros take RotatedPCA.
 - Also called: spca, sparse principal components, lasso PCA, l1, penalized PCA, witten, nonnegative PCA, sparse loadings, variable selection
 - Needs: nothing
 - Compare with: PCA, RotatedPCA, MCR, CovSelSelector

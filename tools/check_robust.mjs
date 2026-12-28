@@ -15,7 +15,7 @@
 // model of a pipeline must do (tools/family_checks.mjs), and what is said when
 // options or data do not do. The numbers that README.md and the Library give of
 // the two are those measured here ("written so in"). crates/patworks-core/tests/robust.rs
-// asks more of the parts (FAST-MCD, spans, several responses).
+// asks more of the parts (FAST-MCD, spans).
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -294,7 +294,7 @@ const predicted = async (data, rows, ...parts) => {
 
 console.log("\nRobust PLS: PATworks' own tests\n");
 for (const { name, X, Y, options, expect, error } of upstream.regressions) {
-  if (Y[0].length > 1) continue; // (a dataset has one response: tests/robust/pls.rs has these)
+  if (Y[0].length > 1) continue; // (below)
   const y = column(Y);
   const data = datasetOf(X, y);
   if (error) {
@@ -351,7 +351,7 @@ const plsDataOf = (name) => {
 const plsOptionsOf = ({ a, robust, trials, ...others }) => ({ numComponents: a, ...(robust && { robustComponents: robust }), ...(trials && { numTrials: trials }), ...others });
 const named = (options) => Object.entries(options).map(([key, value]) => `${key} ${value}`).join(", ");
 for (const c of plsReference.cases) {
-  if (!c.data.startsWith("beer")) continue; // (one response, and no 1600 rows here: tests/robust/pls.rs has them)
+  if (!c.data.startsWith("beer")) continue; // (two responses: below; no 1600 rows here: tests/robust/pls.rs has them)
   const [data, fresh] = plsDataOf(c.data);
   const options = plsOptionsOf(c.options);
   const f = await robustPls(options).fit(data);
@@ -378,6 +378,90 @@ for (const c of plsReference.cases) {
     ...["reducedT2", "reducedQ", "standardizedResidual"].map((key, at) => share(table.rows.map((r) => r[key]), c.map.rows.map((row) => row[at]))),
     share(path.qLimit, c.path.own.qLimit), share(path.t2Limit, c.path.own.t2Limit),
     ...[[path.calibration, c.path.own], [path.test, c.path.fresh]].flatMap(([cohort, e]) => [share(flatten(cohort, "q"), e.q.flat()), share(flatten(cohort, "t2"), e.t2.flat())])), 1e-9);
+}
+
+console.log("\nRobust PLS of two responses together\n");
+{
+  const pair = (X, Y, ids = X.map((_, i) => `r${i}`)) => {
+    const { y: _, responseName: __, responseUnit: ___, ...rest } = datasetOf(X);
+    return new pw.Dataset({ ...rest, ids, Y: Float64Array.from(Y.flat()), responseNames: ["Acid", "Sugar"], responseUnits: ["%", "g/L"] });
+  };
+  /** ... with the value in place `k` changed. */
+  const but = (d, change) => new pw.Dataset({ ...d, Y: d.Y.map(change) });
+  const { name, X, Y, options, expect } = upstream.regressions.find((c) => c.name === "two responses");
+  {
+    const f = await robustPls(options).fit(pair(X, Y));
+    const { values, cols } = await f.predict(datasetOf(expect.queries));
+    within(`${name}: plsSupportsMultipleResponsesAndCalibrationTransforms, the predictions`, cols === 2 ? apart(values, expect.predictions.flat()) : Infinity, expect.tol);
+    const { response } = await f.diagnostics(pair(expect.queries, expect.predictions));
+    check("... and a residual for each response of each row", response.residuals.length === 6 && response.distance.length === 3 && response.metrics.map((m) => m.response).join() === "Acid,Sugar");
+  }
+  const { X: own, Y: known, fresh, freshY } = plsReference.data["two responses"];
+  const [data, others] = [pair(own, known), pair(fresh, freshY, fresh.map((_, i) => `t${i}`))];
+  const both = new pw.Dataset({ ...pair([...own, ...fresh], [...known, ...freshY], [...data.ids, ...others.ids]), roles: [...data.ids.map(() => "calibration"), ...others.ids.map(() => "test")] });
+  for (const c of plsReference.cases.filter((one) => one.data === "two responses")) {
+    const options = plsOptionsOf(c.options);
+    const f = await robustPls(options).fit(data);
+    const m = f.details;
+    const kept = Array.from(f.trainingWeights.keys()).filter((i) => f.trainingWeights[i]);
+    check(`${named(options)}: ${c.route}, the same samples in the regression and ${c.outliers.length} outside`, m.route === c.route && m.jointRank === c.jointRank && m.robustComponentsFitted === c.robustComponents && m.robustSubsetSize === c.h && kept.join() === c.kept.join() && outsideOf(f, data) === c.outliers.join());
+    const [ofOwn, ofFresh] = [await f.diagnostics(data), await f.diagnostics(others)];
+    const of = (d, e) => [share(d.scores, e.scores.flat()), share(d.predictions, e.predicted.flat()), share(d.scoreDistance, e.sd), share(d.orthogonalDistance, e.od), share(d.response.distance, e.rd)];
+    const turned = own[0].flatMap((_, j) => [0, 1].map((k) => m.coef[k * own[0].length + j])); // (variables x responses)
+    within("... limits, coefficients, both covariances, scores, predictions and distances, of new rows too", Math.max(
+      share([m.scoreCutoff, m.orthogonalCutoff, m.responseCutoff], c.limits), share(turned, c.coef.flat()), share(m.intercept, c.intercept), share(m.yMean, c.offset), share(m.scoreCovariance.flat(), c.scoreCovariance.flat()), share(m.residualCovariance.flat(), c.residualCovariance.flat()),
+      share((await f.predict(others)).values, c.fresh.predicted.flat()), ...of(ofOwn, c.own), ...of(ofFresh, c.fresh)), 1e-9);
+    const [first, second] = [await f.sampleDiagnostics(both, { confidence: c.map.confidence }), await f.sampleDiagnostics(both, { confidence: c.map.confidence, response: "Sugar" })];
+    check("... sampleDiagnostics() of the first response, which it names: the same place on the outlier maps", first.response === "Acid" && first.rows.every((r, i) => r.archetype === c.map.rows[i][3]));
+    within("... its limits and numbers", Math.max(share([first.limits.scoreDistance, first.limits.orthogonalDistance, first.limits.standardizedResidual], c.map.limits), ...["reducedT2", "reducedQ", "standardizedResidual"].map((key, at) => share(first.rows.map((r) => r[key]), c.map.rows.map((row) => row[at])))), 1e-9);
+    const sd = Math.sqrt(c.residualCovariance[1][1]);
+    const residuals = [...known, ...freshY].map((row, i) => row[1] - [...c.own.predicted, ...c.fresh.predicted][i][1]);
+    within("... of the second: its residual over its own robust SD, at the same distances", second.response === "Sugar" && second.rows.every((r, i) => r.t2 === first.rows[i].t2 && r.q === first.rows[i].q) ? share(second.rows.map((r) => r.standardizedResidual), residuals.map((v) => v / sd)) : Infinity, 1e-9);
+    const path = await f.latentDiagnostics(undefined, { test: others });
+    const flatten = (cohort, key) => cohort[key].flatMap((row) => Array.from(row));
+    within("... latentDiagnostics()", Math.max(share(path.qLimit, c.path.own.qLimit), share(path.t2Limit, c.path.own.t2Limit), ...[[path.calibration, c.path.own], [path.test, c.path.fresh]].flatMap(([cohort, e]) => [share(flatten(cohort, "q"), e.q.flat()), share(flatten(cohort, "t2"), e.t2.flat())])), 1e-9);
+    // The metrics and R² of each, as evaluate() has them.
+    const scored = await pw.evaluate(others, await f.predict(others));
+    within("... the metrics of each response, and score(), their mean R², as evaluate()", Math.max(...scored.perResponse.flatMap((one, j) => ["rmse", "mae", "bias", "r2", "slope"].map((key) => Math.abs(ofFresh.response.metrics[j][key] - one[key]))), Math.abs((await f.score(others)) - scored.r2)), 1e-12);
+    f.dispose();
+  }
+  for (const numComponents of [1, 2, 3]) {
+    // (Of several responses SIMPLS is a model of its own: pls() has it as algorithm "simpls".)
+    within(`nothing trimmed, ${numComponents} components: pw.pls() by SIMPLS`, share(await predicted(data, others, pw.robustPls({ numComponents, alpha: 1 })), await predicted(data, others, pw.pls({ components: numComponents, algorithm: "simpls", scale: false }))), 1e-10);
+  }
+  // References that are missing, given by name, or not there.
+  const f = await robustPls({ numComponents: 3 }).fit(data);
+  const whole = await f.diagnostics(others);
+  const holes = await f.diagnostics(but(others, (v, k) => (k === 5 ? NaN : v))); // (Sugar of the third row)
+  check("diagnostics() of a row that lacks one reference: a residual of the other, no distance, and all else as before", Number.isNaN(holes.response.residuals[5]) && holes.response.residuals.every((v, k) => k === 5 || Object.is(v, whole.response.residuals[k])) && Number.isNaN(holes.response.distance[2]) && holes.response.inliers[2] === null && holes.response.distance.every((v, i) => i === 2 || Object.is(v, whole.response.distance[i])) && holes.response.metrics.map((one) => one.numSamples).join() === "12,11" && Object.is(holes.response.metrics[0].rmse, whole.response.metrics[0].rmse));
+  const back = await f.diagnostics(others.response(["Sugar", "Acid"]));
+  check("... the responses are found by name", String(back.response.residuals) === String(whole.response.residuals));
+  check("... and data without any have none", (await f.diagnostics(but(others, () => NaN))).response === null);
+  const alone = await f.diagnostics(others.response("Sugar"));
+  check("... with one of the two its residuals, and no distance", Number.isNaN(alone.response.metrics[0].rmse) && String(alone.response.metrics[1].rmse) === String(whole.response.metrics[1].rmse) && alone.response.distance.every(Number.isNaN));
+  const says = async (what, run, start) => { const said = await refusal(run); check(what, said.startsWith(start), said); };
+  await says("... with others alone they are refused", () => f.diagnostics(new pw.Dataset({ ...others, responseNames: ["Salt", "Fat"] })), "UNKNOWN_RESPONSE patworks:data:UnknownResponse: diagnostics() needs the references of all that the model predicts");
+  await says("score() needs every reference", () => f.score(but(others, (v, k) => (k === 5 ? NaN : v))), "NON_FINITE");
+  await says("sampleDiagnostics() needs those of every training row", () => f.sampleDiagnostics(but(both, (v, k) => (k === 5 ? NaN : v))), "NON_FINITE: Every training row needs a finite reference value of every response: r2.");
+  check("... of any other row it takes what there is", Number.isNaN((await f.sampleDiagnostics(but(both, (v, k) => (k === 161 ? NaN : v)), { response: 1 })).rows[80].residual));
+  await says("... and a response that the model does not have", () => f.sampleDiagnostics(both, { response: "Salt" }), "UNKNOWN_RESPONSE");
+  await says("a fit needs every reference", () => robustPls({}).fit(but(data, (v, k) => (k === 5 ? NaN : v))), "NON_FINITE MATLAB:validators:mustBeFinite: robustPls() needs a finite reference value of every response, and these rows lack one: r2.");
+  // The warning about the range names the response.
+  const blanks = await robustPls({ numComponents: 2 }).fit(but(data, (v, k) => (k % 2 && k > 135 ? 40 + v : v)));
+  check("a warning about the range of one response begins with its name", blanks.warnings.some((text) => text.startsWith('"Sugar": ')) && !blanks.warnings.some((text) => /^\d+ of 80 calibration samples has? /.test(text)), blanks.warnings.join(" | "));
+  // Folds and a search: each fold by hand.
+  const template = pw.pipeline(pw.meanCenter(), pw.robustPls({ numComponents: 2, seed: 4 }));
+  const foldIds = data.ids.map((_, i) => i % 4);
+  const cv = await pw.crossValidate(template, data, { foldIds });
+  const byHand = new Float64Array(160);
+  for (let fold = 0; fold < 4; fold++) {
+    const [inside, held] = [false, true].map((own) => [...foldIds.keys()].filter((i) => (foldIds[i] === fold) === own));
+    const { values } = await (await template.fit(data.take(inside))).predict(data.take(held));
+    held.forEach((row, k) => byHand.set(values.subarray(2 * k, 2 * k + 2), 2 * row));
+  }
+  check("crossValidate() = a fit by hand in every fold, bit for bit", String(cv.predictions.values) === String(byHand) && cv.rmsePerResponse.length === 2);
+  const search = await pw.gridSearch(({ numComponents }) => pw.pipeline(pw.meanCenter(), pw.robustPls({ numComponents, seed: 4 })), { numComponents: [1, 2, 3] }, data, { foldIds, scoring: "r2" });
+  check("gridSearch() scores the mean R² of both", Math.abs(search.results[1].score - (await pw.crossValidate(template, data, { foldIds, scoring: "r2" })).score) < 1e-12 && search.bestEstimator.responseNames.join() === "Acid,Sugar");
 }
 
 console.log("\nRobust PLS with nothing trimmed: ordinary PLS\n");
@@ -476,7 +560,8 @@ console.log("\nRobust PLS: planted samples, what it costs, shifted and reordered
   }
 }
 
-await model("RobustPLS", pw.robustPls, { data: cal, settings: [{ numComponents: 2 }, { numComponents: 3, alpha: 0.6, seed: 5 }, { numComponents: 1, robustComponents: 2 }] });
+// (Two responses: the search also sees the second, and keeps other samples; untrimmed, the model is that of one.)
+await model("RobustPLS", pw.robustPls, { data: cal, settings: [{ numComponents: 2 }, { numComponents: 3, alpha: 0.6, seed: 5 }, { numComponents: 1, robustComponents: 2 }], twice: { numComponents: 2, alpha: 1 } });
 
 console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
 {
@@ -588,7 +673,7 @@ console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
     const { details } = await robustPls({ numComponents }).fit(cal.take(Array.from({ length: rows }, (_, i) => i)));
     check(`robustComponents left out: ${taken} for ${numComponents} components of ${rows} samples`, details.robustComponentsFitted === taken, details.robustComponentsFitted);
   }
-  written("Left out: 10, or numComponents + 1 if that is more, but at most as many as the data have and half the number of samples.", "docs/library/robust.md");
+  written("Left out: 10, or numComponents plus the number of responses if that is more, but at most as many as the data have and half the number of samples.", "docs/library/robust.md");
   check("README.md has both in the section of their family, among those that the third module holds", /holds the families of methods added from wave 12 on/.test(documents["README.md"]) && ["pw.robustPca(", "pw.robustPls("].every((name) => documents["README.md"].split("<!-- ---- robust -->")[1].split("<!-- ---- explain -->")[0].includes(name)));
   check("README.md has robustPls() among the families of the third module", /## The families from wave 12 on[^]*?robustPls\(/.test(documents["README.md"]));
   for (const [what, value, named] of [["0.1 + 0.2", 0.1 + 0.2, "0.3"], ["a third", 1 / 3, "0.333333333333"], ["1234567.25", 1234567.25, "1234567.25"], ["2.5e-9", 2.5e-9, "2.5e-9"]]) {

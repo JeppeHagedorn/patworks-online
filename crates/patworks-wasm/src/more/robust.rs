@@ -217,21 +217,32 @@ impl RobustPcaModel {
     }
 }
 
-/// A fitted RobustPLS of one response.
+/// A fitted RobustPLS of one response or of several together.
 #[wasm_bindgen]
 pub struct RobustPlsModel(RobustPls);
 
-fn column(y: &[f64]) -> Mat {
+/// References row by row, `responses` wide.
+fn references(y: &[f64], responses: usize) -> Mat {
     Mat {
-        rows: y.len(),
-        cols: 1,
+        rows: y.len() / responses,
+        cols: responses,
         data: y.to_vec(),
     }
 }
 
+/// Column `k` of values row by row, of the rows where `kept` is a number.
+fn known(values: &[f64], kept: &[f64], responses: usize, k: usize) -> Vec<f64> {
+    (k..values.len())
+        .step_by(responses)
+        .filter(|&at| !kept[at].is_nan())
+        .map(|at| values[at])
+        .collect()
+}
+
 #[wasm_bindgen]
 impl RobustPlsModel {
-    /// `robust_components` 0: as many as PATworks takes.
+    /// `y`: row by row, `responses` wide; `robust_components` 0: as many as
+    /// PATworks takes.
     #[allow(clippy::too_many_arguments)]
     pub fn fit(
         x: &[f64],
@@ -244,6 +255,7 @@ impl RobustPlsModel {
         confidence: f64,
         num_trials: f64,
         seed: f64,
+        responses: f64,
     ) -> Result<RobustPlsModel, JsError> {
         let joint = whole("robustComponents", robust_components, 0)?;
         let options = RobustPlsOptions {
@@ -254,7 +266,8 @@ impl RobustPlsModel {
             num_trials: whole("numTrials", num_trials, 1)?,
             seed: seed_of(seed)?,
         };
-        RobustPls::fit(&matrix_of(x, rows, cols)?, &column(y), &options)
+        let y = matrix_of(y, rows, responses)?;
+        RobustPls::fit(&matrix_of(x, rows, cols)?, &y, &options)
             .map(RobustPlsModel)
             .map_err(js_error)
     }
@@ -279,24 +292,23 @@ impl RobustPlsModel {
     }
 
     /// Of every row: its scores, reconstruction and residuals (each a matrix,
-    /// row-major), then the predictions, the score distances, the orthogonal
-    /// distances and 1 for a row within both limits, else 0; with references
-    /// `y` also the residuals, their distances and 1 for a row within the
-    /// limits of the orthogonal and this distance, and at the end the 11
-    /// numbers of `predictionMetrics`. A row whose reference is NaN has NaN
-    /// in these, and is left out of the metrics.
+    /// row-major), then the predictions (rows x responses), the score
+    /// distances, the orthogonal distances and 1 for a row within both limits,
+    /// else 0; with references `y` (rows x responses) also the residuals, the
+    /// distances of these and 1 for a row within the limits of the orthogonal
+    /// and this distance, and at the end the 11 numbers of `predictionMetrics`
+    /// for each response. A reference that is NaN has a residual of NaN and is
+    /// left out of the metrics of its response, NaN without any; a row that
+    /// lacks one has NaN for the distance and what follows from it.
     pub fn diagnostics(&self, x: &[f64], rows: usize, y: &[f64]) -> Result<Vec<f64>, JsError> {
+        let q = self.0.num_responses();
         // (Every row is judged by itself, so any value does for a row without one.)
-        let known: Vec<usize> = (0..y.len()).filter(|&i| !y[i].is_nan()).collect();
-        let filled = || {
-            y.iter()
+        let given = y.iter().any(|v| !v.is_nan()).then(|| {
+            let filled: Vec<f64> = y
+                .iter()
                 .map(|v| if v.is_nan() { 0.0 } else { *v })
-                .collect()
-        };
-        let given = (!known.is_empty()).then(|| Mat {
-            rows: y.len(),
-            cols: 1,
-            data: filled(),
+                .collect();
+            references(&filled, q)
         });
         let d = self.0.diagnostics(&rows_of_x(x, rows)?, given.as_ref());
         let d = d.map_err(js_error)?;
@@ -311,22 +323,35 @@ impl RobustPlsModel {
         ]
         .concat();
         if let Some(r) = d.response {
-            for values in [&r.residuals.data, &r.distance, &flags(&r.inliers)] {
-                out.extend((0..rows).map(|i| if y[i].is_nan() { f64::NAN } else { values[i] }));
+            let kept = |v: f64, lacks: bool| if lacks { f64::NAN } else { v };
+            out.extend(
+                y.iter()
+                    .zip(&r.residuals.data)
+                    .map(|(y, v)| kept(*v, y.is_nan())),
+            );
+            for values in [&r.distance, &flags(&r.inliers)] {
+                let lacks = y.chunks_exact(q).map(|row| row.iter().any(|v| v.is_nan()));
+                out.extend(values.iter().zip(lacks).map(|(v, lacks)| kept(*v, lacks)));
             }
-            let of = |v: &[f64]| known.iter().map(|&i| v[i]).collect::<Vec<_>>();
-            let m = prediction_metrics(&of(y), &of(&d.predictions.data)).map_err(js_error)?;
-            out.extend([
-                m.rmse,
-                m.mae,
-                m.bias,
-                m.sep,
-                m.syx,
-                m.r2,
-                m.slope,
-                m.intercept,
-            ]);
-            out.extend([m.reference_sd, m.rpd, m.num_samples as f64]);
+            for k in 0..q {
+                let [truth, predicted] = [y, &d.predictions.data].map(|v| known(v, y, q, k));
+                if truth.is_empty() {
+                    out.extend([f64::NAN; 11]);
+                    continue;
+                }
+                let m = prediction_metrics(&truth, &predicted).map_err(js_error)?;
+                out.extend([
+                    m.rmse,
+                    m.mae,
+                    m.bias,
+                    m.sep,
+                    m.syx,
+                    m.r2,
+                    m.slope,
+                    m.intercept,
+                ]);
+                out.extend([m.reference_sd, m.rpd, m.num_samples as f64]);
+            }
         }
         Ok(out)
     }
@@ -337,11 +362,13 @@ impl RobustPlsModel {
         r2_score(y, predictions, weights, false).map_err(js_error)
     }
 
-    /// sampleDiagnostics: the limits of the score distance, the orthogonal
-    /// distance, the standardised residual, T² and Q; then of every row (the
-    /// calibration rows, then the others) reference, prediction, residual, T²,
-    /// Q, both over their limits, score distance, orthogonal distance,
-    /// standardised residual and the place of its archetype in `archetypes()`.
+    /// sampleDiagnostics of the response in place `response`, from 0 (`y` and
+    /// `others_y` row by row, with all of them): the limits of the score
+    /// distance, the orthogonal distance, the standardised residual, T² and Q;
+    /// then of every row (the calibration rows, then the others) reference,
+    /// prediction, residual, T², Q, both over their limits, score distance,
+    /// orthogonal distance, standardised residual and the place of its
+    /// archetype in `archetypes()`.
     #[wasm_bindgen(js_name = sampleDiagnostics)]
     pub fn sample_diagnostics(
         &self,
@@ -350,13 +377,15 @@ impl RobustPlsModel {
         others: &[f64],
         others_y: &[f64],
         confidence: f64,
+        response: usize,
     ) -> Result<Vec<f64>, JsError> {
+        let [y, others_y] = [y, others_y].map(|y| references(y, self.0.num_responses()));
         let table = self.0.sample_diagnostics(
-            &rows_of_x(x, y.len())?,
-            &column(y),
-            &rows_of_x(others, others_y.len())?,
-            &column(others_y),
-            0,
+            &rows_of_x(x, y.rows)?,
+            &y,
+            &rows_of_x(others, others_y.rows)?,
+            &others_y,
+            response,
             confidence,
         );
         let table = table.map_err(js_error)?;
@@ -406,9 +435,20 @@ impl RobustPlsModel {
     }
 
     /// The fitted properties as JSON (PATworks' names, camelCase); rows by
-    /// their place.
+    /// their place. Of several responses `intercept` and `yMean` are lists,
+    /// `coef` is responses x variables, row by row, and `residualCovariance`
+    /// is there in place of `residualVariance`.
     pub fn details(&self) -> String {
         let m = &self.0;
+        let one = m.num_responses() == 1;
+        let each = |v: &[f64]| if one { num(v[0]) } else { numbers(v) };
+        let (b, spread) = (&m.coefficients, &m.residual_covariance);
+        let coef: Vec<f64> = (0..b.cols).flat_map(|k| b.column(k)).collect();
+        let (name, spread) = if one {
+            ("residualVariance", num(spread.data[0]))
+        } else {
+            ("residualCovariance", rows_of(spread))
+        };
         let route = m
             .route
             .map_or("classical".to_string(), |r| format!("robpca-{}", r.name()));
@@ -424,16 +464,16 @@ impl RobustPlsModel {
             ("robustComponentsFitted", num(m.robust_components as f64)),
             ("jointSubsetSize", num(m.joint_subset_size as f64)),
             ("robustSubsetSize", num(m.subset_size as f64)),
-            ("coef", numbers(&m.coefficients.data)),
-            ("intercept", num(m.intercept[0])),
+            ("coef", numbers(&coef)),
+            ("intercept", each(&m.intercept)),
             ("xMean", numbers(&m.x_mean)),
-            ("yMean", num(m.y_mean[0])),
+            ("yMean", each(&m.y_mean)),
             ("xRotations", rows_of(&m.rotations)),
             ("xLoadings", rows_of(&m.loadings)),
             ("xScores", rows_of(&m.scores)),
             ("scoreCenter", numbers(&m.score_center)),
             ("scoreCovariance", rows_of(&m.score_covariance)),
-            ("residualVariance", num(m.residual_covariance.data[0])),
+            (name, spread),
             ("scoreDistance", numbers(&m.score_distance)),
             ("orthogonalDistance", numbers(&m.orthogonal_distance)),
             ("responseDistance", numbers(&m.response_distance)),

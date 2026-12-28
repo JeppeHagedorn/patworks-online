@@ -228,7 +228,7 @@ print(`error of the others ${await rmse(fitted)}; bias corrected ${await correct
 | --- | --- | --- | --- |
 | components | Latent variables | components | as many as your PLS model has |
 | regularization | Weight of the penalty on directions whose variance differs between the two sets; what a number means depends on the units of the spectra and of the response | | 0, then factors of 10 until something changes |
-| preprocessing | Steps before the model, fitted on the calibration and applied to both sets | | the steps of your PLS model |
+| preprocessing | Steps before the model, fitted on the calibration and applied to both sets; one that reads batches needs them in both | | the steps of your PLS model |
 
 <!-- expect: mean content: calibration -?\d+\.\d{4}, new spectra -?\d+\.\d{4} -->
 <!-- expect: PLS as it is: error \d+\.\d{4} -->
@@ -346,7 +346,7 @@ print(`error of the other half ${judged[0]}; with a band of something new ${judg
 | --- | --- | --- | --- |
 | analyteSpectrum | What one unit of the analyte adds to a spectrum, one value for each channel, preprocessed like the noise spectra | | measured difference, or pure spectrum per unit |
 | regularization | Even noise added to every channel, as a share of the mean variance of the noise spectra | share | 1e-4, then factors of 10 |
-| numNoiseComponents | Keeps only this many main directions of the noise and throws the rest away, whatever regularization says; 0 keeps all | directions | 0 |
+| numNoiseComponents | Keeps only this many main directions of the noise and throws the rest away, whatever regularization says; 0 keeps all. noiseLoadings of the fitted model has them | directions | 0 |
 | center | Subtracts the mean noise spectrum | | true |
 | scale | Divides each channel by its SD in the noise spectra | | false |
 | concentrationOffset | Amount that all noise spectra hold; it is added to every result | response | 0 |
@@ -684,7 +684,7 @@ print(`error against the first instrument: before ${error(second.select(others))
 - Title: Align peaks
 - Stage: studies
 - Purpose: Moves named peaks to their right place and the axis between them in proportion.
-- Use it when: The axis is stretched, or bands at its two ends move differently, and every spectrum shows two or more sharp peaks that should stay in one place: Raman above all. You name a window for each peak. Between the peaks the displacement is interpolated, beyond the outer ones it stays constant. Choose peaks of something that is always there, a solvent or a standard. The positions it learns are those of the mean calibration spectrum.
+- Use it when: The axis is stretched, or bands at its two ends move differently, and every spectrum shows two or more sharp peaks that should stay in one place: Raman above all. You name a window for each peak. Between the peaks the displacement is interpolated, beyond the outer ones it stays constant. Choose peaks of something that is always there, a solvent or a standard. The positions it learns are those of the mean calibration spectrum; as a step of a pipeline it learns them in every fold.
 - Not when: A peak is broad, weak or a shoulder, or moves with the content: you would then align the chemistry away. A spectrum without a clear peak in one window is refused by transform; register gives it back empty and says why in anchorStatus; never leave such spectra out unseen. The highest point of noise is a peak too: set minProminence, as the example does. Do not use a peak of the substance you want to predict.
 - Also called: warping, shift, alignment, peak, wavenumber calibration, raman, cow, icoshift, stretch
 - Needs: nothing
@@ -739,7 +739,7 @@ if (b === undefined || b - a <= 2 * half) {
 - Title: Correct a wavelength shift
 - Stage: studies
 - Purpose: Finds and removes a constant shift of the axis.
-- Use it when: Whole spectra are displaced along the axis by one amount each, in the units of the axis: a Raman laser whose wavelength has drifted moves every band by the same number of cm⁻¹. Each spectrum is moved until its shape agrees best with the mean calibration spectrum; gain and offset do not matter. Correct the calibration too, fit the model on it, and correct every new spectrum with the same fitted registration.
+- Use it when: Whole spectra are displaced along the axis by one amount each, in the units of the axis: a Raman laser whose wavelength has drifted moves every band by the same number of cm⁻¹. Each spectrum is moved until its shape agrees best with the mean calibration spectrum; gain and offset do not matter. Give it to the pipeline as a step: calibration, folds and new spectra are then all corrected, each fold by its own mean.
 - Not when: The bands are broad, as in NIR: other content or scatter then reads as a shift. The example prints the shifts it finds where there are none; correct only what is clearly larger, and rather against a wavelength standard. A shift that comes from the sample, from its temperature, pH or content, is information that you would remove. A stretched axis needs piecewiseSpectralRegistration. Values at the limit are not found but cut off: raise maxShift.
 - Also called: alignment, wavelength shift, wavenumber calibration, laser drift, raman, peak shift, icoshift
 - Needs: nothing

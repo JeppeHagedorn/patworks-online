@@ -21,7 +21,7 @@
 //    source, that probes change neither source nor limits, that a model or
 //    bundle whose arithmetic would differ from the engine's is refused, and
 //    that a damaged bundle fails;
-//    and a pls(), pcr(), mlr() or lssvm() of several responses, whose program gives a list of outputs:
+//    and a pls(), pcr(), mlr(), lssvm() or svr() of several responses, whose program gives a list of outputs:
 //    ExportBundleTest's own two, and three against the NumPy reference
 //    responses_reference.json (tools/make_responses_reference.py);
 // 4. the file of the two functions (web/model-export.js): it loads with the
@@ -1687,10 +1687,23 @@ console.log("Several responses");
     check("... disposed after the call it is exported, and its engine's objects are free", (await waits).source === made.files["Calibration.py"] && each.every((model) => model.__wbg_ptr === 0));
     await refused("... and refused by the next", () => pw.exportModel(machine, { allowTrainingData: true }), "STALE_HANDLE");
   }
-  for (const [name, last] of [["pcr()", pw.pcr({ components: 3 })], ["mlr()", pw.mlr()], ["lssvm()", pw.lssvm({ kernel: "linear" })]]) {
+  for (const [name, last] of [["pcr()", pw.pcr({ components: 3 })], ["mlr()", pw.mlr()], ["lssvm()", pw.lssvm({ kernel: "linear" })], ["svr()", pw.svr({ kernel: "linear" })]]) {
     // Steps that learn from all three responses, before it.
     const made = await pw.exportBundle(await pw.pipeline(pw.snv(), pw.osc({ numComponents: 1 }), pw.covSelSelector({ topK: 6 }), last).fit(three), test);
     passes(`snv(), osc() and covSelSelector() before ${name} of three`, made.files, [`PASS reference.tsv (${test.length} rows)`]);
+  }
+  // An svr() of three is one program of three machines: that of each response alone, in their order.
+  for (const [name, last] of [["svr()", pw.svr()], ["svr() of the type nu", pw.svr({ type: "nu", kernel: "polynomial", degree: 2 })]]) {
+    const template = pw.pipeline(pw.snv(), last);
+    const machine = await template.fit(three);
+    await refused(`${name} of three responses holds spectra`, () => pw.exportModel(machine), "TRAINING_DATA_EXPORT", "patworks:io:TrainingDataExport");
+    const made = await pw.exportBundle(machine, test, { allowTrainingData: true });
+    passes(`${name} of three responses`, made.files, [`PASS reference.tsv (${test.length ?? test.rows} rows)`]);
+    const rows = test.rows ? Array.from({ length: test.rows }, (_, i) => Array.from(test.X.subarray(i * test.cols, (i + 1) * test.cols))) : test;
+    const of = (source) => call(source, rows.map((r) => ["predict", list(r)])).flatMap((o) => o.value);
+    const alone = [];
+    for (const response of three.responseNames) alone.push(of((await pw.exportModel(await template.fit(three.response(response)), { allowTrainingData: true })).source));
+    close(`... whose outputs are those of the program of each`, of(made.files["Calibration.py"]), alone[0].flatMap((_, i) => alone.map((values) => values[i])), 1e-12, 1e-12);
   }
   await refused("knnRegression() of several, as of one", async () => pw.exportModel(await pw.pipeline(pw.knnRegression()).fit(three)), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
 

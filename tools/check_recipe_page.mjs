@@ -347,6 +347,9 @@ section("other spectra", async () => {
   check("another study opens: the card goes", [await page.isVisible("#recipe-card"), await card(page)], [false, null]);
   await openRecipe(page, recipe, "beer.json");
   check("... and a file that does not say its unit: opened, and said", says((await card(page)).notes.join(" "), /^It was made from other spectra \(beer\)\. Its method is used here on extract\.csv\. Its positions are in nm\. extract\.csv does not say its unit: check that it is the same\./));
+  for (const [what, list] of [["a registration", [pw.spectralRegistration({ maxShift: 6 }), pw.huberPls({ components: 3 })]], ["a registration in a view", [pw.sport({ views: [[], [pw.spectralRegistration({ maxShift: 6 })]] })]]]) {
+    check(`... ${what} is refused there, as it needs the unit`, says(await openRecipe(page, foreign(scripted(list)), "aligned.json"), /^aligned\.json was not opened: SpectralRegistration needs the unit of the axis, and extract\.csv does not say it\. .*Nothing changed\.$/));
+  }
   await context.close();
 });
 
@@ -383,6 +386,7 @@ section("refused", async () => {
   const heated = cal.withSamples([{ name: "Temperature", values: cal.ids.map((_, i) => 20 + 10 * (i % 4)) }, { name: "SampleID", values: cal.ids.map((_, i) => i >> 2) }]);
   await beside("a step that reads a column of the samples", change((r) => steps(r, pw.loadingSpaceStandardizationStep({ xExternal: heated }), modelOf.pls(3))), /^x\.json was not opened: step 1 \(LoadingSpaceStandardization\) reads “Temperature” of every sample, and the page gives the steps of a recipe the spectra and the batches, no other column of the file\. A script can still use it: pw\.openRecipe, in the script cell\. Nothing changed\.$/);
   await beside("a step that reads its groups from a column", change((r) => steps(r, pw.groupCenterStep({ groupField: "Instrument" }), modelOf.pls(3))), /^x\.json was not opened: step 1 \(GroupCenter\) reads “Instrument” of every sample, .* no other column of the file\. Written without groupField, it reads the batches\. A script can still use it/);
+  await beside("a view that reads more of a sample than its spectrum", change((r) => steps(r, pw.sport({ views: [[], [pw.step("GroupCenter")]], components: [2, 1] }))), /^x\.json was not opened: view 2 of SPORT has GroupCenter, which needs more of every sample than its spectrum\. The page gives the views the spectra alone; a script can fit it\./);
   await beside("a step across the samples", change((r) => steps(r, pw.savgol({ window: 15, polyOrder: 2, dimension: 1 }), modelOf.pls(3))), /^x\.json was not opened: step 1 \(SavGol\) works across the samples, so what it makes of one depends on the others\./);
   await beside("a band beside these spectra, in steps the controls cannot show", change((r) => steps(r, pw.bandNormalize({ start: 3000, end: 3100 }), pw.snv(), modelOf.pls(2))), /^x\.json was not opened: .*3000.*400.*2250.*Nothing changed\.$/);
   await beside("steps that leave one variable", change((r) => steps(r, pw.selectFeatures({ features: [30] }), pw.mlr())), /^x\.json was not opened: its steps leave one variable, and the charts here need at least 2\. Nothing changed\.$/);
@@ -614,6 +618,10 @@ section("steps the controls cannot show", async () => {
     "band features": [[pw.spectralBandFeatures({ bands: [[1100, 1200], [1300, 1500]], measures: ["area", "height"] }), pw.pls({ components: 2 })]],
     "a measured background": [[pw.backgroundFit({ background: study.select([study.ids[0]]), nonNegativeScale: false }), pw.pls({ components: 3 })]],
     "BEADS, the peaks alone": [[pw.beads({ solver: "pcg", cutoff: 0.01, lambdas: [0.02, 0.2, 0.16], maxIterations: 4, output: "denoised" }), pw.snv(), pw.pls({ components: 3 })]],
+    // (Steps that the engine's own loops do not take: the curve is there all the same.)
+    "a registration before PLS": [[pw.spectralRegistration({ maxShift: 6 }), pw.snv(), pw.pls({ components: 5, scale: false })], 3, { window: [1100, 1800], excluded: ["C3"] }],
+    "a registration before PCR": [[pw.snv(), pw.spectralRegistration({ maxShift: 6 }), pw.pcr({ components: 4 })], 2, { window: [1100, 1800] }],
+    "another axis": [[pw.interpolateAxisStep({ commonXAxis: Array.from({ length: 60 }, (_, k) => 1105 + 10 * k) }), pw.pls({ components: 4 })], 3, { window: [1100, 1800] }],
     "VSN": [[pw.vsn({ numParameters: 3, numCouples: 40, numIterations: 60, seed: 5 }), pw.pls({ components: 3 })]],
     "a window, shuffled folds, samples left out": [[pw.snipBaseline({ maxHalfWidth: 40 }), pw.msc(), pw.pls({ components: 4 })], 3, { window: [1100, 1900], validation: { method: "kfold", folds: 6, seed: 3 }, excluded: ["C3", "C17"] }],
   };
@@ -806,6 +814,23 @@ section("other models", async () => {
     const titles = classifier ? ["Choosing the number of components"] : ["Choosing the number of components", "Outliers: Q residual against Hotelling T²", ...(name === "MLR" ? [] : ["Regression coefficients"]), "Sample diagnostics: leverage, studentized residuals, Cook's distance", "Model checks", "Calibration transfer"];
     check("... each card that is empty says why, and nothing else is in it", [seen.empty.map(([title]) => title), seen.empty.filter(([, why]) => !why.startsWith(`Empty with ${name}: `)), seen.rest, seen.odd, seen.tile[0], seen.count], [titles, [], [], [], "Model", [true, "as in the recipe", name.toLowerCase()]]);
     check("... Run it here agrees, and the recipe is written again", [says(await ran(page), classifier ? /^Same results: .* 0 different; largest difference in the accuracy, balanced accuracy and MCC 0\.0e\+0/ : /^Same results: .* largest difference from the plots 0\.0e\+0/), (await recipeOf(page)).steps], [true, plain(template.describe())]);
+  }
+  // Steps that need the unit of the axis, which the page knows of its study.
+  for (const [what, list] of [
+    ["spectralRegistration()", [pw.spectralRegistration({ maxShift: 6 }), snv(), pw.huberPls({ components: 3 })]],
+    ["spectralRegistration() in a view of sport()", [pw.sport({ views: [[pw.spectralRegistration({ maxShift: 6 })], [derivative]], components: [2, 1] })]],
+    ["interpolateAxisStep()", [pw.interpolateAxisStep({ commonXAxis: Array.from({ length: 60 }, (_, k) => 1105 + 10 * k) }), pw.huberPls({ components: 3 })]],
+    ["piecewiseSpectralRegistration() before a classifier", [pw.savgol({ window: 51, polyOrder: 2, derivative: 1 }), pw.piecewiseSpectralRegistration({ anchorWindows: [[1120, 1180], [1290, 1350]], maxShift: 30, minProminence: 0 }), pw.knn({})]],
+  ]) {
+    const classifier = CLASSIFIERS.includes(list.at(-1).op);
+    const said = await openRecipe(page, scripted(list, NEAR), "aligned.json");
+    const all = classifier ? lowHigh(study.window(1100, 1800)) : study.window(1100, 1800);
+    const [template, cal] = [pw.pipeline(...list), all.role("calibration")];
+    const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+    const predicted = await (await template.fit(cal)).predict(all.role("test"));
+    const n = await numbers(page);
+    check(`${what}: opened, with the numbers of the API, bit for bit`, [says(said, /^Opened aligned\.json/), classifier ? same(n.calibration, cv.predictions.labels.map((v) => v ?? "")) : same(n.outOfFold, cv.predictions.values), classifier ? same(n.test, predicted.labels.map((v) => v ?? "")) : same(n.testPredictions, predicted.values)], [true, true, true]);
+    check("... and Run it here agrees", says(await ran(page), /^Same results: /));
   }
   await click(page, "recipe-leave");
   const after = await cards(page);

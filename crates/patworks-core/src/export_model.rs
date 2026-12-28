@@ -483,9 +483,57 @@ impl Schema {
     }
 }
 
+/// Put the outputs of a second sum over kernels behind those of the first: every
+/// row that either has among its centres once, with the coefficient 0 where an
+/// output does without it (each machine has support vectors of its own).
+fn gather(
+    centers: &mut Vec<f64>,
+    coef: &mut Vec<f64>,
+    outputs: usize,
+    rows: &[f64],
+    own: &[f64],
+    more: usize,
+) {
+    if centers == rows {
+        coef.extend(own);
+        return;
+    }
+    let (m, n) = (coef.len() / outputs, own.len() / more);
+    // (A machine without a support vector has no row to tell the width by.)
+    let width = (centers.len() + rows.len()) / (m + n).max(1);
+    let bits = |row: &[f64]| row.iter().map(|v| v.to_bits()).collect::<Vec<u64>>();
+    let mut place = std::collections::HashMap::new();
+    for k in 0..m {
+        place
+            .entry(bits(&centers[k * width..(k + 1) * width]))
+            .or_insert(k);
+    }
+    let mut all = m;
+    let at: Vec<usize> = (0..n)
+        .map(|k| {
+            let row = &rows[k * width..(k + 1) * width];
+            *place.entry(bits(row)).or_insert_with(|| {
+                centers.extend(row);
+                all += 1;
+                all - 1
+            })
+        })
+        .collect();
+    let mut joined = vec![0.0; all * (outputs + more)];
+    for j in 0..outputs {
+        joined[j * all..j * all + m].copy_from_slice(&coef[j * m..(j + 1) * m]);
+    }
+    for j in 0..more {
+        for (k, &to) in at.iter().enumerate() {
+            joined[(outputs + j) * all + to] += own[j * n + k];
+        }
+    }
+    *coef = joined;
+}
+
 /// The stages of one model with every output of `models`, each of one output
-/// (or more) of its own on the same scaled rows: what PCR, MLR and LS-SVM learn
-/// of several responses.
+/// (or more) of its own on the same scaled rows: what PCR, MLR, LS-SVM and SVR
+/// learn of several responses.
 pub fn joined(models: Vec<Vec<Stage>>) -> Result<Vec<Stage>> {
     let differ = || invalid("The models of the responses do not share their rows.");
     let mut models = models.into_iter();
@@ -527,8 +575,8 @@ pub fn joined(models: Vec<Vec<Stage>>) -> Result<Vec<Stage>> {
                     gain: g,
                     mean: m,
                 },
-            ) if spec == s && centers == rows => {
-                coef.extend(c);
+            ) if spec == s => {
+                gather(centers, coef, bias.len(), rows, c, b.len());
                 bias.extend(b);
                 gain.extend(g);
                 mean.extend(m);

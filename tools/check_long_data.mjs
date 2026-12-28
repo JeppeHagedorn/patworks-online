@@ -372,7 +372,7 @@ const SHORT = {
     "excluded.marks": "one mark", "excluded.legend": "one entry", colours: "nine groups, the others and the missing", "blocks.flatMap(({ explained, cumulative }) => [explained, cumulative])": "four lists, not their values",
     "(rangeOf(reference) ?? [0]).map(Math.abs)": "a range: two ends", "limits.map((value) => ({ mark: \"rule\", axis: \"y\", at: value, colour: \"limit\", dash: true }))": "two limits",
     "drawn.notes": "a few sentences", "drawn.notes.map((text) => `${wanted[k]}: ${text}`)": "a few sentences", "(limits ?? [])": "the two edges of a band",
-    "rangeOf(a).map(Math.abs)": "a range: two ends", said: "a few sentences, or the names of options of a step", "left.notes": "a few sentences",
+    said: "a few sentences, or the names of options of a step", "left.notes": "a few sentences",
     "sets.slice(0, LIMITS.card - 1).map(({ set, correlation, rmse, n: count }) => `${set}: r ${numberText(correlation)} · RMSE of u ${numberText(rmse)} · n = ${count}`)": "at most three lines of a card",
   },
   "figure.js": {

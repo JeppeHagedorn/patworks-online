@@ -345,6 +345,22 @@ impl LatentModel {
         .concat())
     }
 
+    /// The limits of T2, Q and DModX with Q and DModX from the rows `x`: see
+    /// `ModelLimits::numbers`.
+    #[wasm_bindgen(js_name = outlierLimits)]
+    pub fn outlier_limits(
+        &self,
+        x: &[f64],
+        rows: usize,
+        mean_centered: bool,
+        confidence: f64,
+    ) -> Result<Vec<f64>, JsError> {
+        let limits = self
+            .latent
+            .limits(&rows_of_x(x, rows)?, mean_centered, confidence);
+        Ok(limits.map_err(js_error)?.numbers())
+    }
+
     /// `[rows, variables, components, 1]`, Q and T2 amplitudes, Q, T2, scores.
     pub fn contributions(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
         let c = self.latent.contributions(&rows_of_x(x, rows)?);

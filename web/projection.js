@@ -6,7 +6,7 @@
 
 export function functions({
   Dataset, FittedClassifier, FittedPca, FittedPipeline, FittedSteps, PatworksError,
-  checkDataset, engine, layoutOf, matrixInput, modelInput, oneResponseModel, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, shown, wave7Options, withExtrasModel,
+  checkDataset, engine, families, layoutOf, matrixInput, modelInput, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, severalPart, shown, wave7Options, withExtrasModel,
 }) {
   const codes = {
     "patworks:decomposition:LatentRange": "FIT_FAILED",
@@ -98,7 +98,8 @@ export function functions({
    */
   class FittedProjection {
     #model;
-    constructor(model, { ids, axis, axisUnit }) {
+    #judge;
+    constructor(model, { ids, axis, axisUnit, calibration }) {
       this.#model = model;
       const [n, p, k] = model.shape();
       this.numComponents = k;
@@ -116,6 +117,9 @@ export function functions({
       this.scoreCovariance = take(k * k);
       this.scoreWhitening = take(k * k);
       this.explainedVariance = this.scoreCovariance.filter((_, i) => i % (k + 1) === 0);
+      // The rows that set the limits, as the model sees them; not listed among its properties.
+      Object.defineProperty(this, "calibration", { value: calibration, writable: true });
+      this.#judge = families.outlierJudge(this, calibration, (data) => this._rows(data, "diagnostics()"), (X, rows, centred, confidence) => this._live().outlierLimits(X, rows, centred, confidence));
     }
 
     _live() {
@@ -163,14 +167,30 @@ export function functions({
     /**
      * { ids, scores, reconstruction, residuals, qResiduals, hotellingT2,
      * columns }, matrices row-major: Q from the residuals, T² with the whole
-     * covariance of the calibration scores, as they may be correlated.
+     * covariance of the calibration scores, as they may be correlated. With
+     * them, as of a pca(), `limits`, `rows`, `dmodx`, `components`,
+     * `confidence`, `cohort`, and `warnings` where a limit is undefined;
+     * options { confidence, cohort, calibration, meanCentered }.
      */
     async diagnostics(dataset, options = {}) {
-      onlyOptions("diagnostics()", options, []);
-      const X = this._rows(dataset, "diagnostics()");
-      const [m, k, p] = [dataset.rows, this.numComponents, this.mean.length];
+      this._live();
+      const { X, rows: m, ids, judge } = this.#judge(dataset, options);
+      const [k, p] = [this.numComponents, this.mean.length];
       const take = reader(call("DIAGNOSTICS_FAILED", dataset, () => this._live().diagnostics(X, m)));
-      return { ids: dataset.ids.slice(), scores: take(m * k), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: k };
+      const found = { ids: ids.slice(), scores: take(m * k), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: k };
+      const { warnings, ...judged } = judge(found);
+      // (T² is measured from the mean of the scores, so its limits hold for these too.)
+      const { op, fitIntercept, center } = this.steps[this.steps.length - 1];
+      // (For the calibration rows its correction takes that degree of freedom back.)
+      if (judged.cohort === "new" && options.meanCentered !== false && (fitIntercept === false || center === false)) {
+        warnings.push(`DModX of new rows counts a degree of freedom for the mean of the spectra, which this model does not take away (${op === "pcr" ? "pcr() with fitIntercept: false" : "center: false"}): it comes out a little too small. Give diagnostics() { meanCentered: false }.`);
+      }
+      return { ...found, ...judged, ...(warnings.length ? { warnings } : {}) };
+    }
+
+    /** Refused as in PATworks: the components of these models have no order to follow. */
+    async latentDiagnostics() {
+      throw regressorFailure("patworks:diagnostics:LatentPrefixUnsupported", "latentDiagnostics() follows a model from its first component to all of them, and rotated or sparse components have no such order. Take diagnostics(), which is of the whole model.", "UNSUPPORTED_MODEL");
     }
 
     /** patworks.diagnostics.modelContributions: Q and T² of each row over the variables, as modelContributions() of a pls() pipeline gives them. */
@@ -181,13 +201,13 @@ export function functions({
       return readContributions(flat, new Uint8Array(this.numComponents).fill(1), dataset.ids.slice(), this._layout(), "original estimator-input units");
     }
 
-    /** Release the engine's copy of the model. */
+    /** Release the engine's copy of the model, and the calibration spectra kept here. */
     dispose() {
       this.#model?.free();
-      this.#model = null;
+      this.#model = this.#judge = this.calibration = null;
     }
   }
-  const placeOf = (dataset) => ({ ids: dataset.ids, axis: dataset.axis, axisUnit: dataset.axisUnit });
+  const placeOf = ({ ids, axis, axisUnit, X, rows }) => ({ ids, axis, axisUnit, calibration: { X: Float64Array.from(X), rows, ids: ids.slice() } });
   /** The fit of `model(step, rows)` on `dataset`, and `made(model)` of it. */
   function fitAlone(name, step, dataset, options, model, made) {
     onlyOptions(`${name}.fit()`, options, []);
@@ -230,7 +250,7 @@ export function functions({
   function turnedPca(base, rotation, information, step) {
     const { mean, loadings, scores, explainedVariance, explainedVarianceRatio } = base;
     const model = call("FIT_FAILED", null, () => engine().LatentModel.fromPca(mean, loadings, scores, rotation, explainedVariance, explainedVarianceRatio));
-    return new FittedRotatedPca(step, model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit }, rotation, information);
+    return new FittedRotatedPca(step, model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit, calibration: base.calibration }, rotation, information);
   }
 
   /** Refuse a promise in the place of a model, `given` to `what`. */
@@ -242,10 +262,10 @@ export function functions({
   function componentsOf(base, what) {
     refusePromise(base, what);
     if (unfitted(base)) throw regressorFailure("patworks:estimator:NotFitted", `${what} needs a fitted PCA: fit it first, as in await pw.pca({ numComponents: 3 }).fit(dataset).`, "NOT_FITTED");
-    if (base instanceof FittedRotatedPca) return base.numComponents;
-    if (!(base instanceof FittedPca)) throw regressorFailure("patworks:decomposition:RotationModel", `${what} needs a PCA that pca().fit() or rotatedPca().fit() gave; got ${wordsOf(base)}.`, "UNSUPPORTED_MODEL");
+    if (!(base instanceof FittedPca || base instanceof FittedRotatedPca)) throw regressorFailure("patworks:decomposition:RotationModel", `${what} needs a PCA that pca().fit() or rotatedPca().fit() gave; got ${wordsOf(base)}.`, "UNSUPPORTED_MODEL");
+    if (!base.calibration) throw new PatworksError("STALE_HANDLE", "This fitted PCA was disposed.");
     if (base.whiten) throw regressorFailure("patworks:decomposition:RotationWhitening", `${what} cannot turn a whitened PCA: its scores were brought to one length, and no longer belong to its loadings. Fit it with whiten: false.`, "UNSUPPORTED_MODEL");
-    return base.numComponentsFitted;
+    return base.numComponentsFitted ?? base.numComponents;
   }
 
   // ------------------------------------------------------------ rotated predictor
@@ -257,11 +277,13 @@ export function functions({
    * `weights`, `rotations` (variables x components) and `yLoadings` (responses
    * or classes x components), and `explainedXVarianceRatio` and
    * `explainedYVarianceRatio`: the shares of the base's components dealt out by
-   * the squares of the rotation, not those of models with fewer components.
+   * the squares of the rotation, not those of models with fewer components. Of
+   * several responses it has their responseNames and responseUnits, `coef` and
+   * `intercept` as the base has them, and yLoadings a row for each.
    */
   class FittedRotatedPredictor extends FittedProjection {
     constructor(base, model, factors, rotation, information) {
-      super(model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit });
+      super(model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit, calibration: base.calibration });
       this.base = base;
       this.baseKind = KINDS[base.modelType];
       this.names = named(this.baseKind === "pcr" ? "rotatedpc" : "rotatedlv", this.numComponents);
@@ -280,8 +302,9 @@ export function functions({
       }
       if (base.coef) {
         this.coef = base.coef.slice();
-        this.intercept = base.intercept;
+        this.intercept = base.intercept.slice?.() ?? base.intercept;
       }
+      if (base.responseNames) Object.assign(this, { responseNames: base.responseNames, responseUnits: base.responseUnits });
       if (base.classes) this.classes = base.classes.slice();
     }
 
@@ -307,7 +330,7 @@ export function functions({
       return this.base.score(dataset, options);
     }
 
-    /** As of a rotated PCA; with { yScores: true } also `yScores`, the turned response scores of a pls() (rows x columns), from the reference values of `dataset`. */
+    /** As of a rotated PCA; with { yScores: true } also `yScores`, the turned response scores of a pls() (rows x columns), from the reference values of `dataset`, of all the responses together. */
     async transform(dataset, options = {}) {
       onlyOptions("transform()", options, ["yScores"]);
       const { yScores = false } = options;
@@ -345,7 +368,7 @@ export function functions({
     const flat = base.modelType === "plsda" ? base.model.latentState() : await withExtrasModel(base, (model) => model.latentState());
     const [n, p, k] = flat;
     const take = reader(flat.subarray(3));
-    const responses = base.classes?.length ?? 1;
+    const responses = base.classes?.length ?? base.responseNames?.length ?? 1;
     const [weights, projection, loadings, yLoadings, scores, explainedX, explainedY, mean, scale] = [p * k, p * k, p * k, responses * k, n * k, k, k, p, p].map(take);
     return { mean, scale, loadings, projection, scores, weights, yLoadings, explainedX, explainedY };
   }
@@ -362,12 +385,14 @@ export function functions({
   /** A pipeline or a model before its fit: it has one. */
   const unfitted = (value) => typeof value?.fit === "function" && !(value instanceof FittedProjection);
 
+  /** A fitted pipeline of the engine's linear models, of one response or several, or of its classifiers. */
+  const hasComponents = (value) => value instanceof FittedPipeline || value instanceof FittedClassifier || Boolean(severalPart.now?.isFitted(value));
+
   /** The components of a fitted pls(), pcr() or plsda() pipeline; anything else is refused. */
   function factorsOf(base, what) {
     refusePromise(base, what);
     if (unfitted(base)) throw regressorFailure("patworks:estimator:NotFitted", `${what} needs a fitted model: fit it first, as in await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(dataset).`, "NOT_FITTED");
-    oneResponseModel(base, what);
-    if ((base instanceof FittedPipeline || base instanceof FittedClassifier) && KINDS[base.modelType]) return base.components;
+    if (hasComponents(base) && KINDS[base.modelType]) return base.components;
     throw regressorFailure("patworks:decomposition:RotationModel", base?.modelType === "mlr" ? `${what} turns the components of a model, and mlr() has none: it regresses on the variables themselves.` : `${what} takes a fitted pls(), pcr() or plsda() pipeline; got ${wordsOf(base)}.`, "UNSUPPORTED_MODEL");
   }
 
@@ -416,7 +441,7 @@ export function functions({
       this.numComponents = k;
       this.numSamples = n;
       this.names = named("kpca", k);
-      const { ids, axis, axisUnit } = placeOf(dataset);
+      const { ids, axis, axisUnit } = dataset;
       this.axis = axis.slice();
       this.axisUnit = axisUnit;
       this.trainIds = ids.slice();
@@ -458,12 +483,12 @@ export function functions({
     steps: {
       RotatedPCA: stepOf(ofFit, "rotatedpc", (fitted, step) => {
         const { rotated: loadings, rotation, information } = readRotation(fitted.rotation(), step);
-        return { details: { loadings, rotation, explainedVarianceRatio: numbers(fitted.ratio()), information }, warnings: slowRotation(information) };
+        return { details: { loadings, rotation, explainedVarianceRatio: numbers(fitted.ratio()), information }, warnings: slowRotation(information), fitted: (data) => new FittedRotatedPca(step, fitted, placeOf(data), rotation, information) };
       }),
-      SparsePCA: stepOf(sparseFit, "sparsepc", (fitted) => {
+      SparsePCA: stepOf(sparseFit, "sparsepc", (fitted, step) => {
         const found = JSON.parse(fitted.searchDetails());
         const [, p, k] = fitted.shape();
-        return { details: { loadings: numbers(fitted.numbers().subarray(2 * p, 2 * p + p * k)), explainedVarianceRatio: numbers(fitted.ratio()), ...found }, warnings: slowSearch(found) };
+        return { details: { loadings: numbers(fitted.numbers().subarray(2 * p, 2 * p + p * k)), explainedVarianceRatio: numbers(fitted.ratio()), ...found }, warnings: slowSearch(found), fitted: (data) => new FittedSparsePca(step, fitted, data) };
       }),
       KernelPCA: stepOf(kernelFit, "kpca", (fitted, step) => {
         const take = reader(fitted.numbers());
@@ -483,7 +508,7 @@ export function functions({
         const step = { op: "RotatedPCA", version: 1, numComponents: k, ...o };
         return { rotated: turnedPca(given, rotation, information, step), rotation, columns, history, information };
       }
-      if (given instanceof FittedPipeline || given instanceof FittedClassifier) {
+      if (hasComponents(given)) {
         const k = factorsOf(given, what);
         const factors = await latentFactors(given);
         const { rotation, columns, history, information } = turn(factors.loadings, factors.loadings.length / k, k, o, factors.scores);
@@ -494,7 +519,6 @@ export function functions({
       if (["SparsePCA", "KernelPCA"].includes(given?.op)) throw regressorFailure("patworks:decomposition:RotationModel", `orthomax() cannot turn ${given.op === "SparsePCA" ? "a sparse PCA, whose zeros a rotation would fill" : "a kernel PCA, which has no loadings"}; take pca() or rotatedPca().`, "UNSUPPORTED_MODEL");
       if (unfitted(given)) factorsOf(given, what);
       if (given instanceof Dataset) throw regressorFailure("patworks:decomposition:RotationModel", "orthomax() turns loadings, and this is a dataset: fit a PCA in turned components with await pw.rotatedPca({ numComponents: 3 }).fit(dataset), or give the loadings of a fitted model.", "UNSUPPORTED_MODEL");
-      oneResponseModel(given, what);
       if (given instanceof FittedProjection || given instanceof FittedKernelPca || given instanceof FittedSteps || given?.modelType) {
         throw regressorFailure("patworks:decomposition:RotationModel", `orthomax() turns loadings, a fitted pca() or rotatedPca(), or a fitted pls(), pcr() or plsda() pipeline; got ${wordsOf(given)}.`, "UNSUPPORTED_MODEL");
       }

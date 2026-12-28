@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 699 kB of WebAssembly (261 kB gzipped) and 115 kB of generated bindings; the rest of the engine, 3287 kB (1133 kB gzipped) and 653 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); repeat scans (`pw.removeCosmicRays`, `pw.estimateDetectorNoise`, `pw.hampelDespike`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. The modules are downloaded once and kept for offline use: installing the offline copy downloads 1394 kB of gzipped WebAssembly and 69 kB of gzipped bindings for these two (2026-12-28), and the third module. That one holds the families of methods added from wave 12 on, loads with the first call of one, and grows with each: its size stands [with them](#the-families-from-wave-12-on). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 3.3-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module; the wave-11 repeat scans 80 kB of the extras (26 kB gzipped) and nothing in the start module; BackgroundFit and BEADS 52 kB of the extras (18 kB gzipped) and 6 kB of the start module (2 kB gzipped), which reads their options. |
+| How big is it? | The page starts with 699 kB of WebAssembly (261 kB gzipped) and 115 kB of generated bindings; the rest of the engine, 3301 kB (1138 kB gzipped) and 669 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); repeat scans (`pw.removeCosmicRays`, `pw.estimateDetectorNoise`, `pw.hampelDespike`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. The modules are downloaded once and kept for offline use: installing the offline copy downloads 1398 kB of gzipped WebAssembly and 70 kB of gzipped bindings for these two (2026-12-28), and the third module. That one holds the families of methods added from wave 12 on, loads with the first call of one, and grows with each: its size stands [with them](#the-families-from-wave-12-on). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 3.3-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module; the wave-11 repeat scans 80 kB of the extras (26 kB gzipped) and nothing in the start module; BackgroundFit and BEADS 52 kB of the extras (18 kB gzipped) and 6 kB of the start module (2 kB gzipped), which reads their options. |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://patworks.wouh.me/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -936,6 +936,7 @@ const cv = await pw.crossValidate(pw.pipeline(pw.msc(), pw.pcr({ components: 10 
 cv.rmse;            // RMSECV with 10 components
 cv.rmsecv;          // RMSECV with 1..10 components (one fit per fold); also cv.rmsec
 cv.bestComponents;  // the count with the lowest RMSECV
+// (all of it behind every step, registrations and robustPca() too)
 
 const fitted = await pw.pipeline(pw.snv(), pw.selectRange({ start: 1100, end: 1700 }), pw.pls({ components: 5 })).fit(cal);
 const vip = await fitted.vip();               // { scores, axis, columns, selected, threshold: 1 }
@@ -1111,7 +1112,8 @@ A *Recipe* card above the settings then says what to know, and has *Undo* and
 *Close*. Where the controls cannot show a recipe (another order, two steps of a
 kind, an option without a control, more than 10 components, another model), its
 steps are used as they are (below). Refused are fitted selectors (`VIPSelector`,
-`SRSelector`), steps across the samples, missing values filled in by the model
+`SRSelector`), steps across the samples, registrations where the spectra do not
+say the unit of their axis, missing values filled in by the model
 (`missingX: "em"`), steps that need batches where there are none, and steps that
 leave a single variable.
 
@@ -1442,6 +1444,20 @@ out along the mean spectrum would pass. An `mlr()` pipeline has no scores or X r
 statistics are those of its PLS model of the class indicators, as PATworks'
 detectors read a `PLSDA`: of the spectra, not of the classes.
 
+A fitted `pw.pca()` has the same in its `diagnostics()`, beside the scores and
+the residuals: `limits`, `rows`, `dmodx`. So have `pw.fitSteps([...])` that end in
+a PCA of any kind, asked with the spectra as they were before the first step
+(PATworks' detectors take such a pipeline), and with their groups where a step
+reads those of new rows. There `{ calibration: rows }` takes
+the limits of Q and DModX from other rows than those of the fit, and
+`{ meanCentered: false }` gives DModX the degree of freedom that a model without
+a centre does not use. Checked on PATworks' own 13 cases of a PCA (`OutliersReferenceTest`,
+with rows apart for the limits), on beer against scikit-learn and SciPy
+(4·10⁻¹⁴ at most), on the closed forms of `AuditNumericsFixesTest`, and against
+a `pcr()` of the same spectra (`tools/check_models.mjs`). The first question of a
+model of 786 × 2729 spectra takes about 1.5 s (Node, a shared machine), as the
+limit of Q needs the eigenvalues of all residuals; later ones use it again.
+
 These port `patworks.outliers.HotellingT2`, `QResiduals`, `DModX` and
 `Leverage`, with PATworks' departures from the chemotools originals. All
 28 PCA, PLS and PLS-DA cases of PATworks' `OutliersReferenceTest` (one and two
@@ -1531,8 +1547,8 @@ const ellipse = await pw.scoreEllipse(path.calibration.scores, { components: [1,
   rows) as descriptive limits. A count beyond the stable components or with
   a zero score variance is NaN with its reason. With `fittedImputerStep()`
   first, NaN spectra of any cohort are filled by it. A model of several
-  responses has one Q and T² for all. PCA models have the raw
-  binding `PcaModel.latentDiagnostics`.
+  responses has one Q and T² for all. A fitted `pw.pca()` has the method
+  too, and so have fitted steps that end in one.
 - `pw.scoreEllipse(scores, { components, confidence, points, numVertices })`
   (`patworks.outliers.scoreEllipse`): the new-row T² limit of one or two
   score columns (1-based), k(n² − 1)/(n(n − k)) F⁻¹(c; k, n − k), its
@@ -1733,7 +1749,8 @@ commonXAxis, method: "cubic", left: NaN, right: NaN })` ports
 nothing is extrapolated. A descending (wavenumber) axis is fine; an input of
 `{ X, rows, cols, axis }` may give one axis per row. A dataset with NaN
 fills is refused by pipelines, so choose a grid inside both instruments'
-ranges or set the fills. **`data.resample(axis, { method: "linear" })`**
+ranges or set the fills. In a pipeline it is `pw.interpolateAxisStep()`
+([steps that read the axis](#steps-that-read-the-axis)). **`data.resample(axis, { method: "linear" })`**
 (PATworks' `SpectralData.resample`; also `"pchip"` and `"spline"`) is the short
 way for a dataset: `axis` is a list or another dataset, so
 `pw.datasets.stack([first, second.resample(first)])` puts two instruments
@@ -2882,18 +2899,27 @@ response or [several](#several-responses), the others one.
 - **SPORT** (Roger, Biancolillo & Marini 2020) fits a PLS1 on each
   preprocessing view in turn, on what the previous views left of `y`, after
   removing their scores from the view; a view of `[]` is the spectra as they
-  reach the model, and a count of 0 skips a view.
+  reach the model, and a count of 0 skips a view. A view takes any steps that
+  are not fitted yet, also selectors, filters, `pca()`, `groupCenterStep()`,
+  `featureUnion()` and the steps of the later families; they are fitted with the
+  reference values, the groups and the columns of the training rows, in every
+  fold anew. Checked by the definition of the method, written out with `pls()`,
+  for eleven such steps (to 10⁻¹⁵), and against every step before `sport()`.
 - **SBC** (Marbach 2005) needs no references: `b = S⁺g / (g'S⁺g)` from the
   covariance `S` of spectra in which the analyte does not vary (plus
   `regularization · trace(S)/p`; `numNoiseComponents` leading directions, 0
   for every stable one), so that `g'b = 1`; `concentrationOffset` is the
-  noise spectra's concentration.
+  noise spectra's concentration. `noiseLoadings` of the fitted model has the
+  directions it kept, variables × directions, strongest first as
+  `details.noiseEigenvalues`: what the model is protected against, to look at.
 - **DomainInvariantPLS** (Nikzad-Langerodi et al. 2018, 2020) shrinks each
   PLS weight vector away from directions whose variance differs between the
   labelled source and the unlabelled target: `w ← V diag(1 / (1 + γ|λ| /
   y'y)) V'X'y` with `V diag(λ) V'` the difference of the two covariances;
   `regularization: 0` is PLS. Each domain is centred on its own mean;
-  `preprocessing` steps are fitted on the source and applied to both.
+  `preprocessing` steps are fitted on the source and applied to both, each
+  with its own groups and columns about the samples: `groupCenterStep()`
+  centres every row by the mean that its batch has in the source.
 - **MultiBlockRegressor** (Westerhuis et al. 1998) matches blocks by sample
   id (`join: "strict"`, every block has every sample, or `"inner"`, the
   common ones, reported as `trainingSampleIds`), preprocesses each block on
@@ -3004,7 +3030,12 @@ pca.numComponentsFitted; pca.explainedVarianceRatio; pca.noiseVariance; pca.comp
 await pw.pca({ numComponents: 3, whiten: true, solver: "covariance_eigh" }).fit(cal); // or "full" (default), "auto"
 const t = await pca.transform(test);          // { ids, scores (rows x A), columns, warnings }; transformLatent: raw
 await pca.inverseTransform(t.scores);         // { X, rows, cols, axis }; the numbers or a list of rows, not t itself
-await pca.diagnostics(test);                  // scores, reconstruction, residuals, qResiduals, hotellingT2
+const judged = await pca.diagnostics(test);   // scores, reconstruction, residuals, qResiduals, hotellingT2, dmodx
+judged.limits; judged.rows;                   // of T², Q and DModX, and each sample against them, as of a pls() pipeline
+await pca.diagnostics();                      // the calibration samples, as the model's own
+await pca.latentDiagnostics(undefined, { test });             // Q and T² with 1, 2, ... components
+const steps = await pw.fitSteps([pw.snv(), pw.pca({ numComponents: 3 })], cal);
+await steps.diagnostics(test);                // the same of steps that end in a PCA; test as it was measured
 await pca.modelContributions(test);           // as fitted.modelContributions() of a pls() pipeline
 // Missing values: EM imputation of calibration gaps, TSR / PMP scores of new rows with gaps.
 const em = await pw.pca({ numComponents: 4, missingX: "em" }).fit(gappedCal);  // NaN in X
@@ -3017,7 +3048,8 @@ await pw.pca({ numComponents: 4, storeCovariance: true }).fit(cal).then((m) => m
 pw.pls({ components: 4, algorithm: "simpls" });   // 1 / "ikpls1" (default), 2 / "ikpls2", "simpls", "dspls"
 const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4, algorithm: "dspls" })).fit(cal);
 await fitted.latentVariables();               // xScores, xWeights, xRotations, xLoadings, yLoadings, ratios
-await fitted.transform(test);                 // scores (pls(), pcr())
+const both = await fitted.transform(test, { yScores: true });  // scores (pls(), pcr(), plsda()); of a pls() also those of y
+await fitted.inverseTransform(both.scores, { yScores: both.yScores });  // X (as the model takes it) and Y again; also plsda()
 await fitted.predictionDiagnostics(test);     // PATworks' diagnostics(X, Y) of MLR/PCR: predictions, residuals, metrics
 await fitted.score(test, { sampleWeights });  // R² (PLS.score; LinearRegressor.score for pcr(), mlr())
 
@@ -3284,7 +3316,7 @@ residual; no T² or Q, so every archetype is "not-assessed").
 `modelContributions(dataset, { class })` of a simca() pipeline splits that
 class PCA's Q and T² (class-centred, or autoscaled with `scale: true`).
 
-Checked by `tools/check_models.mjs` (131 checks) against PATworks' own
+Checked by `tools/check_models.mjs` against PATworks' own
 values, `models_patworks.json` (`tools/extract_models_fixtures.py`, pinned to
 004e1f4): the NumPy NIPALS XWeights and VIP of all four algorithms
 (AbsTol 1e-10, as PLSVIPAlgorithmTest; measured below 1e-14), SIMPLS and
@@ -3313,7 +3345,11 @@ two lessons' EM iterations, exactly, and their imputed magnitudes and
 errors (1e-9; measured 5e-14), PLS2 PLS-DA statistics with SciPy's T²
 limits and the Jackson–Mudholkar Q limit (1e-8, 1e-10, 1e-7; measured
 5e-15), Rosipal's kernel PLS (1e-8; measured 6e-15), a SIMCA class PCA and
-the prediction metrics (1e-9). On this machine (shared, Node 22) a PCA of
+the prediction metrics (1e-9). The scores of the responses
+(`transform(dataset, { yScores: true })`: PATworks' pseudo-inverse of the
+response loadings) and both blocks that `inverseTransform()` rebuilds are those
+of 14 cases of PATworks' `ModelsReferenceTest`, with one response and with
+several (RelTol 2e-9). On this machine (shared, Node 22) a PCA of
 the 40 SNV beer rows takes about 10 ms and EM imputation of 30 gaps about
 0.1 s; at the glucose study's shape (786 × 2729, synthetic) 12 components
 take 1.2 s with "full", and PLS with 12 components 90–130 ms (SIMPLS,
@@ -4096,9 +4132,10 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
 - **Refused, by name** (`UNSUPPORTED_PIPELINE`, or `INVALID_OPTION` where the
   place takes options): the interval searches and `cls()` / `pacls()` with
   given `pureSpectra` behind computed features, which stand at no wavelength;
-  views of `sport()` and `preprocess()`, which run plain steps only; a PCA before a bootstrapped
+  `preprocess()`, which runs plain steps only; a PCA before a bootstrapped
   model, whose components may change sign or order between resamples;
-  `pca({ missingX: "em" })` as a step (put `fittedImputerStep()` first).
+  `pca({ missingX: "em" })` as a step (put `pcaImputerStep()` first, which
+  fills the gaps as it does, or `fittedImputerStep()`).
 - **The order of steps.** A step behind a composite sees the joined columns as
   one row of numbers: a derivative or a baseline there runs across the seams
   between the branches, and across scores and areas as though they were
@@ -4295,7 +4332,7 @@ const lss = await pw.loadingSpaceStandardization({ numComponents: 3, referenceTe
   .fit(design, { sampleIds, temperature });          // the same samples at several temperatures
 const at30 = await lss.transform(spectra, { temperature: measuredTemperatures });
 
-// Axis registration against a reference (needs dataset.axisUnit).
+// Axis registration against a reference (needs dataset.axisUnit); in a pipeline: see "Steps that read the axis".
 const reg = await pw.spectralRegistration({ maxShift: 2 }).fit(cal);
 const { data, shifts } = await reg.register(test);
 const piecewise = await pw.piecewiseSpectralRegistration({ anchorWindows: [[1030, 1070], [1130, 1170]], maxShift: 5 }).fit(cal);
@@ -4920,7 +4957,7 @@ steps, a regressor and a classifier) is registered in a copy of `web/` and
 runs in `fit`, `predict`, `crossValidate`, the searches, recipes and saved
 files, with its models refitted in every fold and freed after it.
 
-The third module is 1144 kB of WebAssembly (415 kB gzipped) and 238 kB of bindings (written here by `tools/build.sh`).
+The third module is 1151 kB of WebAssembly (419 kB gzipped) and 240 kB of bindings (written here by `tools/build.sh`).
 
 <!-- ---- envelope -->
 ### The predictor envelope
@@ -5028,8 +5065,7 @@ distance belong to least squares and are NaN, as in PATworks.
 With `alpha: 1` it predicts as `pw.pls()`, to 2·10⁻¹⁴ on beer. An independent
 NumPy version of the whole algorithm, given the same random numbers, keeps the
 same samples in 16 fits, puts every sample in the same place on the outlier
-maps and agrees to 5·10⁻¹³ (limit 10⁻⁹), with several responses too (in Rust;
-a dataset has one). The answer is the same to 3·10⁻¹⁴ for shifted or turned
+maps and agrees to 5·10⁻¹³ (limit 10⁻⁹), with two responses too. The answer is the same to 3·10⁻¹⁴ for shifted or turned
 spectra, shifted references, another order of the variables, and spectra and
 references multiplied by one and the same number. PATworks' own tests hold at
 their tolerances, those on normal random data with normal data of our own. Not
@@ -5043,6 +5079,17 @@ every pair of samples, 11 samples lie outside with the extract in % and 10 with
 it as a fraction, 6 of them the same, and the RMSEP is 3.01 and 3.33 %;
 `pw.pls()` has 1.25 both times. So choose the unit before you compare models,
 and keep it. Another order of the samples works like another seed.
+
+**Several responses** are fitted together, as PATworks does: spectra and all
+responses are searched as one, so a sample with one wrong value is an outlier for
+all of them, and of responses in unlike units the largest numbers weigh most
+(divide them by their SDs, or fit them apart). `details` has a `yMean`
+and `intercept` for each, `coef` row by row (responses × variables) and
+`residualCovariance`;
+`diagnostics()` a residual for each response of a row, one distance of them
+together, and `metrics` for each; `sampleDiagnostics(data, { response: "Fat" })`
+the table of one. With `alpha: 1` it is `pw.pls({ algorithm: "simpls", scale: false })`,
+to 10⁻¹⁵.
 
 **What it finds, and what it costs.** On beer at 1100 to 1328 nm with 2
 components and faults planted in the calibration samples:
@@ -5429,6 +5476,38 @@ spectra agree with an independent calculation in NumPy, fold by fold, to
 with MATLAB. `node tools/check_columns.mjs`.
 
 <!-- ---- svm -->
+### Steps that read the axis
+
+```js
+// Each spectrum moved to where the calibration has its bands; the reference is learned from the training rows, in every fold anew.
+await pw.crossValidate(pw.pipeline(pw.spectralRegistration({ maxShift: 4 }), pw.snv(), pw.pls({ components: 4 })), cal);
+pw.pipeline(pw.piecewiseSpectralRegistration({ anchorWindows: [[985, 1015], [1590, 1620]], maxShift: 5 }), pw.pls({ components: 4 }));
+// A model on a grid that two instruments share: new spectra may be on either axis.
+const onGrid = await pw.pipeline(pw.interpolateAxisStep({ commonXAxis: grid }), pw.snv(), pw.pls({ components: 4 })).fit(cal);
+await onGrid.predict(fromTheSecondInstrument);
+```
+
+`adaptation.SpectralRegistration`, `PiecewiseSpectralRegistration` and
+`XAxisInterpolator` as steps before any model, in `fitSteps` and in saved
+recipes. A registration keeps the channels that are left when `maxShift` is cut
+off at each end (`keptColumns`), and `stepDetails` has its reference spectrum;
+the same object fitted on its own (`fit(cal)`) also gives the shifts, with
+`register(data)`. A spectrum that it cannot align is refused by name, and with
+`onError: "row"` the others are predicted. `interpolateAxisStep()` learns
+nothing. As the first step it reads new spectra off on their own axis, whatever
+their number of channels, in the unit of the calibration; behind another step
+they must be on the model's axis. The model then stands at the values of
+`commonXAxis` (`outputAxis`), its variables called `x_1100` as in PATworks. A
+value of the grid where a spectrum ends is refused, unless `left` and `right`
+say what stands there (`null`: the value at that end). None of the three is in
+an exported program, in a branch or in the engine's own loops
+(`docs/PORTING.md`).
+
+The numbers are those of the functions on their own (above), bit for bit, in
+the fit, for new spectra and in every fold; a straight line between two channels
+and the mean of the training rows are checked by their definition.
+`node tools/check_columns.mjs`.
+
 ### Support vector machines
 
 ```js
@@ -5440,7 +5519,7 @@ fitted.details;                  // fittedKernelScale, supportIndices, coefficie
 pw.svr({ type: "nu", nu: 0.3 }); // the share of samples outside the tube sets its width
 ```
 
-`regression.SVR` for one response: both types, the four kernels, PATworks'
+`regression.SVR`, complete: both types, the four kernels, PATworks'
 solver (`smoSolve`: second-order working sets of Fan, Chen and Lin 2005, no
 shrinking) with its start, order of steps and stopping rule. No random numbers.
 
@@ -5457,9 +5536,12 @@ sigmoid kernel the problem can have several optima: there the kernel's formula
 and the optimality conditions are checked, not libsvm's solution. Not compared
 with MATLAB.
 
-Differences from PATworks: one response, where PATworks fits a machine for each
-of several; a dataset with several is refused with the advice to take one,
-`data.response(name)`. A fit whose
+Several responses get a machine each, with one set of options, as in PATworks:
+each is what a machine of it alone is, to the last bit. `details` then has what
+they share, `converged` (all of them) and `perResponse`, an entry for each;
+`diagnostics()` too.
+
+Differences from PATworks: a fit whose
 kernel values overflow is refused (`patworks:regression:NumericalRange`), where
 PATworks can return a model of zeros that is marked as not converged.
 `warnings` says when the solver stopped early and when the tube holds every
@@ -5590,7 +5672,7 @@ That takes the fitted model: loadings given alone do not tell it as well, so giv
 // The same for a whole model: orthomax() of a fitted PCA, or PCA and rotation in one step
 const turned = (await pw.orthomax(pca)).rotated;              // or pw.rotatedPca.fromPca(pca, rotation)
 const model = await pw.rotatedPca({ numComponents: 3 }).fit(cal);
-await model.diagnostics(test);                                // Q, and T² with the whole covariance of the scores
+await model.diagnostics(test);                                // Q, T² with the whole covariance of the scores, DModX, limits
 await model.modelContributions(test);                         // both over the wavelengths
 await pw.pipeline(pw.snv(), pw.rotatedPca({ numComponents: 3 }), pw.discriminantAnalysis()).fit(classed);
 ```
@@ -5600,10 +5682,21 @@ wavelength of the PCA it turns (PATworks' own tests, at their tolerances 10⁻¹
 to 10⁻¹²); on beer T², Q, covariance and shares agree with a NumPy calculation
 that turns the loadings by the other method and inverts `numpy.cov`, to
 5·10⁻¹⁴ (limit 10⁻⁸). `mlr()` on the turned scores predicts what `pcr()` does.
-T² and Q of the rotated and sparse models come without limits: PATworks'
-`HotellingT2`, `QResiduals` and `DModX` take these models too, here only a
-`pca()` and the regression models have them. (`pw.scoreEllipse` takes scores, so
-also theirs.) `transform` refuses spectra with gaps, as PATworks does, also where
+`diagnostics()` of the rotated and sparse models and of a rotated predictor has
+the limits of T², Q and DModX as that of a `pca()`, with the same options and
+`rows` (see *Outliers* above): T² counts every
+component, as the covariance of the scores must have full rank. A rotation
+leaves the plane where it is, and all limits and distances are those of the
+model before it, to 10⁻¹³ on beer. Those of the rotated PCA and of six sparse
+ones agree with SciPy's quantiles and NumPy's eigenvalues of the residuals to
+5·10⁻¹³ (limit 10⁻⁸). For a model without a centre, a rotated
+`pcr({ fitIntercept: false })` or `sparsePca({ center: false })`, give
+`{ meanCentered: false }`, as in PATworks; without it DModX of new rows comes
+out a little too small, and a warning says so (that of the calibration rows is
+the same either way). The limits of T² hold for such a model too, though the
+`pcr()` itself has none: here T² is measured from the mean of the scores.
+`latentDiagnostics()` is refused, as
+there: turned components have no order. `transform` refuses spectra with gaps, as PATworks does, also where
 the PCA that was turned can fill them (`missingX`): fill them first.
 
 ```js
@@ -5616,7 +5709,11 @@ await rotated.transform(test, { yScores: true });
 
 `decomposition.RotatedPredictor`: predictions, coefficients and classes are
 those of the pipeline to the last bit, T² and Q to 10⁻¹⁰ and 10⁻¹² in PATworks'
-tests. Evidence is these identities; no other program computes it here.
+tests. A `pls()` or `pcr()` of several responses is turned like one of one:
+`yLoadings` has a row for each of `responseNames`, and `yScores` are those of all
+together. Evidence is these identities, and that the turned scores and response
+loadings give the predictions again (to 10⁻¹⁵); no other program computes it
+here.
 
 ```js
 // PCA with loadings that are zero at most wavelengths: their absolute values add up to at most l1Bound
@@ -5835,15 +5932,14 @@ be those of the fit in `diagnostics()` and `score()` (`AXIS_MISMATCH`).
 
 With `featureShape` a sample is one row, and `pw.npls()` is a model for every
 route that takes one (`pipeline`, `crossValidate`, `gridSearch`,
-`permutationTest` and so on) with the one response of a dataset. The first size
-of `featureShape` is the one that runs fastest, as in PATworks: rows made by
+`permutationTest` and so on), with one response or with all of a dataset that has
+several. The first size of `featureShape` is the one that runs fastest, as in PATworks: rows made by
 flattening emission x excitation, the excitation fastest, have
 `[excitation, emission]`. Rows with names of their columns in `labels` need the
 same names in new rows (`AXIS_MISMATCH`), as the spectra of a dataset need its
 axis.
 
-`crossValidate(array, Y, ...)` of the model itself is for arrays and several
-responses. It takes the split options, `foldIds` or `splits` (any design of
+`crossValidate(array, Y, ...)` of the model itself is for arrays. It takes the split options, `foldIds` or `splits` (any design of
 `pw.makeSplits()`: groups, repeats, a hold-out), `scoring`, `aggregation` and
 `weights`. A metric is the mean over the responses, as in PATworks; where their
 units differ, read `perResponse`.
@@ -6263,8 +6359,8 @@ fitted.details;                                            // lengthScale, signa
 fitted.warnings;                                           // a search that did not settle, almost no noise, too many length scales
 ```
 
-`regression.GaussianProcess` (Rasmussen and Williams 2006) for one response:
-three kernels, one length scale or one for each variable, settings that make
+`regression.GaussianProcess` (Rasmussen and Williams 2006), complete: three
+kernels, one length scale or one for each variable, settings that make
 the calibration most likely, PATworks' projected L-BFGS search with its bounds
 and stopping rules.
 
@@ -6277,6 +6373,14 @@ same three starts, ended nowhere better (within 10⁻⁸). Not compared with
 MATLAB: the random starts are other draws than MATLAB's for the same seed, so
 where the likelihood has several maxima the settings can differ. The search
 from the starting values has no random part; `numRestarts: 0` leaves only that.
+
+Several responses get a process each, with kernel settings of its own, in
+`details.perResponse`; `predictInterval()` and `diagnostics()` have a number for
+each response of a row, and `predictInterval(test).response("Fat")` those of
+one. The random starts of a response are the draws after those of the responses
+before it (in PATworks they come from a substream for each), so with
+`numRestarts` above 0 the second can end elsewhere than it does when it is
+fitted alone; without random starts each is what it is alone, to the last bit.
 
 **The intervals assume that the model is right.** On beer (SNV, 4 components,
 5 folds) 31 of the 40 left-out samples lie in their 95 % interval, not 38, and
@@ -6736,8 +6840,7 @@ samples whose reference values have the name of another response are refused.
 `pw.pca()`, with the quadrant of each sample. One limit of T² for every sample,
 that for new ones, as in PATworks. What differs: the limits are those of the
 samples that the model was fitted on, where PATworks takes the calibration rows of
-the data that are drawn, or all of them; for a PCA, which does not keep them, they
-are looked for by their ids, and refused if they have changed. T², Q and all limits
+the data that are drawn, or all of them. T², Q and all limits
 are NumPy's and SciPy's on beer to 10⁻⁹, those of a PCA also those of a `pcr()` on
 the same samples. Not compared with MATLAB.
 
@@ -8198,10 +8301,12 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   and the others their limits. A `pcr()` or `mlr()` gives each response what a
   model of it alone gives, to the last bit. Checked against the same NumPy, for
   each algorithm of `pls()` and for `pcr()` and `mlr()`, within 2·10⁻¹² (limit 10⁻⁹).
-- **Models of each response by itself.** `pcr()`, `mlr()`, `lssvm()` and
-  `knnRegression()` take such a dataset too, and give every response what a
-  model of it alone gives, to the last bit: none learns from another. One fit
-  is less to write, and all numbers come together:
+- **Models of each response by itself.** `pcr()`, `mlr()`, `lssvm()`, `svr()`,
+  `gaussianProcess()` and `knnRegression()` take such a dataset too, and give
+  every response what a model of it alone gives, to the last bit (a
+  `gaussianProcess()` with `numRestarts: 0`; its random starts are other ones for
+  each response): none learns from another. One fit is less to write, and all
+  numbers come together:
 
   ```js
   const pcr = await pw.pipeline(pw.snv(), pw.pcr({ components: 6 })).fit(complete.role("calibration"));
@@ -8210,26 +8315,32 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   each.bestComponentsPerResponse;                             // PCR and PLS have one for each, and each.bestComponents for all
   const curved = await pw.pipeline(pw.lssvm({ gamma: 100 })).fit(complete.role("calibration"));
   curved.details.perResponse[1].rmseLoo;                      // what is Protein's own; the kernel's width is beside it
+  const process = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 4 }), pw.gaussianProcess()).fit(complete.role("calibration"));
+  (await process.predictInterval(complete.role("test"))).response("Fat").upper;
   ```
 
-  One number of components serves all responses of a `pcr()`, and one `gamma`
-  and width all of an `lssvm()`: where they need others, fit them apart. The
+  One number of components serves all responses of a `pcr()`, one `gamma`
+  and width all of an `lssvm()`, and one set of options all of an `svr()`: where
+  they need others, fit them apart. The kernel settings that a
+  `gaussianProcess()` finds are each response's own. The
   fitted pipeline is that of one response with `responseNames` in place of
   `responseName`; of `pcr()` and `mlr()` it has the methods named above for
   `pls()` (`latentVariables()` with `scoreCoefficients` components × responses,
   and `latentDiagnostics()` and `modelContributions()`, which read the spectra
   alone), and what a model of one refuses is refused in the same words.
   Cross-validation, searches, nested validation, permutation tests and recipes
-  take all four. They need every reference (`whereReferences()`), as in
-  PATworks. `exportModel()` writes `pcr()`, `mlr()` and `lssvm()` of several too,
+  take all of them. They need every reference (`whereReferences()`), as in
+  PATworks. `exportModel()` writes `pcr()`, `mlr()`, `lssvm()` and `svr()` of several too,
   as one program with a number for each.
   PATworks decomposes the spectra once for all responses, here it is done for
-  each: three responses take three times as long in PCR, MLR and LS-SVM.
+  each: three responses take three times as long in all but `knnRegression()`.
   Checked, beside the comparison with one response, against NumPy written from
   the definitions (1e-12; coefficients of a linear LS-SVM 1e-11), and by
   PATworks' own tests with two responses: `NativeCooksDistanceTest`,
   `NativeMixturesTest`, and in `LSSVMTest` the leave-one-out residuals against
-  a fit without each row.
+  a fit without each row (`svrFitsOneModelPerResponse` and
+  `multipleResponsesGetTheirOwnHyperparameters` of the last two hold with the
+  comparison).
 - **Other models of all of them together.** `kernelPls()` and `locallyWeightedPls()` have components
   that serve every response, as `pls()` has, for relations that are curved:
 
@@ -8258,6 +8369,23 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   rows weighted by hand, SIMPLS with a projector made anew for each component; predictions 1e-10, dual
   coefficients 1e-8), by PATworks' `LocalKernelModelsTest`, `PLSVIPAlgorithmTest` and `AuditModelFixesTest`, and by a response given three times and
   another order of the responses.
+- **Robust PLS and N-PLS of all of them.** `robustPls()` searches spectra and
+  responses together, and `npls({ featureShape })` finds profiles that serve
+  every response:
+
+  ```js
+  const robust = await pw.pipeline(pw.selectRange({ start: 1100, end: 1400 }), pw.robustPls({ numComponents: 2 })).fit(complete.role("calibration"));
+  robust.outliers;                                            // outside for all responses together
+  await robust.sampleDiagnostics(complete, { response: "Fat" });
+  ```
+
+  Neither scales the responses, in PATworks neither, so the one with the largest
+  numbers leads. Both take part in cross-validation, searches, nested validation,
+  permutation tests, recipes, ensembles, intervals and corrections.
+  Checked against the NumPy versions of the whole algorithms with two responses
+  (robust PLS to 10⁻¹⁴, limit 10⁻⁹; N-PLS to 10⁻¹², refits in every fold
+  included) and PATworks' own tests with two (`NativeRobustModelsTest`,
+  `NativeNPLSTest`): `node tools/check_robust.mjs`, `node tools/check_multiway.mjs`.
 - **Steps that learn from all of them.** `osc()`, `oplsFilter()`,
   `directOrthogonalization()`, `eisc()`, `covSelSelector()`, `mcuveSelector()`
   and `foldPLSSelector()` learn from
@@ -8556,7 +8684,8 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
   on one response when it predicts such rows. The models `pls()`, `pcr()`,
-  `mlr()`, `lssvm()`, `knnRegression()`, `kernelPls()` and `locallyWeightedPls()`
+  `mlr()`, `lssvm()`, `svr()`, `gaussianProcess()`, `knnRegression()`,
+  `kernelPls()`, `locallyWeightedPls()`, `robustPls()` and `npls()`
   learn from several, and so do the steps, searches, averages, intervals and
   corrections named above. A fitted model of several
   is taken by
@@ -8566,17 +8695,20 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `challengeModel` (which look at one: `response`), the [figures](#figures),
   `pw.report` and the explanations
   (`pw.permutationImportance()` and its neighbours: say which with `response`), and a
-  `pls()` of several by `vipSelector` and `srSelector` too, one of `pls()`, `pcr()`, `mlr()` or `lssvm()` by `exportModel`, and `pls()`, `pcr()` and
-  `mlr()` by `limitOfDetection`. `fitCLS()` and
+  `pls()` of several by `vipSelector` and `srSelector` too, one of `pls()`, `pcr()`, `mlr()`, `lssvm()` or `svr()` by `exportModel`, and `pls()`, `pcr()` and
+  `mlr()` by `limitOfDetection`; `orthomax()` and `rotatedPredictor()` turn the
+  components of a `pls()` or `pcr()` of several. `fitCLS()` and
   `fitPACLS()` take the responses of a dataset as the concentrations of as many
   components, under their names (with `pureSpectra` in the order of that library:
   `data.response([...])` puts them so).
   All else says
-  `SEVERAL_RESPONSES` and what to write: `svr() works with one response so far,
-  and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
-  data.response("Moisture"). PATworks takes several.` Methods that take one
-  response in PATworks too (`huberPls`, `sport`, `predictorEnvelope`, `oplec`,
-  `carsSelector`, `recursivePLSSelector`) name no such limit. The page reads one
+  `SEVERAL_RESPONSES` and what to write: `huberPls() takes one response, and this
+  dataset has 3 ("Moisture", "Protein", "Fat"). Fit one model for each:
+  template.fit(data.response("Moisture")).` The models and steps that say so
+  (`huberPls`, `sport`, `predictorEnvelope`, `randomForestRegressor`,
+  `gradientBoostingRegressor`, `oplec`, `carsSelector`,
+  `recursivePLSSelector`) take one in PATworks too; a function that takes several
+  there adds that PATworks does. The page reads one
   response, and asks which. The readers of instrument files take one too
   (`{ y, responseName }`); join a table to what they give.
 - **Differences from PATworks.** Positions count from 0. The names must differ
@@ -10258,9 +10390,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
 ```
 
 - `splitConformal(template, options)` ports `SplitConformalRegressor`
-  around any `pls()`, `pcr()`, `mlr()`, `huberPls()`, `kernelPls()`,
-  `locallyWeightedPls()`, `lssvm()`, `sport()`, `cls()`, `pacls()` or
-  `knnRegression()` pipeline, or a `predictionEnsemble()` of them (its weights
+  around any pipeline that ends in a regression model, from `pls()` to
+  `gaussianProcess()`, or a `predictionEnsemble()` of them (its weights
   come from the training part alone). `fit(dataset)` holds out
   a random `calibrationFraction` (0.25) of the rows with PATworks'
   `makeSplits` hold-out (`round(fraction × rows)` rows of a `randperm` on
@@ -10821,8 +10952,21 @@ rows.filter((row) => row.beyond).map((row) => row.id);    // look at these; that
 
 PATworks' `PLSDA.diagnostics` is another thing: it gives scores, class values,
 the rebuilt spectra and Q, without limits. Scores are in `predict()`, Q is here;
-the class values are in `sampleDiagnostics()`, one class at a time, and the
-rebuilt spectra are not given.
+the class values are in `sampleDiagnostics()`, one class at a time, and
+`inverseTransform()` gives the rebuilt spectra.
+
+```js
+const { scores } = await fitted.transform(test);              // also in predict()
+await fitted.inverseTransform(scores);                        // { X, ... }: what the model sees of these spectra, after its steps
+const { xLoadings, yLoadings, coefficients, intercept, classes } = await fitted.latentVariables();
+```
+
+`coefficients` has a row for each class: a preprocessed spectrum times it, plus
+its `intercept`, is the value that the PLS predicts for that class, which
+PATworks calls `Coef`; the label goes by the distance of the scores and not by
+it. Weights, coefficients, intercepts and scores are those of PATworks' five
+cases to 2·10⁻¹⁰ (its tolerance), and all of them those of a `pls()` of the class
+indicators.
 
 Checked against PATworks' five PLS-DA cases of `models_reference.json`
 (IKPLS oracle; scores, centroids, probabilities and decisions agree to
@@ -12747,8 +12891,8 @@ identifiers. Indices and fold numbers are 0-based.
   PATworks) rather than sharing row-wise steps across folds; no
   `ReturnModels`.
 - **Influence and sample diagnostics** (`influence`, `sample_diagnostics`,
-  `latent_diagnostics`). The models are the port's: MLR and PCR with one
-  response (PATworks allows several), PLS with one or more, also in JavaScript, where
+  `latent_diagnostics`). The models are the port's: MLR, PCR
+  and PLS with one response or more, also in JavaScript, where
   each response has its own entry in `perResponse`; the
   `sampleDiagnostics` of PLS-DA and KernelPLS are ported (wave 8, see
   "Model completions"), and so are `sampleDiagnostics` and `latentDiagnostics`
@@ -13019,15 +13163,14 @@ identifiers. Indices and fold numbers are 0-based.
   one response each but for KernelPLS, LocallyWeightedPLS, LSSVM, MultiBlockRegressor and PredictionEnsemble, which take several as PATworks' do; no `NJobs`, `Metadata`, persistence or fitted
   templates, and no `score`/`diagnostics` methods but the ensemble's `score` and those of the
   multi-block model (`pw.evaluate` scores the predictions). SBC's `fit(noise)` takes no responses, so PATworks'
-  `NoiseCalibrationOnly` error cannot arise. SPORT's views take the
-  start module's plain preprocessing steps only (no selectors, orthogonal
-  filters or the steps of the baselines and smoothers section:
-  `patworks:regression:SpectralView`, naming the step), and as in PATworks
-  no filter along the samples (`dimension: 1`); di-PLS's `preprocessing`
-  refuses such a filter too, and a step that holds a fitted model
-  (`vipSelector`, `srSelector`), also in a branch, under the same id; the five pipeline
-  models take all of them before the model, each refitted per training
-  fold. MultiBlockRegressor
+  `NoiseCalibrationOnly` error cannot arise. SPORT's views and
+  di-PLS's `preprocessing` take every unfitted step, and as in PATworks
+  no filter along the samples (`dimension: 1`) and no step that holds a fitted model
+  (`vipSelector`, `srSelector`), also in a branch
+  (`patworks:regression:SpectralView`). PATworks' di-PLS gives a target without
+  metadata that of the source; here a step that reads groups then refuses the
+  target. The PLS model, the fitted steps and the PriorScoreCoefficients of
+  SPORT's views are not given. MultiBlockRegressor
   takes an object of named blocks (datasets or `{ X, ids }`) instead of
   `SpectralData` blocks and PATworks' `BlockSpec`, and predicts in the first
   block's order. PredictionEnsemble's `cvWeighting` folds are this port's
@@ -13096,13 +13239,16 @@ identifiers. Indices and fold numbers are 0-based.
   values that are all NaN are PATworks' missing responses.
 - **LSS** takes the designed set itself (`fit(design, { sampleIds,
   temperature })`: PATworks' X with SampleIDs, or Metadata.XExternal, which
-  give the same model) and temperatures per call; there is no
-  `TemperatureField`, and it is not a pipeline step. Labels sort as
+  give the same model) and temperatures per call; as a
+  pipeline step, with `temperatureField`, it is `pw.loadingSpaceStandardizationStep()`.
+  Labels sort as
   numbers or by code unit (MATLAB `unique`); the model does not depend on
   their order.
-- **Registration** needs a dataset with axis units (PATworks' `XAxisUnits`)
-  and is not a pipeline step; `register()` returns plain lists rather than a
-  struct of tables.
+- **Registration** needs a dataset with axis units (PATworks' `XAxisUnits`);
+  `register()` returns plain lists rather than a struct of tables. A pipeline
+  names every spectrum that a registration cannot align; PATworks stops at the
+  first. `interpolateAxisStep()` refuses new spectra in another unit, and a grid
+  beyond the spectra where nothing fills it.
 - **kernelTwoSampleTest's permutations** draw their subsets from MATLAB's
   `mt19937ar` stream with the given seed, by a partial Fisher–Yates shuffle
   (`j = i + floor(rand·(N − i))`, afresh per permutation, then sorted), not by
@@ -13154,7 +13300,7 @@ identifiers. Indices and fold numbers are 0-based.
   OPLSFilter, DO, EISC without `constituentSpectra`, OPLEC) is refused up
   front with `patworks:preprocessing:MissingResponse`, the error PATworks'
   first fit raises.
-- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression(), predictorEnvelope(), svr(), randomForestRegressor() and gradientBoostingRegressor() pipelines, and a predictionEnsemble() of them** (PATworks wraps any regressor). `GroupField` is `groups:
+- **splitConformal wraps any pipeline that ends in a regression model of the Library, and a predictionEnsemble() of them** (PATworks wraps any regressor). `GroupField` is `groups:
   true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
   estimators are not ported; `predict` returns the intervals with the point
   predictions (`predictInterval` is the same call; the point predictions
@@ -13456,12 +13602,12 @@ identifiers. Indices and fold numbers are 0-based.
   - `screenPLS` and `screenPLSDA` report no variables for a pipeline that
     computes features; PATworks reports all of them when the number of features
     happens to equal the number of variables.
-  - `pca()` with `missingX: "em"` is no step, as the steps around it take
-    complete spectra: `pcaImputerStep()` with the same number of components
-    before `pca()` fills the gaps the same way (scores 1e-6 apart on beer with
-    14 gaps). Composites are refused in the views of `sport()`, and steps of the
-    families from wave 12 on in their branches: the engine fits a composite in
-    one piece, and these steps between its pieces.
+  - `pca()` with `missingX: "em"` is no step. `pcaImputerStep()` with as many
+    components before a `pca()` gives the scores of the calibration spectra that
+    "em" gives; new spectra with gaps are filled first and scored then, so
+    their scores differ a little from those of "tsr" (`tools/check_impute.mjs`).
+    Steps of the families from wave 12 on are refused in the branches of a
+    composite: the engine fits it in one piece, and these steps between its pieces.
 - **screenPLSDA** takes the folds of `screenPLS` and stratified ones, or
   `splits`, and no `Metadata`, `NJobs`, inspector or plots. A step
   that learns from a numeric response stops the screen before the first fit, also
@@ -13488,9 +13634,9 @@ identifiers. Indices and fold numbers are 0-based.
     chosen algorithm to 2e-14 with 2 components and 1.4e-12 with 12
     (`tools/check_contract.mjs` holds the first to 1e-12). A selector
     step's `supportModel` takes algorithm 1 only.
-  - `pw.pca()` has no Solver "randomized": "auto" does the same work, the
-    leading components alone, with a bound on the error and an exact fall-back,
-    and without random numbers in the result. As a pipeline step it has no `missingX: "em"`. "covariance_eigh" takes the
+  - `pw.pca()` has no Solver "randomized", which finds the components nearly:
+    "auto" finds the leading ones exactly, without random numbers. As a pipeline
+    step it has no `missingX: "em"`. "covariance_eigh" takes the
     eigenvectors from the SVD of X'X/(n−1): eigenvalues at rounding level
     are their magnitudes where MATLAB clips negative rounding to 0 (only
     the noise variance and components beyond the rank see it).

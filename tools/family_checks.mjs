@@ -17,7 +17,9 @@
 // A dataset with several responses is tried too, by called() as well: what
 // learns none of them gives the same, what learns one says so (contract.js:
 // `responses`, 1 if not said), what learns all of them, as a step before pls(),
-// predicts all.
+// predicts all. There the second response is twice the first, and each is
+// predicted as alone; a model for which that holds with some settings only
+// (no random starts, no trimming) names them: model(..., { twice: { ... } }).
 //
 // Results are compared number for number (Object.is), not within a limit: a
 // refit in a fold, a grid search and a reopened recipe run the same code on the
@@ -93,7 +95,7 @@ export function familyChecks(pw, at = web) {
   const twoResponses = ({ y, responseName: _, responseUnit: __, ...rest }) => new pw.Dataset({ ...rest, Y: Float64Array.from({ length: 2 * y.length }, (_, k) => (1 + (k % 2)) * y[k >> 1]), responseNames: ["first", "second"] });
 
   /** What holds for a pipeline, given by `make(settings, own)`, `own` the step or model itself (by its factory if not said): used by model() and step(). */
-  async function pipelineHolds(name, make, { data, settings, classes, gaps }) {
+  async function pipelineHolds(name, make, { data, settings, classes, gaps, twice = settings[0] }) {
     const contract = await import(new URL("contract.js", at).href);
     const template = () => make(settings[0]);
     const asGiven = [data.X, data.y].map((list) => Float64Array.from(list));
@@ -158,10 +160,11 @@ export function familyChecks(pw, at = web) {
       several.dispose();
     } else if (!contract.responsesRefusal(contract.planOf(template(), "fit"), ["first", "second"])) {
       // The second is twice the first, so one model of both is that of the first.
-      const several = await template().fit(twoResponses(data));
+      const several = await make(twice).fit(twoResponses(data));
+      const alone = twice === settings[0] ? all : said(await (await make(twice).fit(data)).predict(data));
       const { values, cols } = await several.predict(twoResponses(data));
-      const size = Math.max(...all.map(Math.abs));
-      const off = values.length === 2 * data.rows && cols === 2 ? Math.max(...Array.from(values, (v, k) => Math.abs(v / (1 + (k % 2)) - all[k >> 1]))) / size : NaN;
+      const size = Math.max(...alone.map(Math.abs));
+      const off = values.length === 2 * data.rows && cols === 2 ? Math.max(...Array.from(values, (v, k) => Math.abs(v / (1 + (k % 2)) - alone[k >> 1]))) / size : NaN;
       check("two responses, one twice the other, are fitted together: each is predicted as alone (limit 1e-9)", off <= 1e-9, `${off}`);
       several.dispose();
     } else {
@@ -222,15 +225,15 @@ export function familyChecks(pw, at = web) {
     check("what the caller changes in its lists afterwards does not reach it", !loose.length, JSON.stringify(loose));
   }
 
-  /** A model at the end of a pipeline: `name` PATworks' name, `factory` its function, `settings` two or more that differ, the first the one looked at; `gaps: "taken"` where it takes missing values. */
-  async function model(name, factory, { data, settings, steps = () => [pw.snv()], gaps = "refused" }) {
+  /** A model at the end of a pipeline: `name` PATworks' name, `factory` its function, `settings` two or more that differ, the first the one looked at; `gaps: "taken"` where it takes missing values; `twice`: the settings with which a response and its double are predicted as alone, where the first are not. */
+  async function model(name, factory, { data, settings, steps = () => [pw.snv()], gaps = "refused", twice }) {
     console.log(`\n${name} as a pipeline model\n`);
     await optionsHold(name, factory, settings);
     const make = (s, own = factory(s)) => pw.pipeline(...steps(), own);
     const kind = pw.pipeline(factory(settings[0])).constructor.name;
     const asStep = await Promise.all([() => pw.resolveSteps([pw.snv(), factory(settings[0])]), () => pw.preprocess(data, [factory(settings[0])])].map(refusal));
     check("among preprocessing steps it is refused", asStep[0].startsWith("INVALID_STEP") && asStep[1].startsWith("INVALID_OPTION"), asStep.join(" / "));
-    return pipelineHolds(name, make, { data, settings, classes: /Classifier/.test(kind), gaps });
+    return pipelineHolds(name, make, { data, settings, classes: /Classifier/.test(kind), gaps, twice });
   }
 
   /** A step before a model (`before`, which decides the kind of the pipeline). What contract.js says that it learns is held too. */
@@ -277,8 +280,8 @@ export function familyChecks(pw, at = web) {
     return out;
   }
 
-  /** A function that is no model or step (`pw.tsne(dataset, options)`): `run(d)` calls it on the dataset `d`; `keeps` when its result is a fitted object, which holds the engine's. */
-  async function called(name, run, { data, keeps = false }) {
+  /** A function that is no model or step (`pw.tsne(dataset, options)`): `run(d)` calls it on the dataset `d`; `keeps` when its result is a fitted object, which holds the engine's; `several(result)` of one that takes several responses: whether that of "first" and "second" has both. */
+  async function called(name, run, { data, keeps = false, several }) {
     console.log(`\n${name}\n`);
     const text = (result) => JSON.stringify(result, (_, v) => (ArrayBuffer.isView(v) ? Array.from(v, (x) => (Number.isFinite(x) || typeof x !== "number" ? x : String(x))) : v));
     const copy = () => new pw.Dataset({ ...data, X: Float64Array.from(data.X), y: data.y && Float64Array.from(data.y), ids: data.ids.slice(), groups: data.groups?.slice(), classes: data.classes?.slice() });
@@ -300,7 +303,8 @@ export function familyChecks(pw, at = web) {
     const bare = (result) => JSON.stringify(JSON.parse(result), (key, v) => (["y", "responseName", "responseUnit", "Y", "responseNames", "responseUnits"].includes(key) ? undefined : v));
     const two = await Promise.resolve().then(() => run(twoResponses(data))).then(text, (error) => error);
     // (RESPONSE_MISMATCH: it takes one of them, and none has the name of the response that a model in the call predicts.)
-    check(`a dataset with several responses ${two?.code ? "is refused" : "gives the same"}`, ["SEVERAL_RESPONSES", "RESPONSE_MISMATCH"].includes(two?.code) || (typeof two === "string" && bare(two) === bare(first)), String(two?.message ?? two).slice(0, 200));
+    if (several) check("a dataset with several responses gives both", typeof two === "string" && several(JSON.parse(two)), String(two?.message ?? two).slice(0, 200));
+    else check(`a dataset with several responses ${two?.code ? "is refused" : "gives the same"}`, ["SEVERAL_RESPONSES", "RESPONSE_MISMATCH"].includes(two?.code) || (typeof two === "string" && bare(two) === bare(first)), String(two?.message ?? two).slice(0, 200));
     return JSON.parse(first);
   }
 

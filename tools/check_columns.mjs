@@ -3,7 +3,10 @@
 // the public API: pw.loadingSpaceStandardizationStep(), a correction by every
 // spectrum's own temperature, pw.metadataFunctionStep(), one by a function of
 // the user's and what is known of each sample, and pw.groupCenterStep() with a
-// groupField, the centre of each of the groups that a column names.
+// groupField, the centre of each of the groups that a column names. And its
+// steps that read the axis: pw.spectralRegistration(),
+// pw.piecewiseSpectralRegistration() and pw.interpolateAxisStep(), and what
+// domainInvariantPls() gives its steps of source and target.
 //
 //   node tools/check_columns.mjs
 //
@@ -827,7 +830,6 @@ console.log("\nWhat is advised, and only where it helps\n");
   const routes = {
     bootstrapPLS: (step) => pw.bootstrapPLS(pw.pipeline(step, pls2), grouped, { numBootstraps: 50 }),
     bootstrapPCA: (step) => pw.bootstrapPCA({ components: 2, steps: [step] }, grouped, { numBootstraps: 50 }),
-    domainInvariantPls: (step) => pw.domainInvariantPls({ preprocessing: [step] }).fit(grouped, later.withGroups("Instrument")),
     screenPLS: (step) => pw.screenPLS({ first: [step] }, [1, 2], grouped, { folds: 3 }),
     mccvOutlierMap: (step) => pw.mccvOutlierMap(pw.pipeline(step, pls2), grouped, { numResamples: 20 }),
     intervalPLSSearch: (step) => pw.intervalPLSSearch(grouped, { steps: [step], width: 10 }),
@@ -845,7 +847,7 @@ console.log("\nWhat is advised, and only where it helps\n");
       if (!(await byColumn).includes("GroupCenter") || (await byColumn).includes("withGroups()") !== runs) wrong.push(`${name}, ${mode}: ${await byColumn} / ${await byGroups}`);
     }
   }
-  check(`a route that refuses a groupField names withGroups() exactly where the step without it runs there (in ${ran} of 18 cases)`, !wrong.length && ran === 17, wrong.join("\n      "));
+  check(`a route that refuses a groupField names withGroups() exactly where the step without it runs there (in ${ran} of 16 cases)`, !wrong.length && ran === 16, wrong.join("\n      "));
 
   const id = (name) => `INVALID_OPTION patworks:adaptation:${name}`;
   const advice = "{ factor:";
@@ -871,6 +873,157 @@ console.log("\nWhat is advised, and only where it helps\n");
   const columns = (step) => (({ columns, rows }) => `${columns} ${rows.length}`)(declared(step));
   const says = [pw.loadingSpaceStandardizationStep({ temperatureField: "T" }), pw.metadataFunctionStep({ func: "addOffset", metadataFields: { offset: "Dark" } }), pw.groupCenterStep({ groupField: "Instrument" }), pw.groupCenterStep(), { op: "GroupCenter", metadatafield: "Lot" }].map(columns);
   check("web/contract.js says which columns a step reads, and that a GroupCenter with a groupField does not read the groups", says.join("|") === "T,SampleID 0|Dark 0|Instrument 0| 1|Lot 0", says.join("|"));
+}
+
+// ------------------------------------------------------ steps that read the axis
+
+// Two bands on a slope; every spectrum is moved along the axis, in the second half of it by twice as much.
+const nm = list(81, (j) => 1000 + 2.5 * j);
+const moved = (n, shift, seed) => {
+  const y = list(n, (i) => 5 + 3 * Math.sin(seed + 1.7 * i));
+  const X = Float64Array.from(list(n, (i) => nm.map((v) => y[i] * 0.1 * Math.exp(-(((v - 1060 - shift(i)) / 9) ** 2)) + (1 + 0.1 * Math.cos(seed + i)) * Math.exp(-(((v - 1140 - 2 * shift(i)) / 11) ** 2)) + 0.0004 * (v - 1000))).flat());
+  return new pw.Dataset({ name: "moved", axis: Float64Array.from(nm), axisName: "Wavelength", axisUnit: "nm", responseName: "Protein", responseUnit: "%", X, y: Float64Array.from(y), ids: list(n, (i) => `m${seed}-${i}`), roles: Array(n).fill("calibration"), sourceRows: list(n, (i) => i), source: {}, groups: list(n, (i) => "abc"[(i * 5) % 3]), groupName: "Batch" });
+};
+const drift = (i) => 1.6 * Math.sin(2.3 * i);
+const [bands, unseen] = [moved(24, drift, 1), moved(9, (i) => drift(i + 0.5), 2)];
+const pls1 = pw.pls({ components: 2 });
+const windows = { anchorWindows: [[1040, 1080], [1115, 1165]], maxShift: 5 };
+const unmoved = Array.from(moved(1, () => 0, 1).X);
+const grid = list(40, (j) => 1010 + 4.25 * j);
+
+await step("SpectralRegistration", pw.spectralRegistration, { data: bands, settings: [{ maxShift: 5 }, { maxShift: 3, reference: unmoved, searchPoints: 9, shiftTolerance: 1e-4 }], before: pls1 });
+await step("PiecewiseSpectralRegistration", pw.piecewiseSpectralRegistration, { data: bands, settings: [windows, { ...windows, reference: unmoved, polarity: ["max", "max"], minProminence: 0.01, anchorNames: ["protein", "water"] }], before: pls1 });
+await step("XAxisInterpolator", pw.interpolateAxisStep, { data: bands, settings: [{ commonXAxis: grid }, { commonXAxis: grid.slice().reverse(), method: "pchip" }, { commonXAxis: [...grid, 1300], method: "linear", right: null }], before: pls1 });
+
+console.log("\nThe steps that read the axis: as each alone, before the rest of the pipeline\n");
+{
+  const predicted = async (template, train, data) => {
+    const f = await template.fit(train);
+    const { values } = await f.predict(data);
+    f.dispose();
+    return values;
+  };
+  const alone = {
+    "spectralRegistration()": [pw.spectralRegistration({ maxShift: 5 }), async (train) => pw.spectralRegistration({ maxShift: 5 }).fit(train)],
+    "piecewiseSpectralRegistration()": [pw.piecewiseSpectralRegistration(windows), async (train) => pw.piecewiseSpectralRegistration(windows).fit(train)],
+    "interpolateAxisStep()": [pw.interpolateAxisStep({ commonXAxis: grid }), async () => ({ transform: async (d) => pw.interpolateAxis(d, { commonXAxis: grid }) })],
+  };
+  for (const [name, [made, fit]] of Object.entries(alone)) {
+    const template = pw.pipeline(made, pw.snv(), pls1);
+    const byHand = async (train, data) => {
+      const own = await fit(train);
+      return predicted(pw.pipeline(pw.snv(), pls1), await own.transform(train), await own.transform(data));
+    };
+    check(`${name}: fit() and predict() are those of the rest on what it gives alone, bit for bit`, same(await predicted(template, bands, unseen), await byHand(bands, unseen)));
+    const cv = await pw.crossValidate(template, bands, { folds: 4 });
+    let wrong = 0;
+    for (let k = 0; k < 4; k++) {
+      const [train, held] = [(f) => f !== k, (f) => f === k].map((of) => bands.take([...bands.ids.keys()].filter((i) => of(cv.foldIds[i]))));
+      const values = await byHand(train, held);
+      held.ids.forEach((id, i) => (wrong += !Object.is(values[i], cv.predictions.values[bands.ids.indexOf(id)])));
+    }
+    check("... and in every fold of crossValidate(), fitted to its training rows", wrong === 0, `${wrong} rows differ`);
+    const rows = await pw.pipeline(made, pls1).fit(bands);
+    check("... and one new spectrum alone is predicted as among others", Object.is((await rows.predict(unseen.take([4]))).values[0], (await rows.predict(unseen)).values[4]));
+    rows.dispose();
+  }
+  const aligned = await pw.pipeline(pw.piecewiseSpectralRegistration(windows), pls1).fit(bands);
+  const { baselineScore, meanImportance } = await pw.permutationImportance(aligned, bands, { variableGroups: [list(41, (j) => j), list(40, (j) => 41 + j)], numRepeats: 2 }); // (each band in one group)
+  const rmse = Math.sqrt((await aligned.predict(bands)).values.reduce((t, v, i) => t + (v - bands.y[i]) ** 2, 0) / 24);
+  check("permutationImportance() explains a model behind a registration: the band of the protein counts more", Math.abs(Math.abs(baselineScore) - rmse) < 1e-12 && meanImportance[0] > meanImportance[1], JSON.stringify([baselineScore, rmse, Array.from(meanImportance)]));
+  aligned.dispose();
+  const train = bands.take(list(15, (i) => i));
+  const f = await pw.pipeline(pw.spectralRegistration({ maxShift: 5 }), pls1).fit(train);
+  const [learned] = f.stepDetails;
+  const mean = nm.map((_, j) => list(15, (i) => bands.X[i * 81 + j]).reduce((t, v) => t + v, 0) / 15);
+  within("the reference is the mean of the rows it is fitted on", apart(learned.referenceSpectrum, mean), 1e-15);
+  check("the columns that are left are those of the axis less maxShift at each end", same(Array.from(f.outputAxis), nm.filter((v) => v >= 1005 && v <= 1195)) && same(f.keptColumns, list(77, (j) => j + 2)), `${f.outputAxis.length}`);
+  // What it is for: the bands moved, the content did not.
+  const plain = pw.pipeline(pw.snv(), pls1);
+  const errors = await Promise.all([pw.pipeline(pw.piecewiseSpectralRegistration(windows), pw.snv(), pls1), plain].map(async (t) => (await pw.crossValidate(t, bands, { folds: 4 })).rmse));
+  check(`the bands put back in their places are predicted better (${errors.map((v) => v.toPrecision(3)).join(" against ")})`, errors[0] < errors[1]);
+  f.dispose();
+}
+
+console.log("\ninterpolateAxisStep(): spectra on another axis (acceptsAnyInputWidth, AppVariableSelectionTest)\n");
+{
+  const other = pw.interpolateAxis(unseen, { commonXAxis: list(120, (j) => 1195 - 1.6 * j) }); // of an instrument that counts down
+  const linear = { commonXAxis: grid, method: "linear" };
+  const fitted = await pw.pipeline(pw.interpolateAxisStep(linear), pw.snv(), pls1).fit(bands);
+  const hand = await pw.pipeline(pw.snv(), pls1).fit(pw.interpolateAxis(bands, linear));
+  check("as the first step it takes new spectra of any width, on their own axis", same((await fitted.predict(other)).values, (await hand.predict(pw.interpolateAxis(other, linear))).values));
+  check("the model stands on the grid, its variables called x_ and the value", same(fitted.outputAxis, grid) && fitted.features[1].name === "x_1014.25" && fitted.features[1].axis === 1014.25 && fitted.keptColumns === null, JSON.stringify(fitted.features[1]));
+  const { rows } = await fitted.diagnostics(other);
+  const own = await hand.diagnostics(pw.interpolateAxis(other, linear));
+  check("diagnostics() takes them too", rows.length === 9 && rows.every((row, i) => Object.is(row.t2, own.rows[i].t2) && Object.is(row.q, own.rows[i].q)), JSON.stringify(rows[0]));
+  const steps = await pw.fitSteps([pw.interpolateAxisStep(linear), pw.snv()], bands);
+  const out = await steps.transform(other);
+  check("fitSteps() gives spectra on the grid, in the unit of the data", same(Array.from(out.axis), grid) && out.axisUnit === "nm" && out.axisName === "Wavelength");
+  // By the definition: a straight line between the two channels beside each value of the grid.
+  const straight = grid.map((v) => {
+    const j = nm.findLastIndex((a) => a <= v);
+    const [a, b] = [bands.X[j], bands.X[j + 1] ?? 0];
+    return a + ((b - a) * (v - nm[j])) / 2.5;
+  });
+  const bare = await (await pw.fitSteps([pw.interpolateAxisStep(linear)], bands)).transform(bands);
+  within('method: "linear" is the straight line between two channels', apart(Array.from(bare.X.subarray(0, 40)), straight), 1e-14);
+  await refuses("behind another step the axis is the model's own", async () => (await pw.pipeline(pw.snv(), pw.interpolateAxisStep(linear), pls1).fit(bands)).predict(other), "AXIS_MISMATCH");
+  await refuses("spectra in another unit", () => fitted.predict(new pw.Dataset({ ...other, axisUnit: "cm-1" })), "AXIS_MISMATCH", "nm", "cm-1");
+  await refuses("spectra that end before the grid does", () => fitted.predict(unseen.window(1000, 1150)), "NON_FINITE_OUTPUT", "above 1150 nm", "right: null");
+  await refuses("a grid beyond the calibration spectra", () => pw.pipeline(pw.interpolateAxisStep({ commonXAxis: [990, 1000, 1010] }), pls1).fit(bands), "NON_FINITE_OUTPUT", "1 of the 3 values", "left: null");
+  await refuses("behind pca(), whose scores stand at no wavelength", () => pw.pipeline(pw.pca(), pw.interpolateAxisStep(linear), pls1).fit(bands), "INVALID_AXIS patworks:adaptation:MissingAxis", "computed by PCA");
+  for (const commonXAxis of [[1], [1, 2, 2], [1, 3, 2], [], null, ["1", "2"], [1, NaN]]) await refuses(`commonXAxis ${JSON.stringify(commonXAxis)}`, async () => pw.interpolateAxisStep({ commonXAxis }), "INVALID_AXIS patworks:adaptation:InvalidAxis");
+  await refuses("a fill that is no number", async () => pw.interpolateAxisStep({ ...linear, left: "0" }), "INVALID_OPTION patworks:adaptation:InvalidFill");
+  await refuses("exportModel", () => pw.exportModel(fitted), "UNSUPPORTED_EXPORT", "XAxisInterpolator");
+  for (const f of [fitted, hand, steps]) f.dispose();
+}
+
+console.log("\nRegistration: what is refused\n");
+{
+  const flat = new pw.Dataset({ ...unseen, X: unseen.X.map((v, k) => ([2, 5].includes(Math.floor(k / 81)) ? 1 : v)) });
+  const noUnit = new pw.Dataset({ ...bands, axisUnit: "" });
+  for (const [name, made, code, id] of [["spectralRegistration()", pw.spectralRegistration({ maxShift: 5 }), "FLAT_SPECTRUM", "NoSpectralStructure"], ["piecewiseSpectralRegistration()", pw.piecewiseSpectralRegistration(windows), "UNRESOLVED_ANCHOR", "UnresolvedAnchor"]]) {
+    const f = await pw.pipeline(made, pls1).fit(bands);
+    await refuses(`${name}: every spectrum it cannot align is named`, () => f.predict(flat), `${code} patworks:adaptation:${id}`, "m2-2", "m2-5");
+    const { values, failed } = await f.predict(flat, { onError: "row" });
+    const whole = (await f.predict(unseen)).values;
+    check('... with onError: "row" the others are predicted as ever', failed.map((e) => e.id).join() === "m2-2,m2-5" && values.every((v, i) => ([2, 5].includes(i) ? Number.isNaN(v) : Object.is(v, whole[i]))), JSON.stringify(failed));
+    await refuses("... spectra in another unit", () => f.predict(new pw.Dataset({ ...unseen, axisUnit: "um" })), "AXIS_MISMATCH patworks:adaptation:RegistrationUnits");
+    await refuses("... an axis without a unit", () => pw.pipeline(made, pls1).fit(noUnit), "AXIS_MISMATCH patworks:adaptation:RegistrationUnits");
+    await refuses("... behind pca()", () => pw.pipeline(pw.pca(), made, pls1).fit(bands), "AXIS_MISMATCH patworks:adaptation:RegistrationAxis", "computed by PCA");
+    const own = await made.fit(bands);
+    for (const [where, run] of [
+      ["in a pipeline", async () => pw.pipeline(own, pls1)],
+      ["in fitSteps()", () => pw.fitSteps([pw.snv(), own], bands)],
+      ["in a view of sport(), when it is made", async () => pw.sport({ views: [[], [own]] })],
+      ["in domainInvariantPls(), when it is made", async () => pw.domainInvariantPls({ preprocessing: [own] })],
+    ]) await refuses(`... one that is fitted already, ${where}`, run, "UNSUPPORTED_PIPELINE", "it is fitted already", "without fit()");
+    check("... which keeps its options, and the step its fit()", JSON.stringify(own.options) === JSON.stringify(made.options) && !Object.keys(made).includes("fit"));
+    await refuses("... exportModel", () => pw.exportModel(f), "UNSUPPORTED_EXPORT", "Registration");
+    f.dispose();
+    own.dispose();
+  }
+}
+
+console.log("\ndomainInvariantPls(): its steps know the rows of source and target (Metadata and TargetMetadata of DomainInvariantPLS.m)\n");
+{
+  const target = new pw.Dataset({ ...unseen, y: new Float64Array(9).fill(NaN), groups: unseen.groups.slice().reverse() });
+  const centred = pw.domainInvariantPls({ components: 2, preprocessing: [pw.snv(), pw.groupCenterStep()] });
+  const f = await centred.fit(bands, target);
+  const apartFrom = await pw.fitSteps([pw.snv(), pw.groupCenterStep()], bands);
+  const byHand = await pw.domainInvariantPls({ components: 2 }).fit(await apartFrom.transform(bands), await apartFrom.transform(target));
+  check("groupCenterStep() in mode within: every row by the mean of its own batch, in both", same((await f.predict(target)).values, (await byHand.predict(await apartFrom.transform(target))).values));
+  const mixed = await centred.fit(bands, new pw.Dataset({ ...target, groups: unseen.groups }));
+  check("... other batches of the target give another model", !same((await mixed.predict(target)).values, (await f.predict(target)).values));
+  const none = (d) => new pw.Dataset({ ...d, groups: null });
+  await refuses("a target without batches is refused, and named", () => centred.fit(bands, none(target)), "INVALID_STEP", "The target spectra: ", "MissingGroupLabels");
+  await refuses("a source without them", () => centred.fit(none(bands), target), "INVALID_STEP", "MissingGroupLabels");
+  await refuses("new spectra without them", () => f.predict(none(unseen)), "INVALID_STEP", "MissingGroupLabels");
+  await refuses("a batch of the target that the source does not have", () => centred.fit(bands, new pw.Dataset({ ...target, groups: target.groups.map((g, i) => (i ? g : "new")) })), "INVALID_STEP patworks:preprocessing:UnseenGroup", "m2-0", "unseenGroup");
+  const column = (d) => none(d).withSamples([{ name: "Line", values: d.groups.slice() }]);
+  const byColumn = await pw.domainInvariantPls({ components: 2, preprocessing: [pw.snv(), pw.groupCenterStep({ groupField: "Line" })] }).fit(column(bands), column(target));
+  check("a groupField reads the column of each of the two", same((await byColumn.predict(column(target))).values, (await f.predict(target)).values));
+  for (const m of [f, byHand, mixed, byColumn, apartFrom]) m.dispose();
 }
 
 finish();

@@ -922,6 +922,48 @@ check("CCA canonical correlations", worstDifference(fitted.cca.details.canonical
   track("reference registration", Math.max(dp, dq));
   pr.dispose();
 }
+// Steps that the engine's own loops do not take, before a model with components: the cross-validation has its curve.
+{
+  const data = beer.window(1100, 1800).role("calibration");
+  const folds = { method: "venetian", folds: 5 };
+  const same = (a, b) => a.length === b.length && Array.from(a).every((v, i) => Object.is(v, b[i]));
+  const lowest = (values) => values.indexOf(Math.min(...values)) + 1;
+  const rmse = (values) => Math.sqrt(Array.from(values, (v, i) => (v - data.y[i]) ** 2).reduce((a, b) => a + b) / data.rows);
+  for (const [name, step, model = pw.pls] of [
+    ["spectralRegistration(), pls()", pw.spectralRegistration({ maxShift: 6 })],
+    ["spectralRegistration(), pcr()", pw.spectralRegistration({ maxShift: 6 }), pw.pcr],
+    ["interpolateAxisStep(), pls()", pw.interpolateAxisStep({ commonXAxis: [1200, 1300, 1400, 1500, 1600] })],
+    ["robustPca(), pls()", pw.robustPca({ numComponents: 4 })],
+    ["sparsePca(), pcr()", pw.sparsePca({ numComponents: 4 }), pw.pcr],
+  ]) {
+    const cv = await pw.crossValidate(pw.pipeline(step, model({ components: 3 })), data, folds);
+    // By hand: a fit with each count in every fold, and on all rows.
+    const byHand = [];
+    const fits = [];
+    for (let components = 1; components <= 3; components++) {
+      const template = pw.pipeline(step, model({ components }));
+      const held = new Float64Array(data.rows);
+      for (let k = 0; k < 5; k++) {
+        const rows = (own) => data.select(data.ids.filter((_, i) => (cv.foldIds[i] === k) === own));
+        const fitted = await template.fit(rows(false));
+        const { ids, values } = await fitted.predict(rows(true));
+        ids.forEach((id, j) => (held[data.ids.indexOf(id)] = values[j]));
+        fitted.dispose();
+      }
+      byHand.push(held);
+      const fitted = await template.fit(data);
+      fits.push(rmse((await fitted.predict(data)).values));
+      fitted.dispose();
+    }
+    check(`${name}: crossValidate() has the predictions with every count, bit for bit those of a fit with it`, cv.outOfFold?.length === 3 && cv.outOfFold.every((values, a) => same(values, byHand[a])) && same(cv.predictions.values, byHand[2]));
+    check("... rmsecv, rmsec and bestComponents of them, and rmse as before", cv.rmsecv !== null && same(cv.rmsecv, byHand.map(rmse)) && same(cv.rmsec, fits) && cv.bestComponents === lowest(byHand.map(rmse)) && cv.rmse === rmse(byHand[2]));
+    check("... and no note that a curve is missing", !("curveNote" in cv), String(cv.curveNote));
+  }
+  const template = pw.pipeline(pw.spectralRegistration({ maxShift: 6 }), pw.pls({ components: 3 }));
+  const scored = await pw.crossValidate(template, data, { ...folds, scoring: "mae" });
+  const maes = scored.outOfFold?.map((values) => Array.from(values, (v, i) => Math.abs(v - data.y[i])).reduce((a, b) => a + b) / data.rows);
+  check("... another scoring has its value for every count, and chooses by them", worstDifference(scored.scores ?? [], maes ?? [0], 1e-13) !== Infinity && scored.bestComponents === lowest(maes));
+}
 // Variogram
 {
   const V = reference.variogram;

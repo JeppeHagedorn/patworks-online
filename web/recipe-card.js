@@ -186,6 +186,8 @@ export function recipeOf(r, name, here, host) {
   const kind = kindOf(model.op);
   if (!kind) outside(`Its model is ${model.op}, which this page cannot fit.`);
   if (model.missingY === "omit") refuse("RECIPE_RESPONSES", 'It leaves out the samples without a reference value (missingY: "omit"), which this page does not show yet.');
+  const unitless = here.axisUnit?.trim() ? undefined : [...steps, ...(model.views ?? []).flat()].find((step) => declared(step).unit);
+  if (unitless) outside(`${unitless.op} needs the unit of the axis, and ${here.name} does not say it.`);
   const { refusal } = contractOf(r.template, "crossValidate");
   if (refusal) outside(plainWords(refusal));
   if (String(model.missingX ?? "error").toLowerCase() === "em") outside(`${nameOf(model.op)} with missing values (em) gives no curve over the number of components, which the page shows.`);
@@ -195,6 +197,11 @@ export function recipeOf(r, name, here, host) {
     if (does.mixesRows) outside(`${named} works across the samples, so what it makes of one depends on the others. The page has no such step.`);
     if (does.rows.length && !here.groups) outside(`${named} needs the batch of every sample, and ${here.name} has no batches here. They can be set under ${placeOf("Cross-validation")}.`);
     if (does.columns.length) outside(`${named} reads ${host.listed(does.columns.map((name) => `“${short(name, 40)}”`))} of every sample, and the page gives the steps of a recipe the spectra and the batches, no other column of the file.${step.op === "GroupCenter" ? " Written without groupField, it reads the batches." : ""}`);
+  }
+  // (The page follows the batches to the steps before the model, not into it.)
+  for (const [k, step] of (model.views ?? []).entries()) {
+    const reader = [step].flat().find((s) => ((does) => does.rows.length || does.columns.length)(declared(s)));
+    if (reader) outside(`View ${k + 1} of ${nameOf(model.op)} has ${reader.op}, which needs more of every sample than its spectrum. The page gives the views the spectra alone; a script can fit it.`);
   }
   let why = "";
   try {

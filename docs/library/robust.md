@@ -54,7 +54,7 @@ print(`robust PCA: ${always.length} of ${cal.rows} samples outside with each of 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | numComponents | Components of the model, at most half the number of samples | components | as many as PLS needs |
-| robustComponents | Directions of spectra and response together in which the samples that agree are searched, at least numComponents. Left out: 10, or numComponents + 1 if that is more, but at most as many as the data have and half the number of samples. They are searched together, so another unit of the reference values (% or fraction) puts other samples outside | components | leave it out |
+| robustComponents | Directions of spectra and response together in which the samples that agree are searched, at least numComponents. Left out: 10, or numComponents plus the number of responses if that is more, but at most as many as the data have and half the number of samples. They are searched together, so another unit of the reference values (% or fraction) puts other samples outside, and of several responses the one with the largest numbers weighs most | components | leave it out |
 | alpha | Share of the samples the model rests on, 0.5 to 1. It holds when at most the rest is bad; at 1 nothing is left out and it is PLS | | 0.75; 0.5 when much may be bad |
 | confidence | Level of the limits of the distances: of good, normally distributed samples about 1 - confidence exceed each | | 0.975 |
 | numTrials | Random directions that are looked at, each through two samples, and random starts of the search. From n (n - 1) / 2 of them on, every pair of samples is used, and the seed changes little. At most a million | | 250; more when seeds disagree |

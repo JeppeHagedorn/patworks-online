@@ -30,7 +30,7 @@ const LINES = { usual: 200, most: 1000 };
 const POINTS = { most: 20000, named: 12 };
 
 /** `needs`: what they take from patworks.js. */
-export function functions({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions: onlyThese, pcr, pipeline, placeOf, predictionMetrics, preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
+export function functions({ Dataset, PatworksError, applySteps, engineCall, fitPreprocessing, fitSteps, formatG, makeSplits, modelInput, onlyOptions: onlyThese, pipeline, placeOf, predictionMetrics, preparedRows, residualControlChart, resolveSteps, sameAxis, scoreEllipse, shown, splitDesign, stable }) {
   /** An error with PATworks' identifier at its end, as the engine gives them. */
   const refuse = (code, message, id) => new PatworksError(code, `${message}${id ? ` (${id})` : ""}`);
 
@@ -463,7 +463,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    * loadings and weights (variables x components, flat by row; undefined where
    * it has none), of: what gives the scores of a dataset, unscaled as the
    * calibration's are }. `turned`: also of the models that have loadings and
-   * no limits here, rotated, sparse and robust ones.
+   * no figure of their scores here, rotated, sparse and robust ones.
    */
   async function latentOf(name, model, { turned = false, what = "scores", id = "patworks:plot:NoScores" } = {}) {
     if (typeof model?.then === "function") throw refuse("INVALID_OPTION", `The model given to ${name} is a promise: write await before the call that makes it.`, id);
@@ -5484,28 +5484,6 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     return { ...found, rows };
   }
 
-  /**
-   * The pcr() whose first part is a fitted pw.pca(): it has the limits, which
-   * a PCA alone cannot give, as it does not keep the spectra it was fitted on.
-   * They are looked for by their ids in each of `given`, and must be the same.
-   */
-  async function pcrOf(name, model, given) {
-    if (model.numMissing) throw refuse("UNSUPPORTED_MODEL", `${name} has no limits for a PCA that was fitted on spectra with gaps.`, "patworks:plot:UnsupportedModel");
-    const strongest = Math.sqrt(rangeOf(model.explainedVariance)[1]);
-    const components = model.explainedVariance.filter((v) => Math.sqrt(v) > 1e-12 * strongest).length;
-    if (!components) throw refuse("UNSUPPORTED_MODEL", `${name}: the spectra that this PCA was fitted on are all the same, and have no limits.`, "patworks:plot:UnsupportedModel");
-    for (const data of given) {
-      const rows = data && placesOfFit(model, data);
-      if (!rows) continue;
-      const { axis, axisUnit, X, ids } = data.take(rows);
-      const twin = await pipeline(pcr({ components })).fit(new Dataset({ name: "", axis, axisUnit, X, ids, y: Float64Array.from(rows.keys()), roles: ids.map(() => "calibration") }));
-      const { explainedVarianceRatio: ratio } = await twin.latentVariables();
-      const alike = (a, b) => a.length <= b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1e-9 * Math.max(...rangeOf(a).map(Math.abs)));
-      if (alike(twin.xMean, model.mean) && alike(Float64Array.from(ratio), model.explainedVarianceRatio)) return twin;
-    }
-    throw refuse("NOT_CALIBRATION", `The limits of ${name} come from the samples that the PCA was fitted on, and pw.pca() does not keep them: give data that has them (${someOf(model.trainIds, 3)}), unchanged, or give them as calibration where that is an option.`, "patworks:plot:LimitReference");
-  }
-
   const Q_LIMITS = { "jackson-mudholkar": "q", "chi-square": "qChiSquare", percentile: "qPercentile" };
   /**
    * Hotelling T2 and Q of every sample, and one limit of each for all of them:
@@ -5520,14 +5498,14 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     if (!dataset.rows) throw refuse("EMPTY", `${name} needs at least one sample; this dataset has none.`, "patworks:plot:Data");
     const own = `the ${model?.trainIds?.length} samples that the model was fitted on`;
     if (!isPca(model) && !(["pls1", "pcr", "plsda"].includes(model?.modelType) && typeof model.diagnostics === "function")) throw refuse("UNSUPPORTED_MODEL", `${name} needs Hotelling T² and Q with their limits, which pls(), pcr(), plsda() and pw.pca() have: ${whatIs(model)}.`, "patworks:plot:UnsupportedModel");
-    const fitted = isPca(model) ? await pcrOf(name, model, [other, dataset]) : model;
-    const { rows, limits, components, warnings = [] } = await fitted.diagnostics(dataset, { confidence });
+    if (isPca(model) && !model.explainedVariance.some((v) => v > 0)) throw refuse("UNSUPPORTED_MODEL", `${name}: the spectra that this PCA was fitted on are all the same, and have no limits.`, "patworks:plot:UnsupportedModel");
+    const { rows, limits, components, warnings = [] } = await model.diagnostics(dataset, { confidence, ...(isPca(model) && { calibration: other }) });
     let q = limits[Q_LIMITS[qLimitMethod]];
     // (What a limit that does not exist means is said below; no figure shows DModX.)
     const notes = warnings.filter((text) => !/UndefinedDecision/.test(text));
-    if (other) {
-      const X = modelInput(fitted, other, `calibration of ${name}`);
-      ({ limits: { [Q_LIMITS[qLimitMethod]]: q } } = engineCall("DIAGNOSTICS_FAILED", () => outlierStatistics(fitted.model, X, other.rows, new Float64Array(0), 0, confidence)));
+    if (other && !isPca(model)) {
+      const X = modelInput(model, other, `calibration of ${name}`);
+      ({ limits: { [Q_LIMITS[qLimitMethod]]: q } } = engineCall("DIAGNOSTICS_FAILED", () => outlierStatistics(model.model, X, other.rows, new Float64Array(0), 0, confidence)));
     }
     if (!Number.isFinite(q)) notes.push(`Q has no limit: the model describes the ${other ? "samples given as calibration" : "samples it was fitted on"} completely, and leaves nothing to compare with.`);
     if (!Number.isFinite(limits.t2)) notes.push("T² has no limit: the model has as many components as it was fitted on samples.");
@@ -5751,8 +5729,7 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
    * `components`: a number of them, the model's unless said; nothing is fitted
    * again. The limits are the `confidence` percentiles of the samples that the
    * model was fitted on: a description of these, not a limit for new ones.
-   * `model`: a fitted pls(), pcr(), robustPls(), pw.pca() or pw.robustPca(); a
-   * PCA needs the samples it was fitted on among the data.
+   * `model`: a fitted pls(), pcr(), robustPls(), pw.pca() or pw.robustPca().
    */
   async function latentDiagnostics(model, data, options) {
     const name = "plots.latentDiagnostics()";
@@ -5765,10 +5742,9 @@ export function functions({ Dataset, PatworksError, applySteps, engineCall, fitP
     mustBeFitted(name, model, "patworks:diagnostics:InvalidModel");
     if (!isPca(model) && (typeof model?.latentDiagnostics !== "function" || model.modelType === "mlr")) throw refuse("UNSUPPORTED_MODEL", `${name} takes a fitted pls(), pcr(), robustPls(), pw.pca() or pw.robustPca(): ${whatIs(model)}.`, "patworks:diagnostics:InvalidModel");
     if (!dataset.rows) throw refuse("EMPTY", `${name} needs at least one sample; this dataset has none.`, "patworks:plot:Data");
-    const source = isPca(model) ? await pcrOf(name, model, [dataset]) : model;
-    const asked = async (which) => source.latentDiagnostics(undefined, { test: dataset, confidence, ...(which && { components: which }) });
+    const asked = async (which) => model.latentDiagnostics(undefined, { test: dataset, confidence, ...(which && { components: which }) });
     const path = await asked();
-    const most = isPca(model) ? source.components : model.components ?? model.numComponents ?? model.details?.numComponentsFitted;
+    const most = isPca(model) ? model.numComponentsFitted : model.components ?? model.numComponents ?? model.details?.numComponentsFitted;
     if (components > most) throw refuse("INVALID_OPTION", `The model has ${most} components; ${name} was asked for ${components}.`, "patworks:plotting:DiagnosticComponent");
     let k = components === undefined ? path.components.length - 1 : path.components.indexOf(components);
     if (k < 0) {

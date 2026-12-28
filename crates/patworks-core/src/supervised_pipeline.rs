@@ -1597,12 +1597,15 @@ impl FittedChain {
     }
 
     /// A chain that ends in a PCA as the steps before it, for `transform` and
-    /// `portable_stages` alone (what the outputs are is that of the whole), and
-    /// the PCA: an exported program has it as its model.
+    /// `portable_stages` alone, with the columns that reach the PCA as its
+    /// layout, and the PCA: an exported program has it as its model.
     pub fn split_scores(&self) -> Option<(FittedChain, crate::pca_model::PcaModel)> {
         let mut before = self.clone();
         match before.items.pop() {
-            Some(FittedItem::Pca(model)) => Some((before, *model)),
+            Some(FittedItem::Pca(model)) => {
+                before.layout = before.before.pop()?;
+                Some((before, *model))
+            }
             _ => None,
         }
     }

@@ -14,7 +14,7 @@
 //! pass). Neighbour sets must be identical.
 
 use patworks_core::json::Value;
-use patworks_core::pipeline::Preprocessing;
+use patworks_core::pipeline::{FittedPreprocessing, Preprocessing};
 use patworks_core::regressors::di_pls::DiPls;
 use patworks_core::regressors::huber_pls::{HuberPls, HuberPlsOptions};
 use patworks_core::regressors::kernel::KernelKind;
@@ -22,8 +22,8 @@ use patworks_core::regressors::kernel_pls::{KernelPls, KernelPlsOptions};
 use patworks_core::regressors::lssvm::{Lssvm, LssvmOptions};
 use patworks_core::regressors::lw_pls::{DistanceSpace, LwPls, LwPlsOptions};
 use patworks_core::regressors::sbc::{Sbc, SbcOptions};
-use patworks_core::regressors::sport::Sport;
-use patworks_core::Mat;
+use patworks_core::regressors::sport::{Sport, SportFit};
+use patworks_core::{Error, Mat};
 
 fn load(path: &str) -> Value {
     let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
@@ -286,12 +286,62 @@ fn di_pls_matches_full_space_solution() {
     }
 }
 
+/// SPORT with the preprocessing of its views, which the caller fits and applies.
+struct Viewed {
+    model: Sport,
+    fitted: Vec<Option<FittedPreprocessing>>,
+}
+
+impl Viewed {
+    fn fit(
+        x: &Mat,
+        y: &[f64],
+        views: &[Option<Preprocessing>],
+        counts: &[usize],
+    ) -> Result<Viewed, Error> {
+        let mut fit = SportFit::new(y, counts, views.len())?;
+        let mut fitted = Vec::new();
+        for view in views {
+            if !fit.wants() {
+                fitted.push(None);
+                continue;
+            }
+            let (steps, block) = match view {
+                Some(steps) => {
+                    let (f, b) = steps.fit_transform(x, None)?;
+                    (Some(f), b)
+                }
+                None => (None, x.clone()),
+            };
+            fit.add(block)?;
+            fitted.push(steps);
+        }
+        Ok(Viewed {
+            model: fit.finish(),
+            fitted,
+        })
+    }
+
+    fn predict(&self, x: &Mat) -> Result<(Vec<f64>, Mat), Error> {
+        let mut blocks = Vec::new();
+        for (view, fitted) in self.model.views.iter().zip(&self.fitted) {
+            if view.is_some() {
+                blocks.extend(match fitted {
+                    Some(f) => f.transform(x)?.data,
+                    None => x.data.clone(),
+                });
+            }
+        }
+        self.model.predict(&blocks, x.rows)
+    }
+}
+
 #[test]
 fn sport_matches_sequential_nipals() {
     let (b, r) = (beer(), reference());
     let case = get(&r, "sport");
     let snv = Preprocessing::from_json(&Value::parse(r#"[{"step":"SNV"}]"#).unwrap()).unwrap();
-    let m = Sport::fit(&b.x, &b.y, &[None, Some(snv)], &[2, 2], None).unwrap();
+    let m = Viewed::fit(&b.x, &b.y, &[None, Some(snv)], &[2, 2]).unwrap();
     let (pred, parts) = m.predict(&b.xt).unwrap();
     check(
         "predictions",
