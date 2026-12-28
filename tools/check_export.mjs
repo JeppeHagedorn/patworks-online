@@ -927,6 +927,12 @@ console.log("Steps whose numbers come from fitting them again");
     ["SIMCADerivative", [pw.simcaDerivative()]],
     ["PSplineSmoother", [pw.psplineSmoother()]],
     ["SplineBaseline", [pw.splineBaseline({ indices: [0, 200, 480, 925] })], ["a flat scan", "a parabola"]],
+    ["MedianFilter", [pw.medianFilter({ window: 7 })]],
+    ["HampelFilter", [pw.hampel({ window: 7 })]],
+    ["TopHatBaseline", [pw.topHatBaseline({ smoothBaseline: true })], ["a flat scan"]],
+    ["SNIPBaseline", [pw.snipBaseline({ maxHalfWidth: 60 })]],
+    ["SNIPBaseline by logarithms", [pw.snipBaseline({ maxHalfWidth: 60, transform: "lls", decreasing: true })]],
+    ["RubberbandBaseline", [pw.rubberband()]],
   ]) {
     const fitted = await pw.pipeline(...steps, pw.snv(), pw.pls({ components: 3 })).fit(cal);
     const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: cal, alignment: "strict" });
@@ -1134,7 +1140,7 @@ console.log("Refusals");
   const fit = (...steps) => pw.pipeline(...steps, pw.pls({ components: 2 })).fit(cal);
   for (const [name, step] of [
     ["FeatureModeScaler", pw.step("FeatureModeScaler", {})], ["BEADS", pw.beads({ solver: "pcg", cutoff: 0.05 })], ["LOWESSSmoother", pw.lowessSmoother({ robustIterations: 1, span: 0.2 })],
-    ["PSplineSmoother", pw.psplineSmoother({ lambda: "gcv", numKnots: 9 })], ["ModifiedSincFilter", pw.modifiedSincFilter({ window: 11, dimension: 1 })], ["MedianFilter", pw.medianFilter({ window: 3 })],
+    ["PSplineSmoother", pw.psplineSmoother({ lambda: "gcv", numKnots: 9 })], ["ModifiedSincFilter", pw.modifiedSincFilter({ window: 11, dimension: 1 })],
     ["PoissonScaler", pw.poissonScale()], ["VSN", pw.vsn({ numCouples: 20, numIterations: 30 })], ["WhittakerFilter", pw.whittaker({ lambda: "gcv" })],
   ]) {
     let error;

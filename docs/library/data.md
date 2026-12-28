@@ -340,7 +340,7 @@ print("off by: the largest error, in % of the range of the data");
 - Stage: predict
 - Purpose: Writes a fitted model as a small Python program with its limits.
 - Use it when: The model must predict on a computer without this page. For a colleague who should be able to check it there, use exportBundle(model, spectra), which adds test spectra with their answers and a program that compares.
-- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as a median filter; it says which one. A model of several substances gives a list of numbers, in the order of report.responseNames: the names are not in the file. A fitted pca(), alone or as the last of fitSteps(), gives transform(), the scores. Of the classifiers only svmda() can be written: classify() gives the class, decision() its numbers.
+- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as beads(); it says which one. A model of several substances gives a list of numbers, in the order of report.responseNames: the names are not in the file. A fitted pca(), alone or as the last of fitSteps(), gives transform(), the scores. Of the classifiers only svmda() can be written: classify() gives the class, decision() its numbers.
 - Also called: export, deploy, python, hand over, numpy, code, deployment, code generation
 - Needs: response
 - Model: pls, pcr

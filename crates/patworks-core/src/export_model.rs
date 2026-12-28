@@ -635,12 +635,34 @@ fn total(values: impl Iterator<Item = f64> + Clone, noise: &mut Option<Noise>) -
     }
 }
 
+/// How many values `stage` makes of `p`.
+fn width_after(stage: &Stage, p: usize) -> usize {
+    match stage {
+        Stage::Select(c) => c.len(),
+        Stage::Local { starts, .. } => starts.len(),
+        Stage::Window {
+            indices, kernel, ..
+        } => indices.len() + 1 - kernel.len(),
+        // (the last one, or the scores of a PCA before the model)
+        Stage::Linear { bias, .. } | Stage::Kernel { bias, .. } => bias.len(),
+        Stage::Votes(classes) => *classes,
+        _ => p,
+    }
+}
+
 /// Whether `stage` does the engine's operations in the engine's order, because
 /// it solves or decides something: on the same row it finds the same bits.
 fn computes_the_engines_bits(stage: &Stage) -> bool {
     matches!(
         stage,
-        Stage::Smooth { .. } | Stage::Baseline { .. } | Stage::Spline { .. }
+        Stage::Smooth { .. }
+            | Stage::Baseline { .. }
+            | Stage::Spline { .. }
+            | Stage::Median { .. }
+            | Stage::Hampel { .. }
+            | Stage::TopHat { .. }
+            | Stage::Snip { log: false, .. }
+            | Stage::Hull
     )
 }
 
@@ -839,6 +861,22 @@ fn apply_one(
             values,
             factor,
         } => filters::spline(x, first, values, factor, noise),
+        Stage::Median { indices, window } => {
+            return Some(filters::median_filter(x, indices, *window))
+        }
+        Stage::Hampel {
+            half,
+            threshold,
+            least,
+        } => return Some(filters::hampel(x, *half, *threshold, *least, noise)),
+        Stage::TopHat { half, smooth } => filters::top_hat(x, *half, *smooth, noise),
+        Stage::Snip {
+            half,
+            decreasing,
+            log,
+        } => filters::snip(x, *half, *decreasing, *log, noise)?,
+        Stage::Hull if p <= 2 => vec![0.0; p],
+        Stage::Hull => filters::above(x, &crate::baselines::rubberband(x), noise),
         Stage::Smooth { lambda, weights } => whittaker::smooth(x, *lambda, weights, noise)?,
         Stage::Baseline {
             lambda,
@@ -965,6 +1003,14 @@ impl Program {
                         && !factor.is_empty()
                         && factor.len().is_multiple_of(count)
                 }
+                Stage::Median { indices, window } => {
+                    window % 2 == 1
+                        && indices.len() == p + window - 1
+                        && indices.iter().all(|&i| i <= p)
+                }
+                Stage::Hampel { .. } | Stage::TopHat { .. } | Stage::Snip { .. } | Stage::Hull => {
+                    true
+                }
                 Stage::Divide(Divisor::Norm(order)) => *order >= 1.0,
                 Stage::Smooth { lambda, weights } => {
                     *lambda >= 0.0 && weights.len() == p && weights.iter().all(|w| *w >= 0.0)
@@ -1012,17 +1058,7 @@ impl Program {
             if !fits || p == 0 {
                 return Err(invalid(&format!("Stage {} does not fit its input.", k + 1)));
             }
-            match stage {
-                Stage::Select(c) => p = c.len(),
-                Stage::Local { starts, .. } => p = starts.len(),
-                Stage::Window {
-                    indices, kernel, ..
-                } => p = indices.len() + 1 - kernel.len(),
-                // (the last one, or the scores of a PCA before the model)
-                Stage::Linear { bias, .. } | Stage::Kernel { bias, .. } => p = bias.len(),
-                Stage::Votes(classes) => p = *classes,
-                _ => {}
-            }
+            p = width_after(stage, p);
         }
         let own = |stage: &Stage| matches!(stage, Stage::Kernel { .. } | Stage::Votes(_));
         if model_of(&stages).is_none_or(|at| stages[..at].iter().any(own)) {
@@ -1385,6 +1421,16 @@ impl Program {
                     }
                 }
             }
+            let differs = |by: f64| {
+                let own = rows.iter().flat_map(|row| row.iter().zip(&next));
+                let size = largest(clean.iter().copied());
+                largest(own.map(|(v, c)| v - c)) > by * size
+            };
+            if matches!(stage, Stage::Hampel { .. }) && differs(1e-12) {
+                return format!(
+                    "Step {step} decides value by value what it keeps, and here a value lies on the limit of its rule to rounding, which the steps before it decide. Put this step before those that compute new values."
+                );
+            }
             if matches!(
                 stage,
                 Stage::Smooth { .. } | Stage::Baseline { .. } | Stage::Spline { .. }
@@ -1541,6 +1587,24 @@ impl Program {
         }
         if spline {
             out += filters::SPLINE;
+        }
+        let median = has(|s| matches!(s, Stage::Median { .. }));
+        let hampel = has(|s| matches!(s, Stage::Hampel { .. }));
+        let top_hat = has(|s| matches!(s, Stage::TopHat { .. }));
+        let snip = has(|s| matches!(s, Stage::Snip { .. }));
+        let hull = has(|s| matches!(s, Stage::Hull));
+        for (used, text) in [
+            (median || hampel, filters::MEDIAN_OF),
+            (median, filters::MEDIAN),
+            (hampel, filters::HAMPEL),
+            (top_hat || snip || hull, filters::ABOVE),
+            (top_hat, filters::TOP_HAT),
+            (snip, filters::SNIP),
+            (hull, filters::HULL),
+        ] {
+            if used {
+                out += text;
+            }
         }
         if smooth || baseline {
             out += python::WHITTAKER;
@@ -1709,6 +1773,27 @@ impl Program {
                     constant("C", rows_of(factor.chunks(factor.len() / count)));
                     format!("    x = _spline(x, {tag}_A, {tag}_B, {tag}_C)\n")
                 }
+                Stage::Median { indices, window } => {
+                    constant("A", whole_list(indices));
+                    format!("    x = _median_filter(x, {tag}_A, {window})\n")
+                }
+                Stage::Hampel {
+                    half,
+                    threshold,
+                    least,
+                } => format!("    x = _hampel(x, {half}, {threshold:?}, {least:?})\n"),
+                Stage::TopHat { half, smooth } => {
+                    format!("    x = _top_hat(x, {half}, {})\n", truth(*smooth))
+                }
+                Stage::Snip {
+                    half,
+                    decreasing,
+                    log,
+                } => {
+                    let (decreasing, log) = (truth(*decreasing), truth(*log));
+                    format!("    x = _snip(x, {half}, {decreasing}, {log})\n")
+                }
+                Stage::Hull => "    x = _hull(x)\n".to_string(),
                 Stage::Smooth { lambda, weights } => {
                     constant("A", list(weights));
                     format!("    x = _smooth(x, {lambda:?}, {tag}_A)\n")

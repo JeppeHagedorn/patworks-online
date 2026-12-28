@@ -154,6 +154,23 @@ impl FittedSmoother {
                     edges: vec![],
                 }
             }
+            (State::TopHat { half_width }, Smoother::TopHatBaseline { smooth, .. }) => {
+                // (no window is wider than the row)
+                Stage::TopHat {
+                    half: (*half_width).min(p),
+                    smooth: *smooth,
+                }
+            }
+            (
+                State::Snip { half_width },
+                Smoother::SnipBaseline {
+                    decreasing, lls, ..
+                },
+            ) => Stage::Snip {
+                half: *half_width,
+                decreasing: *decreasing,
+                log: *lls,
+            },
             (State::Beads(_), _) => {
                 return refuse("BEADS solves a system over the whole spectrum in every round, too long for a file to read. PATworks exports it with solver: \"pcg\".")
             }

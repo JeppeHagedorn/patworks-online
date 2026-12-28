@@ -33,8 +33,9 @@ from functools import cache
 
 import numpy as np
 from scipy.linalg import solveh_banded
-from scipy.ndimage import correlate1d
+from scipy.ndimage import correlate1d, median_filter
 from scipy.signal import savgol_filter
+from scipy.spatial import ConvexHull
 from scipy.stats import f as f_distribution, norm
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -191,6 +192,15 @@ def beside(name):
     return module
 
 
+def lower_hull(z):
+    """The band under z, from the corners of its convex hull that face down."""
+    t = np.arange(len(z))
+    hull = ConvexHull(np.column_stack([t, z]))
+    down = hull.simplices[hull.equations[:, 1] < 0]
+    corners = np.unique(np.r_[0, len(z) - 1, down.ravel()])
+    return np.interp(t, corners, z[corners])
+
+
 def filter_of_one(step, X, axis, y):
     """The steps of tools/make_smoothers_reference.py, or None for another."""
     papers = beside("make_smoothers_reference")
@@ -208,6 +218,22 @@ def filter_of_one(step, X, axis, y):
             out[:, step["indices"]] = 0
             return out
         return between
+    if op == "TopHatBaseline":
+        return lambda Z: Z - papers.tophat(Z, int(option("halfWidth", 25)), option("smoothBaseline", False))
+    if op == "SNIPBaseline":
+        return lambda Z: Z - papers.snip(Z, int(option("maxHalfWidth", 20)), option("decreasing", False), option("transform") == "lls")
+    if op == "MedianFilter":
+        # (scipy's "reflect" repeats the last value, as "reflect" does here)
+        return lambda Z: median_filter(Z, (1, step["window"]), mode=option("paddingMode", "nearest"), cval=0)
+    if op == "HampelFilter":
+        def despike(z):
+            out = z.copy()
+            for found in beside("make_raman_reference").hampel(z, option("window", 7), option("threshold", 3), option("minDeviation", 0)):
+                out[found["column"]] = found["localMedian"]
+            return out
+        return lambda Z: np.array([despike(z) for z in Z])
+    if op == "RubberbandBaseline":
+        return lambda Z: np.array([z - lower_hull(z) for z in Z])
     if op == "PSplineSmoother":
         shape = (place, option("numKnots", 101), option("degree", 3), option("order", 2))
         lam = option("lambda", 1)

@@ -130,6 +130,18 @@ const CHAINS: &[&str] = &[
     r#"[{"step":"PSplineSmoother","NumKnots":9,"Degree":1,"Order":4,"Lambda":0.5},{"step":"SNV"}]"#,
     r#"[{"step":"SplineBaseline","Indices":[1,9,20,31,38]},{"step":"StandardScaler"}]"#,
     r#"[{"step":"SplineBaseline"}]"#,
+    r#"[{"step":"MedianFilter","Window":5,"PaddingMode":"reflect"},{"step":"SNV"}]"#,
+    r#"[{"step":"SNV"},{"step":"MedianFilter","Window":3,"PaddingMode":"constant"}]"#,
+    r#"[{"step":"HampelFilter"}]"#,
+    r#"[{"step":"HampelFilter","Window":5,"Threshold":1,"MinDeviation":0.001},{"step":"SNV"}]"#,
+    r#"[{"step":"SNV"},{"step":"HampelFilter","Window":9,"Threshold":2}]"#,
+    r#"[{"step":"TopHatBaseline","HalfWidth":6,"PositionUnits":"index"}]"#,
+    r#"[{"step":"TopHatBaseline","HalfWidth":30,"SmoothBaseline":true},{"step":"SNV"}]"#,
+    r#"[{"step":"SNIPBaseline","MaxHalfWidth":9,"PositionUnits":"index"}]"#,
+    r#"[{"step":"SNV"},{"step":"SNIPBaseline","MaxHalfWidth":7,"PositionUnits":"index","Decreasing":true}]"#,
+    r#"[{"step":"SNIPBaseline","Transform":"lls","Decreasing":true},{"step":"SNV"}]"#,
+    r#"[{"step":"RubberbandBaseline"},{"step":"SNV"}]"#,
+    r#"[{"step":"SNV"},{"step":"RubberbandBaseline"},{"step":"MeanCenter"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
 ];
@@ -152,7 +164,14 @@ fn the_exported_arithmetic_reproduces_every_supported_pipeline() {
             (Final::Mlr(&mlr), mlr.predict(&z).unwrap()),
         ] {
             // What is taken from a few channels leaves them collinear.
-            let few = ["Interferences", "ScaleReference", "Smoother", "Sinc"];
+            let few = [
+                "Interferences",
+                "ScaleReference",
+                "Smoother",
+                "Sinc",
+                "Median",
+                "Baseline",
+            ];
             let few = few.iter().any(|name| json.contains(name));
             if few && matches!(model, Final::Mlr(_)) {
                 continue;
@@ -413,10 +432,9 @@ fn unsupported_steps_are_refused_by_name_and_position() {
             r#"[{"step":"FeatureModeScaler"}]"#,
             "Step 1 (FeatureModeScaler)",
         ),
-        (r#"[{"step":"SNIPBaseline"}]"#, "Step 1 (SNIPBaseline)"),
         (
-            r#"[{"step":"SNV"},{"step":"MedianFilter","window":3}]"#,
-            "Step 2 (MedianFilter)",
+            r#"[{"step":"SNV"},{"step":"IModPolyBaseline"}]"#,
+            "Step 2 (IModPolyBaseline)",
         ),
         (r#"[{"step":"GroupCenter"}]"#, "Within-group centering"),
         (

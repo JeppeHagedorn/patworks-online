@@ -169,6 +169,28 @@ pub enum Stage {
         values: Vec<f64>,
         factor: Vec<f64>,
     },
+    /// The median of each `window` of the padded row, `indices` as in
+    /// [`Stage::Window`].
+    Median { indices: Vec<usize>, window: usize },
+    /// A value further from the median of the channels up to `half` away than
+    /// `least` and than `threshold` times their spread becomes that median.
+    Hampel {
+        half: usize,
+        threshold: f64,
+        least: f64,
+    },
+    /// The row minus its morphological opening over `half` channels to either
+    /// side, or minus the moving mean of that (TopHatBaseline).
+    TopHat { half: usize, smooth: bool },
+    /// The row minus what is left of it when its peaks are clipped at every
+    /// distance up to `half`, on the logarithms with `log` (SNIPBaseline).
+    Snip {
+        half: usize,
+        decreasing: bool,
+        log: bool,
+    },
+    /// The row minus its lower convex hull (RubberbandBaseline).
+    Hull,
     /// One output for each value of `bias`: `(row . coef_k) * gain_k +
     /// bias_k`, the coefficients of one output after those of another.
     Linear {
@@ -257,6 +279,10 @@ impl Stage {
             Stage::Divide(_) | Stage::Map(_) => true,
             Stage::Local { weights, .. } => weights.iter().all(|w| finite(w)),
             Stage::Spline { values, factor, .. } => finite(values) && finite(factor),
+            Stage::Median { .. } | Stage::TopHat { .. } | Stage::Snip { .. } | Stage::Hull => true,
+            Stage::Hampel {
+                threshold, least, ..
+            } => threshold.is_finite() && least.is_finite(),
             Stage::Smooth { lambda, weights } => lambda.is_finite() && finite(weights),
             Stage::Baseline { lambda, .. } => lambda.is_finite(),
             Stage::Linear { bias, gain, coef } => finite(bias) && finite(gain) && finite(coef),
@@ -403,6 +429,29 @@ impl Stage {
                 values,
                 factor,
             } => (23.0, [whole(first), values.clone(), factor.clone()]),
+            Stage::Median { indices, window } => {
+                (24.0, [whole(indices), vec![*window as f64], vec![]])
+            }
+            Stage::Hampel {
+                half,
+                threshold,
+                least,
+            } => (
+                25.0,
+                [vec![*half as f64, *threshold, *least], vec![], vec![]],
+            ),
+            Stage::TopHat { half, smooth } => {
+                (26.0, [vec![*half as f64], flags(&[*smooth]), vec![]])
+            }
+            Stage::Snip {
+                half,
+                decreasing,
+                log,
+            } => (
+                27.0,
+                [vec![*half as f64], flags(&[*decreasing, *log]), vec![]],
+            ),
+            Stage::Hull => (28.0, Default::default()),
         };
         out.push(kind);
         for part in parts {
@@ -558,6 +607,25 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 values: b,
                 factor: c,
             },
+            24 if b.len() == 1 => Stage::Median {
+                indices: whole(a),
+                window: b[0] as usize,
+            },
+            25 if a.len() == 3 => Stage::Hampel {
+                half: a[0] as usize,
+                threshold: a[1],
+                least: a[2],
+            },
+            26 if a.len() == 1 && b.len() == 1 => Stage::TopHat {
+                half: a[0] as usize,
+                smooth: b[0] != 0.0,
+            },
+            27 if a.len() == 1 && b.len() == 2 => Stage::Snip {
+                half: a[0] as usize,
+                decreasing: b[0] != 0.0,
+                log: b[1] != 0.0,
+            },
+            28 => Stage::Hull,
             _ => return Err(bad()),
         });
     }
@@ -879,6 +947,26 @@ impl Fitted {
                     ))
                 }
             },
+            (Step::MedianFilter { window, padding }, _) => {
+                let half = (window - 1) / 2;
+                Stage::Median {
+                    indices: indices(p, half, half, *padding),
+                    window: *window,
+                }
+            }
+            (
+                Step::HampelFilter {
+                    window,
+                    threshold,
+                    min_deviation,
+                },
+                _,
+            ) => Stage::Hampel {
+                half: window / 2,
+                threshold: *threshold,
+                least: *min_deviation,
+            },
+            (Step::RubberbandBaseline, _) => Stage::Hull,
             (Step::NonNegativeClip { abs }, _) => {
                 Stage::Map(if *abs { Map::Abs } else { Map::Clip })
             }
