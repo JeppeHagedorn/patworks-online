@@ -448,16 +448,14 @@ const unsupported = { code: "UNSUPPORTED_PIPELINE", id: null };
 const invalid = { code: "INVALID_OPTION", id: null };
 const FITTED = "patworks:modelSelection:FittedTemplate";
 const CLASS_SELECTOR = "foldPLSSelector with a plsda() as its supportModel";
-/** Whether a route on class labels gives them to its steps. */
-const givesClasses = (where) => where !== "screenPLSDA";
 /** The selector to use instead: a route on the spectra alone takes the one that learns no response. */
-const refitted = (m, where) => (m.op === null || (m.response === "labels" && !givesClasses(where)) ? "spaSelector, which learns no response and" : m.response === "labels" ? `${CLASS_SELECTOR}, which` : "foldPLSSelector, which");
+const refitted = (m) => (m.op === null ? "spaSelector, which learns no response and" : m.response === "labels" ? `${CLASS_SELECTOR}, which` : "foldPLSSelector, which");
 const fittedModel = (code, id = FITTED) => ({
   reason: "fitted-model",
   applies: (s) => s.holdsFittedModel,
   code,
   id,
-  message: (s, m, where) => `Every model and pipeline step must be unfitted in ${where}: ${s.as} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use ${refitted(m, where)} is refitted on each training fold. (${FITTED})`,
+  message: (s, m, where) => `Every model and pipeline step must be unfitted in ${where}: ${s.as} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use ${refitted(m)} is refitted on each training fold. (${FITTED})`,
   upstream: true,
   opens: null,
 });
@@ -471,7 +469,7 @@ const fittedModelInFolds = (id) => ({
 const filterOnClasses = (s, m, where) =>
   `${s.as} is not available in ${where}: it learns its directions from a numeric response, and a ${m.op}() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with ${REGRESSION_MODELS}, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate.`;
 const selectorOnClasses = (s, m, where) =>
-  `${s.as} is not available in ${where}: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use ${givesClasses(where) ? `${CLASS_SELECTOR}, which learns the classes, or ` : ""}spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`;
+  `${s.as} is not available in ${where}: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use ${CLASS_SELECTOR}, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`;
 /** A selector that learns which variables to keep from the numeric references. */
 const learnsSelection = (s) => isSelector(s) && s.response === "numeric";
 const learnsReferences = (rest) => (s) =>
@@ -594,14 +592,6 @@ export const REFUSALS = {
   filterInPlsdaSearch: { ...unsupported, reason: "labels", applies: (s) => isFilter(s) && s.response === "numeric", message: filterOnClasses, upstream: true, opens: null },
   fittedInPlsdaSearch: fittedModel("UNSUPPORTED_PIPELINE"),
   selectorInPlsdaSearch: { ...unsupported, reason: "labels", applies: learnsSelection, message: selectorOnClasses, upstream: true, opens: null },
-  classesInScreen: {
-    ...unsupported,
-    reason: "classes",
-    applies: (s) => s.response === "labels",
-    message: (s, _, where) => `${s.as} with a plsda() as its supportModel is not available in ${where}, whose steps do not see the class labels (a port limitation). plsdaPathSearch() and gridSearch() compare pipelines with it.`,
-    upstream: false,
-    opens: null,
-  },
   /** PATworks' BatchMonitor looks at IsFitted alone, which VIPSelector and SRSelector pass; its held-out distances would then come from rows the selection has seen. */
   fittedInMonitor: { ...fittedModel("UNSUPPORTED_PIPELINE"), upstream: false },
   responseInMonitor: {
@@ -900,7 +890,7 @@ export const ROUTES = {
     refits: true,
     missing: "step",
     model: "plsda",
-    refuse: ["laterInEngine", "fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "classesInScreen", "smootherOnLabels"],
+    refuse: ["laterInEngine", "fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "smootherOnLabels"],
     where: "screenPLSDA",
     loop: () => "engine-chain",
   },

@@ -874,14 +874,14 @@ export function functions({ checkFoldGroups, checkSplitGroups, classMetric, Clas
       ...scores,
       ...said?.fields,
       rmse: metric === "rmse" && aggregation === "pooled" ? scores.pooledScore : undefined,
-      ...(q > 1 ? { rmsePerResponse: ofResponses(weightedRMSE, Y, q, pooled, weights, order, at) } : {}),
+      ...(q > 1 && !classifier ? { rmsePerResponse: ofResponses(weightedRMSE, Y, q, pooled, weights, order, at) } : {}),
       predictions,
       splitPredictions,
       pooledPredictions: classifier ? classifier.of(pooledRows, all) : heldOut(pooledRows.map((i) => ids[i]), pooled, dataset),
       pooledSampleIndices: pooledRows,
       ...apart?.unscored,
       ...em.fields(),
-      warnings: [...leakWarnings(dataset, design, template), ...mixedUnits(dataset, o, "rmse is the mean", "it", "rmsePerResponse has each by itself"), ...em.warnings, ...(classifier ? [...unlearned(dataset, design.splits), ...said.warnings] : [])],
+      warnings: [...leakWarnings(dataset, design, template), ...(classifier ? [] : mixedUnits(dataset, o, "rmse is the mean", "it", "rmsePerResponse has each by itself")), ...em.warnings, ...(classifier ? [...unlearned(dataset, design.splits), ...said.warnings] : [])],
     };
   }
 

@@ -493,7 +493,7 @@ try {
 - Stage: compare
 - Purpose: Runs every combination of preprocessing stages with PLS-DA.
 - Use it when: The kind of spectra is new to you, the samples belong to classes, and nothing tells which preprocessing separates them. It tries every combination of your stages with each number of components, and ranks by the balanced error: the share of each class that is wrong, averaged. Sort the models by it and look at what the best twenty have in common, rather than at the first; then compare a few recipes over components. A script can give splits that repeat the folds (makeSplits).
-- Not when: You need the rate for new samples: the best of hundreds is too good. With the classes of the beer spectra dealt out at random the best of 252 models still reached 0.48 on average, where chance gives 0.33. Judge the whole screen on samples it did not see, as the example does. A class is missing from a training set: that recipe fails. Steps that learn from reference values are refused: there are none.
+- Not when: You need the rate for new samples: the best of hundreds is too good. With the classes of the beer spectra dealt out at random the best of 252 models still reached 0.48 on average, where chance gives 0.33. Judge the whole screen on samples it did not see, as the example does. A class is missing from a training set: that recipe fails. Steps that learn from reference values are refused: there are none. To choose wavelengths in a stage, take foldPLSSelector with a plsda() as supportModel.
 - Also called: screening, automatic, best recipe, classification, search
 - Needs: classes
 - Compare with: plsdaPathSearch, screenPLS, screeningPlan, PLSDA

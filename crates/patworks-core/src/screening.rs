@@ -27,9 +27,10 @@
 //!
 //! [`Screen::classes`] is `screenPLSDA`: the same loop with PLS-DA on the 0/1
 //! class indicators, scored by the pooled balanced error rate and ranked by
-//! [`rank_classes`]. There are no responses then, so a chain that learns from
-//! them is refused before anything is fitted (PATworks hands such a step the
-//! labels, and fails on text ones).
+//! [`rank_classes`]. The chains get the labels, as in PATworks, here as codes: a
+//! FoldPLSSelector with a PLS-DA learns them, on every training set anew. A
+//! chain that learns from numeric responses is refused before anything is
+//! fitted (PATworks fails on text labels there).
 //!
 //! The rows held out are those of [`Folds`]: folds, or any list of splits.
 //! The pooled statistics are over every held-out appearance of a row, one
@@ -136,6 +137,8 @@ enum Task {
         classes: Labels,
         /// The class of each row.
         group: Vec<usize>,
+        /// The same as numbers in one column, for the chains.
+        codes: Mat,
         /// n x C, 1 in the column of the row's class.
         indicator: Mat,
         options: Pls2Options,
@@ -290,8 +293,8 @@ impl Screen {
 
     /// `screenPLSDA`: PLS-DA on `labels` with every count of `components`
     /// (`options.num_components` is not read). Every pipeline is checked
-    /// first: one that learns from numeric responses, or holds a model fitted
-    /// before, stops the whole screen.
+    /// first: one that learns from numeric responses (not from the classes), or
+    /// holds a model fitted before, stops the whole screen.
     #[allow(clippy::too_many_arguments)]
     pub fn classes(
         x: Mat,
@@ -320,17 +323,19 @@ impl Screen {
             classes.len(),
             "patworks:classification:TooManyClasses",
         )?;
-        if let Some(step) = pipelines.iter().find_map(Chain::uses_responses) {
+        if let Some(step) = pipelines.iter().find_map(Chain::uses_numbers) {
             return Err(no_responses(step));
         }
         let mut indicator = Mat::zeros(n, classes.len());
         for (i, g) in group.iter().enumerate() {
             indicator.row_mut(i)[*g] = 1.0;
         }
+        let codes = Mat::new(n, 1, group.iter().map(|&g| g as f64).collect())?;
         let task = Task::Classes {
             labels,
             classes,
             group,
+            codes,
             indicator,
             options,
             outcomes: Vec::new(),
@@ -520,8 +525,8 @@ impl Screen {
             self.prefixes
                 .apply(&self.pipelines[k], &self.x, self.axis.as_deref())?;
         // Calibration (all rows).
-        let (y, groups) = (self.responses(), self.groups.as_deref());
-        let (cal_fit, cal) = rest.fit_from(&xp, y, groups, state.clone())?;
+        let groups = self.groups.as_deref();
+        let (cal_fit, cal) = rest.fit_from(&xp, Some(self.targets()), groups, state.clone())?;
         let columns = cal_fit.layout.columns;
         let least = |x: &Mat| x.rows.min(x.cols);
         if rest.items.is_empty() {
@@ -549,11 +554,12 @@ impl Screen {
         Ok(self.prepared(columns, cal, smallest, folds))
     }
 
-    /// The responses of a regression, a column each.
-    fn responses(&self) -> Option<&Mat> {
+    /// What the chains learn from: the responses of a regression, a column
+    /// each, or the codes of the classes.
+    fn targets(&self) -> &Mat {
         match &self.task {
-            Task::Regression { y, .. } => Some(y),
-            Task::Classes { .. } => None,
+            Task::Regression { y, .. } => y,
+            Task::Classes { codes, .. } => codes,
         }
     }
 
@@ -569,9 +575,9 @@ impl Screen {
             let groups = self.groups.as_ref()?;
             Some(rows.iter().map(|&i| groups[i]).collect::<Vec<_>>())
         };
-        let y = self.responses().map(|y| y.select_rows(train));
+        let y = self.targets().select_rows(train);
         let (fit, train_x) = rest
-            .fit_from(&train_x, y.as_ref(), pick(train).as_deref(), state.clone())
+            .fit_from(&train_x, Some(&y), pick(train).as_deref(), state.clone())
             .map_err(|e| remap_row(e, train))?;
         let test_x = fit
             .transform_grouped(&test_x, pick(test).as_deref())

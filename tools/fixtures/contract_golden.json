@@ -2026,17 +2026,17 @@
     "BackgroundFit": "70f41614 f54230e7 9716b2c7 5ffaadb0 5ffaadb0 19253c3d e7302f8a 86268680 8a46a3de db33ef8f 1135cafd e327a6aa 72044dba !391eb51b 2298ed56 c3d30803",
     "BEADS": "2237d5a1 1c816af2 25dc4d81 5d4e4339 5d4e4339 73997743 8b4b4ab4 ec9b7d31 d771a611 798040d0 77cea47d 8bf19126 a73f5ea0 !391eb51b e514953e 0d537b16",
     "VSN": "21e2ceff 13900775 de6cfba2 6c987ea1 6c987ea1 ad9d5837 46e3645f 4a6409cc 06d9cc43 17ee6e32 9ff24653 7108f1df d3f0a039 !391eb51b 65f58e33 6c9b6ba3",
-    "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !c1f17c1a !c1f17c1a !c1f17c1a b34a3293 !7e93e004 !65d15034 bd4adcb2 !14687fcf !8aa7e9dd !dc403d2d !96b93ddd !c263acee f48731d1",
-    "FoldPLSSelector(classes)": "!45f78668 !45f78668 !45f78668 5d4e4339 5d4e4339 73997743 !1c77e675 !142457ff !65d15034 !45f78668 !45f78668 !1be43f6d !d781ced2 !4962038d !ae30ffa5 !e49d6e0d",
-    "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !76ea1d68 !76ea1d68 !76ea1d68 73954b80 !0a1dca22 !65d15034 6a167789 92f86dd1 !6a18a27f !1ee719bb !96b93ddd !f7c46934 cccd588e",
-    "CARSSelector": "37c47be2 !7c185eac 14a2cefc !e172f6df !e172f6df !e172f6df 58eb09a5 !05fffe43 !65d15034 c5e6443c a7584800 !0d818b0e !5224d892 !96b93ddd !0aa78dbb 3cea6e1a",
-    "CARSSelector(groups)": "6889b778 !7c185eac b44aa1d9 !e172f6df !e172f6df !e172f6df 23437f1a !05fffe43 !65d15034 654444b1 719531bc !0d818b0e !5224d892 !96b93ddd !0aa78dbb 359e0ceb",
-    "MCUVESelector": "f9637c8a !c628652f 40b42d32 !0b08073c !0b08073c !0b08073c d185f221 !07861756 !65d15034 b6c818db 699090f5 !131cd7e3 !ec57ac2f !96b93ddd !df856258 d1469b80",
+    "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !c1f17c1a !c1f17c1a !c1f17c1a b34a3293 !d675bd73 !65d15034 bd4adcb2 !14687fcf !8aa7e9dd !dc403d2d !96b93ddd !c263acee f48731d1",
+    "FoldPLSSelector(classes)": "!45f78668 !45f78668 !45f78668 5d4e4339 5d4e4339 73997743 !1c77e675 50c2840e !65d15034 !45f78668 !45f78668 !1be43f6d !d781ced2 !4962038d !ae30ffa5 !e49d6e0d",
+    "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !76ea1d68 !76ea1d68 !76ea1d68 73954b80 !a2b65e35 !65d15034 6a167789 92f86dd1 !6a18a27f !1ee719bb !96b93ddd !f7c46934 cccd588e",
+    "CARSSelector": "37c47be2 !7c185eac 14a2cefc !e172f6df !e172f6df !e172f6df 58eb09a5 !87676aa2 !65d15034 c5e6443c a7584800 !0d818b0e !5224d892 !96b93ddd !0aa78dbb 3cea6e1a",
+    "CARSSelector(groups)": "6889b778 !7c185eac b44aa1d9 !e172f6df !e172f6df !e172f6df 23437f1a !87676aa2 !65d15034 654444b1 719531bc !0d818b0e !5224d892 !96b93ddd !0aa78dbb 359e0ceb",
+    "MCUVESelector": "f9637c8a !c628652f 40b42d32 !0b08073c !0b08073c !0b08073c d185f221 !1aa73c01 !65d15034 b6c818db 699090f5 !131cd7e3 !ec57ac2f !96b93ddd !df856258 d1469b80",
     "SPASelector": "b4a032ea !83424b6f ec4741b0 5d4e4339 5d4e4339 73997743 1cece833 20280a2b !65d15034 12cec017 ca45f288 cab0e8b9 3c48b2f1 !cc49695c 8252e021 d245f95d",
-    "CovSelSelector": "039149e6 !bec9c2a3 0d15452a !76035156 !76035156 !76035156 5fb5fb2f !20397490 !65d15034 7605af66 e7d9bf2f !74cbcd39 !749f5cc9 !96b93ddd !ddfecb18 d5908fec",
-    "RecursivePLSSelector": "4c048573 !147d0d52 d4b6ec96 !14ec6efd !14ec6efd !14ec6efd 70368351 !bca4ad29 !65d15034 b004d411 b33ca722 !b9239070 !1ae781b0 !96b93ddd !aa808ef5 b8be99de",
-    "VIPSelector": "!3c345800 !6bff52a1 !4595f289 !fe9fbaa6 !fe9fbaa6 !fe9fbaa6 !65a57121 !2febff9e !e17c9d82 !213dbb2b !2c8f2c86 !552bdf56 f4294f97 !96b93ddd cfbd5799 38f5580d",
-    "SRSelector": "!18318b96 !b63ecfe7 !ddefd249 !300e83a6 !300e83a6 !300e83a6 !f98fe14f !c42cd13e !ad41c28c !0b470ed9 !e8603d46 !b60b1f76 3c48b2f1 !96b93ddd 3af8e777 d4e8fdeb",
+    "CovSelSelector": "039149e6 !bec9c2a3 0d15452a !76035156 !76035156 !76035156 5fb5fb2f !ec4403c7 !65d15034 7605af66 e7d9bf2f !74cbcd39 !749f5cc9 !96b93ddd !ddfecb18 d5908fec",
+    "RecursivePLSSelector": "4c048573 !147d0d52 d4b6ec96 !14ec6efd !14ec6efd !14ec6efd 70368351 !0a6f613c !65d15034 b004d411 b33ca722 !b9239070 !1ae781b0 !96b93ddd !aa808ef5 b8be99de",
+    "VIPSelector": "!3c345800 !6bff52a1 !4595f289 !fe9fbaa6 !fe9fbaa6 !fe9fbaa6 !65a57121 !0e12e03e !e17c9d82 !213dbb2b !2c8f2c86 !552bdf56 f4294f97 !96b93ddd cfbd5799 38f5580d",
+    "SRSelector": "!18318b96 !b63ecfe7 !ddefd249 !300e83a6 !300e83a6 !300e83a6 !f98fe14f !567f765e !ad41c28c !0b470ed9 !e8603d46 !b60b1f76 3c48b2f1 !96b93ddd 3af8e777 d4e8fdeb",
     "OSC": "addbb2f4 ef0da74f 11684c83 !e4c62437 !e4c62437 !e4c62437 52182350 !45e1d27b 6267eb1b f23e4f18 e93bc935 !fb4fd4e3 !97e859e7 !ab10f6e3 !8b6a9adc 80fd661a",
     "OPLSFilter": "1b1b632c 4ad2441e d0671d92 !a5829998 !a5829998 !a5829998 d05b894a !7d2f6408 7101d9b6 ec28748b 86f1b248 !839c297c !d62675f8 !ab10f6e3 !738ab1d5 41883252",
     "DirectOrthogonalization": "6f85921f 79ed0d19 a52ed460 !174156e2 !174156e2 !174156e2 ef0cf897 !0bb2546e dbf6f56b 01cbfd0e 7482ae1a !62000056 !00bf5f8a !ab10f6e3 !bce78001 edc6c3f0",
@@ -2050,8 +2050,8 @@
     "PCA(em)": "!ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8",
     "ColumnTransformer": "8e418c30 3f88a77f 17b190be ef1edf1e ef1edf1e 70ea0959 b45d0520 3bb178cc !486ae723 48070b75 e42f9123 bea01beb aea13116 !3048137e 7d9fdb07 050ea9b6",
     "FeatureUnion": "cc2fa949 !8f63f73f e2dd4116 026883d5 026883d5 571b1cf3 4de3024b 2e4dccb3 !e40ab94d 5f91ce32 2123ad71 0cd43d66 bc904087 !e98a9546 492c17c1 99f2d30e",
-    "FeatureUnion(y)": "56f037c2 !8a422488 a9a1bc6a !2ba6011f !2ba6011f !2ba6011f 0544c4a2 !97816c83 !e40ab94d 9d5621b7 92f7f4fe !98c9f2ce !7905023e !43b99d11 !6f9812b7 9ab780ed",
-    "FeatureUnion(VIPSelector)": "!37217b67 !f0719754 !53e6f3f8 !81bb03f3 !81bb03f3 !81bb03f3 !314f0e74 !0b94b6f1 !8f87be43 !ed73c6da !733016b9 !77db928d f4294f97 !98416b76 cfbd5799 38f5580d",
+    "FeatureUnion(y)": "56f037c2 !8a422488 a9a1bc6a !2ba6011f !2ba6011f !2ba6011f 0544c4a2 !685005e2 !e40ab94d 9d5621b7 92f7f4fe !98c9f2ce !7905023e !43b99d11 !6f9812b7 9ab780ed",
+    "FeatureUnion(VIPSelector)": "!37217b67 !f0719754 !53e6f3f8 !81bb03f3 !81bb03f3 !81bb03f3 !314f0e74 !1dcb79ed !8f87be43 !ed73c6da !733016b9 !77db928d f4294f97 !98416b76 cfbd5799 38f5580d",
     "Augment": "!224bc951 !224bc951 !224bc951 !5ff7042d !5ff7042d !5ff7042d !16aa3205 !420a0234 !d4ed45a9 !224bc951 !224bc951 !5d3e2973 !136f31be !5fdebd7b !e1d25d43 !c3568f15"
    }
   },
@@ -2595,11 +2595,6 @@
    "id": null,
    "message": "FoldPLSSelector is not available in a discriminantAnalysis() pipeline: it learns which variables to keep from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
-  "20397490": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "CovSelSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
   "46891836": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2655,11 +2650,6 @@
    "id": null,
    "message": "Training rows of fold 1 of 4 (without \"r 0\", \"r 4\", \"r 8\", … 9 rows): SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"]}"
   },
-  "05fffe43": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "CARSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
   "06226291": {
    "code": "NON_FINITE_OUTPUT",
    "id": null,
@@ -2679,11 +2669,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [INVALID_STEP]: pca() with missingX: \"em\" cannot be a step yet: the steps before and after it take complete spectra only. Fill the gaps in the first step (fittedImputerStep), or fit it on its own with pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "07861756": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "MCUVESelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
   "07926ea5": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -2705,10 +2690,10 @@
    "id": "patworks:preprocessing:UnseenGroup",
    "message": "A sample belongs to a group absent from calibration: row r0. groupCenterStep({ unseenGroup: \"centroid\" }) centres such rows by the mean of the group centres, and mode: \"centroid\" all rows. (patworks:preprocessing:UnseenGroup)"
   },
-  "0a1dca22": {
+  "0a6f613c": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
-   "message": "IntervalPLSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
+   "message": "RecursivePLSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
   "0aa78dbb": {
    "code": "INVALID_OPTION",
@@ -2729,11 +2714,6 @@
    "code": "FLAT_SPECTRUM",
    "id": null,
    "message": "Predicting r 0 from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"],\"fold\":0}"
-  },
-  "0b94b6f1": {
-   "code": "CV_FAILED",
-   "id": "patworks:modelSelection:FittedTemplate",
-   "message": "Branch \"held\": Every model and pipeline step must be unfitted in screenPLSDA: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
   "0bb2546e": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2774,6 +2754,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [NON_FINITE]: This candidate does not fit spectra with missing values. Gaps (NaN) are filled by pcaImputerStep() or fittedImputerStep() as the first step of every member. Rows with NaN: r7. (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "0e12e03e": {
+   "code": "CV_FAILED",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Every model and pipeline step must be unfitted in screenPLSDA: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector with a plsda() as its supportModel, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
   "0e4856fc": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -2845,11 +2830,6 @@
    "id": "patworks:classification:ClassSamples",
    "message": "Training rows of fold 1 of 2 (without \"r 5\", \"r 6\", \"r 7\", … 31 rows): Every modeled class requires at least three training rows. (patworks:classification:ClassSamples) {\"id\":\"patworks:classification:ClassSamples\"}"
   },
-  "142457ff": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "FoldPLSSelector with a plsda() as its supportModel is not available in screenPLSDA, whose steps do not see the class labels (a port limitation). plsdaPathSearch() and gridSearch() compare pipelines with it."
-  },
   "146741d6": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -2895,6 +2875,11 @@
    "id": null,
    "message": "DirectOrthogonalization is not available in simca(): it learns its directions from a numeric response, and a simca() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() or another regression model of the Library, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate."
   },
+  "1aa73c01": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "MCUVESelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
+  },
   "1ae781b0": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -2929,6 +2914,11 @@
    "code": "TOO_FEW_SAMPLES",
    "id": "patworks:classification:ClassSamples",
    "message": "Split 1 of 3: Every modeled class requires at least three training rows. (patworks:classification:ClassSamples) {\"id\":\"patworks:classification:ClassSamples\",\"split\":0}"
+  },
+  "1dcb79ed": {
+   "code": "CV_FAILED",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Branch \"held\": Every model and pipeline step must be unfitted in screenPLSDA: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector with a plsda() as its supportModel, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
   "1e570029": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3059,11 +3049,6 @@
    "code": "TRANSFORM_FAILED",
    "id": "patworks:preprocessing:BandPeak",
    "message": "Row r2, band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
-  },
-  "2febff9e": {
-   "code": "CV_FAILED",
-   "id": "patworks:modelSelection:FittedTemplate",
-   "message": "Every model and pipeline step must be unfitted in screenPLSDA: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
   "300e83a6": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3400,6 +3385,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: FoldPLSSelector is not available in plsda(): it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "567f765e": {
+   "code": "CV_FAILED",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Every model and pipeline step must be unfitted in screenPLSDA: SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector with a plsda() as its supportModel, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
   "56d1bc32": {
    "code": "TRANSFORM_FAILED",
    "id": "patworks:preprocessing:BandPeak",
@@ -3504,6 +3494,11 @@
    "code": "CV_FAILED",
    "id": null,
    "message": "Requested more columns than the maximum centered rank. (patworks:featureSelection:ProjectionRank)"
+  },
+  "685005e2": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "Branch \"picked__inner\": CARSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
   "687205bb": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -3705,11 +3700,6 @@
    "id": null,
    "message": "fitSteps needs a list of preprocessing steps (pw.snv(), pw.minMaxScale(), ...), without a model."
   },
-  "7e93e004": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "FoldPLSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
   "7fd6d748": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3789,6 +3779,11 @@
    "code": "INVALID_STEP",
    "id": null,
    "message": "OPLEC learns from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline."
+  },
+  "87676aa2": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "CARSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
   "87b292ba": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -3925,11 +3920,6 @@
    "id": null,
    "message": "MCUVESelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
-  "97816c83": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "Branch \"picked__inner\": CARSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
   "97a6c0f1": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4019,6 +4009,11 @@
    "code": "INVALID_STEP",
    "id": null,
    "message": "Each spectrum needs a finite, positive median quotient on the selected reference bands; row r2 has -10.91068530846735. (patworks:preprocessing:InvalidDilution)"
+  },
+  "a2b65e35": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "IntervalPLSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
   "a5829998": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4245,11 +4240,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: IntervalPLSSelector is not available in plsda(): it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "bca4ad29": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "RecursivePLSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
   "bce78001": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -4324,11 +4314,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "AddNoise is an augmenter, not a step of multiBlockRegressor(): augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
-  },
-  "c42cd13e": {
-   "code": "CV_FAILED",
-   "id": "patworks:modelSelection:FittedTemplate",
-   "message": "Every model and pipeline step must be unfitted in screenPLSDA: SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
   "c5001819": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4479,6 +4464,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: cls() with pureSpectra cannot follow columnTransformer(): the pure spectra stand at the wavelengths of the data, and columnTransformer() gives computed features. Leave pureSpectra out (the library is then learned from the references), or the step. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "d675bd73": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "FoldPLSSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
   "d781ced2": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4714,6 +4704,11 @@
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Branch \"b__held\": Every model and pipeline step must be unfitted in crossValidate(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector with a plsda() as its supportModel, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "ec4403c7": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "CovSelSelector is not available in screenPLSDA: it learns which variables to keep from a numeric response, and a plsda() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use foldPLSSelector with a plsda() as its supportModel, which learns the classes, or spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
   "ec57ac2f": {
    "code": "INVALID_OPTION",

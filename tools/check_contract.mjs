@@ -1313,7 +1313,7 @@ console.log("\nThe declaration (web/contract.js)\n");
     columns: "the step changes the number of variables, or chooses them anew in every refit",
     rows: "the step reads the rows' groups or missing values, which do not reach it there",
     samples: "the step filters along the samples, so a prediction would depend on the samples predicted with it",
-    classes: "the step learns from class labels, which the model or the route does not have, or (screenPLSDA) does not give to the steps",
+    classes: "the step learns from class labels, which the model or the route does not have",
     "keeps-model": "the step keeps the model it chose the variables with, and PATworks takes no such step there outside a branch, although this one is refitted without each row",
     features: "the step's output is a table of features, not spectra",
     missing: "the step fills missing values, which the steps around it do not take",

@@ -54,26 +54,27 @@ const PIPELINES = [
   pw.savgol({ window: 11, polyOrder: 2, derivative: 1 }),
   pw.msc(),
   pw.columnTransformer([["low", pw.snv(), cut(0, 463)], ["high", pw.pca({ numComponents: 4 }), cut(463, 926)]]),
+  pw.foldPLSSelector({ topK: 60, supportModel: pw.plsda({ components: 2 }) }), // (it learns the classes of each training set)
 ];
-check("the reference has these pipelines", same(reference.pipelines.map((p) => p.map((s) => s.step)), [["MeanCenter"], ["SNV"], ["SavGol"], ["MSC"], ["ColumnTransformer"]]));
+check("the reference has these pipelines", same(reference.pipelines.map((p) => p.map((s) => s.step)), [["MeanCenter"], ["SNV"], ["SavGol"], ["MSC"], ["ColumnTransformer"], ["FoldPLSSelector"]]));
 const beerClasses = pw.datasets.withClasses(cal, reference.labels);
 const counts = Array.from({ length: reference.components }, (_, k) => k + 1);
 const SCORES = ["errorRateCal", "errorRateCV", "balancedErrorCV", "rmsec", "rmsecv", "ratio"];
 for (const c of reference.screens) {
-  const run = (options) => pw.screenPLSDA({ step: PIPELINES }, counts, beerClasses, { method: "venetian", folds: c.folds, topK: 25, refit: false, ...(c.weights ? { weights: c.weights } : {}), ...options });
+  const run = (options) => pw.screenPLSDA({ step: PIPELINES }, counts, beerClasses, { method: "venetian", folds: c.folds, topK: 30, refit: false, ...(c.weights ? { weights: c.weights } : {}), ...options });
   if (!c.rankings.length) {
     // A class without weight has no recall, so no model has a balanced error.
     await refused(`${c.name}: no model can be ranked`, () => run({}), "NO_SUCCESSFUL_CANDIDATES", "patworks:modelSelection:NoSuccessfulCandidates");
     continue;
   }
   const screen = await run({});
-  check(`${c.name}: classes and ${c.models.length} models`, same(screen.classes, reference.classes) && screen.models.length === c.models.length && screen.numPipelines === 5);
+  check(`${c.name}: classes and ${c.models.length} models`, same(screen.classes, reference.classes) && screen.models.length === c.models.length && screen.numPipelines === 6);
   let worst = 0;
   for (const [i, m] of c.models.entries()) for (const k of SCORES) worst = Math.max(worst, Math.abs(screen.models[i][k] - m[k]) / Math.max(1e-3, Math.abs(m[k])));
   check(`${c.name}: ${SCORES.join(", ")} (largest relative difference ${worst.toExponential(1)}, limit 1e-11)`, worst <= 1e-11);
   check(`${c.name}: accuracyCV and balancedAccuracyCV are 1 minus the errors (1e-15, PATworks' test)`, screen.models.every((m) => Math.abs(m.accuracyCV - (1 - m.errorRateCV)) <= 1e-15 && Math.abs(m.balancedAccuracyCV - (1 - m.balancedErrorCV)) <= 1e-15));
   const pool = screen.elitePool;
-  check(`${c.name}: the held-out classes of all ${pool.modelIds.length} models of the elite pool`, pool.modelIds.length === 25 && pool.modelIds.every((id, k) => same(pool.outOfFoldPredictions[k], c.models[id].outOfFold.map((p) => reference.classes[p]))));
+  check(`${c.name}: the held-out classes of all ${pool.modelIds.length} models of the elite pool`, pool.modelIds.length === c.models.length && pool.modelIds.every((id, k) => same(pool.outOfFoldPredictions[k], c.models[id].outOfFold.map((p) => reference.classes[p]))));
   for (const r of c.rankings) {
     const s = await run({ errorTolerance: r.tolerance, maxRatio: r.maxRatio, choose: r.choose });
     const e = r.expect;

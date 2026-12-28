@@ -1583,8 +1583,10 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    *   modelOptions     { scale, algorithm } of plsda()
    * A class must be in every training set, else that pipeline fails (the first
    * windows in time may lack one). elitePool has null for a row never held out. A step
-   * that learns from reference values (OSC, EISC, a selector other than
-   * spaSelector, in a branch too) is refused before the first fit: there are none.
+   * that learns from reference values (OSC, EISC, a selector, in a branch too) is
+   * refused before the first fit: there are none. spaSelector() learns from the
+   * spectra alone, and foldPLSSelector() with a plsda() as its supportModel
+   * learns the classes, on every training set anew.
    * Returns what screenPLS returns, with the columns errorRateCal, errorRateCV,
    * balancedErrorCV, accuracyCV, balancedAccuracyCV, rmsec, rmsecv, ratio;
    * minErrorModelId; classes; thresholds { maxRatio, errorTolerance, rule,

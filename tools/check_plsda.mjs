@@ -764,13 +764,43 @@ const venetian = { method: "venetian", folds: 5 };
   check("numbers as classes, algorithm 2, or a step of another family before it: the same variables", same(await keeps(numbered, pw.snv(), selector), usual) && same(await keeps(cal, pw.snv(), chooses({ topK: 20 }, 2, false, 2)), usual) && same(await keeps(cal, pw.pcaImputerStep({ numComponents: 2 }), pw.snv(), selector), usual));
   check("the reference values do not count", same(await keeps(new pw.Dataset({ ...cal, y: Float64Array.from(cal.y).reverse() }), pw.snv(), selector), usual));
 
+  // screenPLSDA() gives its stages the classes: every model is that of crossValidate(), on folds and on splits.
+  const stages = { scatter: [null, pw.snv()], select: [null, selector, chooses({ method: "sr", topK: 12 }, 3, true), pw.featureUnion([["picked", selector], ["scores", pw.pca({ numComponents: 2 })]])] };
+  const repeated = (await pw.makeSplits(cal, { method: "stratified", labels: true, numFolds: 4, numRepeats: 2 })).splits;
+  for (const [how, folds] of [["folds", { foldIds: cal.ids.map((_, i) => i % 5) }], ["repeated splits", { splits: repeated }]]) {
+    const screen = await pw.screenPLSDA(stages, [1, 3], cal, { ...folds, topK: 16 });
+    const alike = await Promise.all(screen.models.map(async (m) => {
+      const cv = await pw.crossValidate(pw.pipeline(...(screen.plan[m.pipelineId].recipe === "none" ? [] : Object.values(screen.plan[m.pipelineId].steps).filter(Boolean)), pw.plsda({ components: m.numComponents })), cal, { ...folds, scoring: "balancedAccuracy" });
+      return Math.abs(1 - m.balancedErrorCV - cv.score) <= 1e-12;
+    }));
+    const best = screen.models[screen.bestModelId];
+    const again = await pw.pipeline(...Object.values(screen.plan[best.pipelineId].steps).filter(Boolean), pw.plsda({ components: best.numComponents })).fit(cal);
+    check(`screenPLSDA() with it in a stage and in a branch, on ${how}: the ${screen.models.length} balanced errors of crossValidate(), and its model`, screen.models.length === 16 && screen.models.every((m) => m.status === "passed") && alike.every(Boolean) && same((await screen.bestEstimator.predict(cal)).labels, (await again.predict(cal)).labels), JSON.stringify(alike));
+  }
+
+  // A dataset with several numeric responses besides: a classifier reads none of them.
+  const several = new pw.Dataset({ ...Object.fromEntries(Object.entries(cal).filter(([key]) => !["y", "responseName", "responseUnit"].includes(key))), Y: Float64Array.from({ length: 2 * cal.rows }, (_, k) => cal.y[k >> 1] * (k % 2 ? 100 : 1)), responseNames: ["first", "second"], responseUnits: ["%", "mg"] });
+  const ends = pw.pipeline(pw.snv(), selector, pw.plsda({ components: 3 }));
+  for (const [route, run, of] of [
+    ["fit", async (d) => (await (await ends.fit(d)).predict(cal)).labels],
+    ["crossValidate, folds", async (d) => pw.crossValidate(ends, d, { folds: 5 }), (r) => [r.predictions.labels, r.metrics, r.warnings]],
+    ["crossValidate, splits", async (d) => pw.crossValidate(ends, d, { splits: repeated }), (r) => [r.pooledPredictions.labels, r.metrics, r.warnings, "rmsePerResponse" in r]],
+    ["gridSearch", (d) => pw.gridSearch(({ k }) => pw.pipeline(pw.snv(), selector, pw.plsda({ components: k })), { k: [1, 3] }, d, { splits: repeated }), (r) => [r.results.map((x) => x.score), r.warnings]],
+    ["permutationTest", (d) => pw.permutationTest(ends, d, { numPermutations: 5, cv: { splits: repeated } }), (r) => [r.pValue, r.warnings]],
+    ["screenPLSDA", (d) => pw.screenPLSDA(stages, [1], d, { splits: repeated, refit: false }), (r) => [r.models.map((m) => m.balancedErrorCV), r.warnings]],
+    ["plsdaPathSearch", (d) => pw.plsdaPathSearch([[selector]], [1, 2], d, { splits: repeated }), (r) => [r.bestScore, r.warnings]],
+  ]) {
+    const [one, both] = await Promise.all([cal, several].map(async (d) => (of ?? ((r) => r))(await run(d))));
+    check(`a dataset with two numeric responses besides its classes, ${route}: what one gives`, same(one, both), JSON.stringify([one, both]).slice(0, 300));
+  }
+
   for (const [what, run, code, words] of [
     ['method "coefficient"', () => chooses({ method: "coefficient", topK: 5 }), "INVALID_OPTION", /InvalidSupportingModel/],
     ['"sr" without a limit', () => pw.pipeline(chooses({ method: "sr" }), pw.plsda({ components: 2 })).fit(cal), "INVALID_STEP", /ThresholdRequired/],
     ["before pls()", () => pw.pipeline(selector, pw.pls({ components: 2 })), "UNSUPPORTED_PIPELINE", /learns from class labels, and a pipeline that ends with no classifier has none/],
     ["before pls(), in a branch", () => pw.pipeline(pw.featureUnion([["picked", selector]]), pw.pls({ components: 2 })), "UNSUPPORTED_PIPELINE", /^Branch "picked": /],
     ["in fitSteps()", () => pw.fitSteps([selector], cal), "UNSUPPORTED_PIPELINE", /and fitSteps\(\) has none/],
-    ["in screenPLSDA()", () => pw.screenPLSDA({ select: [null, selector] }, [1, 2], cal), "UNSUPPORTED_PIPELINE", /plsdaPathSearch\(\) and gridSearch\(\) compare/],
+    ["a pls() behind it, in screenPLSDA()", () => pw.screenPLSDA({ select: [null, pw.foldPLSSelector({ topK: 5 })] }, [1, 2], cal), "UNSUPPORTED_PIPELINE", /Use foldPLSSelector with a plsda\(\) as its supportModel/],
     ["a pls() behind it, before plsda()", () => pw.pipeline(pw.foldPLSSelector({ topK: 5 }), pw.plsda({ components: 2 })), "UNSUPPORTED_PIPELINE", /Use foldPLSSelector with a plsda\(\) as its supportModel/],
     ["one class", () => pw.pipeline(selector, pw.plsda({ components: 2 })).fit(pw.datasets.withClasses(cal, cal.classes.map(() => "beer"))), "INVALID_STEP", /patworks:featureSelection:/],
     ["no classes", () => pw.pipeline(selector, pw.plsda({ components: 2 })).fit(pw.datasets.fromJSON(beerJson).role("calibration")), "NO_CLASSES", /./],

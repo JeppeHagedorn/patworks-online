@@ -997,6 +997,13 @@ impl ChainItem {
         }
     }
 
+    /// Whether the responses it reads are numbers. A FoldPLSSelector with a
+    /// PLS-DA reads the codes of the classes, a value for each row.
+    fn uses_numbers(&self) -> bool {
+        self.uses_responses()
+            && !matches!(self, ChainItem::Selector(Selector::FoldPls(f)) if f.support != Support::Pls)
+    }
+
     /// Whether the item gives features of its own number, which
     /// [`Chain::widest_output`] can only bound before the fit.
     fn gives_features(&self) -> bool {
@@ -1237,6 +1244,12 @@ impl Chain {
     /// The step, in branches too, that learns from numeric responses.
     pub fn uses_responses(&self) -> Option<&'static str> {
         self.find_item(&ChainItem::uses_responses)
+            .map(ChainItem::name)
+    }
+
+    /// [`Chain::uses_responses`], but not for a step that learns the classes.
+    pub fn uses_numbers(&self) -> Option<&'static str> {
+        self.find_item(&ChainItem::uses_numbers)
             .map(ChainItem::name)
     }
 
